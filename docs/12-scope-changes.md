@@ -1,0 +1,32 @@
+# 12. Scope changes from design v0.1 (decided 2026-12-11)
+
+The design package (docs 01–06) describes a multi-tenant SaaS. The product owner changed scope:
+
+| Design v0.1 | Implemented |
+|---|---|
+| Multi-tenant SaaS, `rest_id` on every row, Row-Level Security | **Single rest per deployment.** No `rest_id`, no tenant RLS. Isolation is by role (owner / admin / scanner / driver) and the runtime DB role's privileges. |
+| Plans, subscriptions, billing, subscription gating (BR-9, doc 04 §7) | **Removed.** No subscription tables, no gating, no platform console. |
+| Platform admin actor | **Removed.** The rest **owner** is the top role (manual adjustments, settings, creating admins). |
+| QR payload has `rid` (rest id) | Payload is `{v, mid, kid, ts, n}`. |
+| Redis for rate limiting / cache | In-memory limiter (single API instance). Swap the store if the API is ever scaled out. |
+| `pg-boss` jobs | Interval scheduler in the worker process (`src/worker/main.ts`); outbox uses `FOR UPDATE SKIP LOCKED`. |
+| Kysely/Knex | Parameterised SQL with `pg` (explicit transactions, row locks, savepoints). |
+| S3 object storage | Local-disk driver with HMAC-signed, short-lived URLs behind the same interface. |
+
+Everything else in docs 01–06 is implemented as specified.
+
+## Additions and clarifications
+
+- **`CommitThenThrow`** (`src/db.ts`): failed OTP attempts, failed staff logins and refresh-token reuse
+  revocations are committed even though the request fails, so lockouts actually take effect.
+- **New-destination cooldown (T14)**: a withdrawal to a destination never paid before cannot be
+  *approved* until `newDestinationCooldownHours` after the request.
+- **Server-side QR replay cache** (`qr_nonce_uses`): one use per (driver, nonce, purpose), kept for the
+  whole offline window so late-synced events are checked too. `/scanner/scan` does not consume the nonce.
+- **"Earliest wins" for offline cooldown conflicts** holds when events sync in time order. If a later
+  event was already posted, the earlier one is flagged instead; posted entries are never reversed
+  automatically. The admin resolves it from the flagged-events queue.
+- **Revoked scanner devices may still upload**; their events after the revocation time are flagged
+  `DEVICE_REVOKED`, earlier ones are processed normally.
+- **Offline rewards cannot use overrides**; amounts always come from the server's current table, and a
+  difference from the scanner's `rules_version` is recorded in the transaction `meta`.

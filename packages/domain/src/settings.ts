@@ -1,0 +1,63 @@
+/** Rest-wide configuration (single rest). Stored as JSON in rest_settings, edited by the admin. */
+export interface RestSettings {
+  /** BR-5: minimum minutes between two rewards for the same driver. */
+  cooldownMinutes: number;
+  /** QR freshness tolerance in seconds (doc 05 §4.3 step 5). */
+  qrWindowSec: number;
+  /** Seconds a (mid, nonce) pair is remembered for replay detection. */
+  qrReplayWindowSec: number;
+  /** FR-7: max % a scanner may override the vehicle-class amounts (0 = no override). */
+  rewardOverrideMaxPct: number;
+  /** FR-8: per-scanner daily caps. */
+  scannerDailyGrantCap: number;
+  scannerDailyCashCapMinor: number;
+  /** FR-13 */
+  minWithdrawalMinor: number;
+  /** Doc 04 §5: order expires without driver confirmation. */
+  orderConfirmTimeoutSec: number;
+  /** Doc 05 T3/Q7 */
+  requirePlatePhotoForCash: boolean;
+  /** Doc 05 T14: hours a newly used withdrawal destination must wait. */
+  newDestinationCooldownHours: number;
+  offline: {
+    maxOfflineHours: number;
+    maxGrantsPerDevice: number;
+    maxCashPerDeviceMinor: number;
+    purchaseCapPointsPerDriver: number;
+    cashPurchasesEnabled: boolean;
+    purchaseCapCashMinorPerDriver: number;
+  };
+  /** Allowed future skew for client-reported times, seconds. */
+  maxClockSkewSec: number;
+}
+
+export const DEFAULT_SETTINGS: RestSettings = {
+  cooldownMinutes: 360,
+  qrWindowSec: 60,
+  qrReplayWindowSec: 120,
+  rewardOverrideMaxPct: 0,
+  scannerDailyGrantCap: 300,
+  scannerDailyCashCapMinor: 5_000_00,
+  minWithdrawalMinor: 50_00,
+  orderConfirmTimeoutSec: 60,
+  requirePlatePhotoForCash: false,
+  newDestinationCooldownHours: 24,
+  offline: {
+    maxOfflineHours: 24,
+    maxGrantsPerDevice: 200,
+    maxCashPerDeviceMinor: 2_000_00,
+    purchaseCapPointsPerDriver: 300,
+    cashPurchasesEnabled: false,
+    purchaseCapCashMinorPerDriver: 0,
+  },
+  maxClockSkewSec: 120,
+};
+
+export function mergeSettings(partial: unknown): RestSettings {
+  const p = (partial && typeof partial === 'object' ? partial : {}) as Partial<RestSettings>;
+  return {
+    ...DEFAULT_SETTINGS,
+    ...p,
+    offline: { ...DEFAULT_SETTINGS.offline, ...(p.offline ?? {}) },
+  };
+}

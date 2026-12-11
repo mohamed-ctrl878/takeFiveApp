@@ -1,0 +1,162 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { DomainError } from '@tf/domain';
+import { many, one, pool, tx } from '../db.js';
+import { h } from '../http/async.js';
+import { actorOf, idempotencyKey, uuidParam } from '../http/ctx.js';
+import { auth, requireAuth } from '../auth/middleware.js';
+import { balances } from '../ledger/ledger.js';
+import { newObjectKey, signedUrl } from '../lib/storage.js';
+import { emitRealtime } from '../services/notify.js';
+import { registerDevice, registerDriver } from '../services/drivers.js';
+import { cancelOrder, confirmOrder, orderView } from '../services/orders.js';
+import { verifyOtp } from '../services/otp.js';
+import { transitionWithdrawal, requestWithdrawal, withdrawalView } from '../services/withdrawals.js';
+import { getRest } from '../services/settings.js';
+
+export const driverRouter = Router();
+const onboarding = requireAuth(['driver'], { allowPendingDriver: true });
+const active = requireAuth(['driver']);
+
+/** Public: vehicle classes for the registration form. */
+driverRouter.get('/vehicle-classes', h(async (_req, res) => {
+  res.json(await many(pool, `SELECT id, code, name_ar, name_en FROM vehicle_classes WHERE active ORDER BY code`));
+}));
+
+driverRouter.get('/server-time', (_req, res) => { res.json({ server_time: new Date().toISOString() }); });
+
+driverRouter.post('/register', onboarding, h(async (req, res) => {
+  const b = z.object({
+    name: z.string().trim().min(2).max(100),
+    license_no: z.string().trim().min(4).max(40),
+    national_id: z.string().trim().min(6).max(30).optional(),
+    plate: z.string().trim().min(2).max(20),
+    vehicle_class_id: z.string().uuid(),
+    license_image_key: z.string().max(200).optional(),
+  }).parse(req.body);
+  await tx((c) => registerDriver(c, auth(req).userId, {
+    name: b.name, licenseNo: b.license_no, nationalId: b.national_id, plate: b.plate,
+    vehicleClassId: b.vehicle_class_id, licenseImageKey: b.license_image_key,
+  }, actorOf(req)));
+  res.status(201).json({ verification_status: 'pending' });
+}));
+
+driverRouter.post('/uploads/license', onboarding, h(async (req, res) => {
+  const b = z.object({ content_type: z.enum(['image/jpeg', 'image/png', 'image/webp']) }).parse(req.body);
+  const key = newObjectKey('license', b.content_type.split('/')[1]!.replace('jpeg', 'jpg'));
+  res.json({ key, upload_url: signedUrl('put', key, 600), method: 'PUT' });
+}));
+
+/** Registers the phone's public key. After approval a new phone requires OTP (purpose=device) + admin approval. */
+driverRouter.post('/devices', onboarding, h(async (req, res) => {
+  const b = z.object({
+    kid: z.string().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/),
+    public_jwk: z.object({ kty: z.literal('EC'), crv: z.literal('P-256'), x: z.string(), y: z.string() }).passthrough(),
+    otp: z.string().optional(),
+  }).parse(req.body);
+  const a = auth(req);
+  const row = await tx(async (c) => {
+    const p = await one(c, `SELECT p.verification_status, u.phone FROM users u LEFT JOIN driver_profiles p ON p.user_id = u.id WHERE u.id = $1`, [a.userId]);
+    if (p?.verification_status === 'approved') {
+      if (!b.otp) throw new DomainError('VALIDATION_FAILED', 'OTP required to add a new device', { field: 'otp' });
+      await verifyOtp(c, p.phone, 'device', b.otp);
+    }
+    return registerDevice(c, a.userId, b.kid, b.public_jwk as JsonWebKey, actorOf(req));
+  });
+  res.status(201).json(row);
+}));
+
+driverRouter.get('/me', onboarding, h(async (req, res) => {
+  const a = auth(req);
+  const me = await one(pool,
+    `SELECT u.id, u.name, u.phone, u.status, p.plate, p.verification_status, p.reject_reason, p.vehicle_class_id,
+            vc.name_ar AS vehicle_class_name
+     FROM users u LEFT JOIN driver_profiles p ON p.user_id = u.id LEFT JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id
+     WHERE u.id = $1`, [a.userId]);
+  const devices = await many(pool, `SELECT id, kid, status, registered_at FROM driver_devices WHERE user_id = $1 ORDER BY registered_at DESC`, [a.userId]);
+  const { name } = await tx((c) => getRest(c));
+  res.json({ ...me, devices, rest_name: name });
+}));
+
+driverRouter.get('/wallet', active, h(async (req, res) => {
+  const c = await pool.connect();
+  try { res.json(await balances(c, auth(req).userId)); } finally { c.release(); }
+}));
+
+driverRouter.get('/transactions', active, h(async (req, res) => {
+  const q = z.object({ cursor: z.coerce.number().int().optional(), limit: z.coerce.number().int().min(1).max(100).default(30) }).parse(req.query);
+  const rows = await many(pool,
+    `SELECT e.id, e.asset, e.amount, t.kind, t.source_type, t.source_id, t.occurred_at, t.recorded_at
+     FROM ledger_entries e JOIN wallets w ON w.id = e.wallet_id JOIN ledger_transactions t ON t.id = e.txn_id
+     WHERE w.user_id = $1 AND ($2::bigint IS NULL OR e.id < $2) ORDER BY e.id DESC LIMIT $3`,
+    [auth(req).userId, q.cursor ?? null, q.limit]);
+  res.json({ items: rows, next_cursor: rows.length === q.limit ? rows[rows.length - 1].id : null });
+}));
+
+driverRouter.get('/orders/pending', active, h(async (req, res) => {
+  const rows = await many(pool,
+    `SELECT id FROM orders WHERE driver_id = $1 AND status = 'pending_confirmation' AND expires_at > now() ORDER BY created_at DESC`, [auth(req).userId]);
+  const c = await pool.connect();
+  try { res.json(await Promise.all(rows.map((r) => orderView(c, r.id)))); } finally { c.release(); }
+}));
+
+driverRouter.get('/orders/:id', active, h(async (req, res) => {
+  const c = await pool.connect();
+  try {
+    const o = await orderView(c, uuidParam(req));
+    if (o.driver_id !== auth(req).userId) throw new DomainError('NOT_FOUND');
+    res.json(o);
+  } finally { c.release(); }
+}));
+
+driverRouter.post('/orders/:id/confirm', active, h(async (req, res) => {
+  const b = z.object({ kid: z.string(), signature: z.string() }).parse(req.body);
+  const r = await tx((c) => confirmOrder(c, { driverId: auth(req).userId, orderId: uuidParam(req), kid: b.kid, signature: b.signature, actor: actorOf(req) }));
+  emitRealtime(r.realtime);
+  res.json(r.order);
+}));
+
+driverRouter.post('/orders/:id/decline', active, h(async (req, res) => {
+  const r = await tx((c) => cancelOrder(c, { orderId: uuidParam(req), userId: auth(req).userId, byDriver: true, actor: actorOf(req) }));
+  emitRealtime(r.realtime);
+  res.json(r.order);
+}));
+
+driverRouter.get('/withdrawals', active, h(async (req, res) => {
+  const rows = await many(pool, `SELECT id FROM withdrawals WHERE driver_id = $1 ORDER BY created_at DESC LIMIT 50`, [auth(req).userId]);
+  const c = await pool.connect();
+  try { res.json(await Promise.all(rows.map((r) => withdrawalView(c, r.id, false)))); } finally { c.release(); }
+}));
+
+/** FR-13 with OTP re-verification (T14). Withdrawals stay allowed regardless of other state (money is never trapped). */
+driverRouter.post('/withdrawals', requireAuth(['driver']), h(async (req, res) => {
+  const b = z.object({
+    amount_minor: z.number().int().positive(),
+    method: z.enum(['instapay', 'wallet', 'bank', 'cash']),
+    destination: z.string().trim().min(3).max(100),
+    otp: z.string().regex(/^\d{6}$/),
+  }).parse(req.body);
+  const a = auth(req);
+  const key = idempotencyKey(req);
+  const w = await tx(async (c) => {
+    const u = await one(c, `SELECT phone FROM users WHERE id = $1`, [a.userId]);
+    await verifyOtp(c, u.phone, 'withdrawal', b.otp);
+    return requestWithdrawal(c, { driverId: a.userId, amountMinor: b.amount_minor, method: b.method, destination: b.destination, idempotencyKey: key, actor: actorOf(req) });
+  });
+  res.status(201).json(w);
+}));
+
+driverRouter.post('/withdrawals/:id/cancel', active, h(async (req, res) => {
+  const r = await tx((c) => transitionWithdrawal(c, { id: uuidParam(req), action: 'cancel', driverId: auth(req).userId, actor: actorOf(req) }));
+  emitRealtime(r.realtime);
+  res.json(r.withdrawal);
+}));
+
+driverRouter.get('/notifications', onboarding, h(async (req, res) => {
+  res.json(await many(pool, `SELECT id, kind, title, body, data, read_at, created_at FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50`, [auth(req).userId]));
+}));
+
+driverRouter.post('/notifications/read', onboarding, h(async (req, res) => {
+  await pool.query(`UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL`, [auth(req).userId]);
+  res.status(204).end();
+}));

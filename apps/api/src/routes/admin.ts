@@ -1,0 +1,524 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { DomainError, mergeSettings } from '@tf/domain';
+import { many, one, pool, tx, type Db } from '../db.js';
+import { h } from '../http/async.js';
+import { actorOf, idempotencyKey, uuidParam } from '../http/ctx.js';
+import { auth, requireAuth } from '../auth/middleware.js';
+import { decryptField, hashPassword, randomToken, sha256 } from '../lib/crypto.js';
+import { signedUrl } from '../lib/storage.js';
+import { balances, post, reconcile } from '../ledger/ledger.js';
+import { audit } from '../services/audit.js';
+import { approveDevice, changeDriverStatus, revokeDevice } from '../services/drivers.js';
+import { emitRealtime, notifyUser } from '../services/notify.js';
+import { normalizePhone } from '../services/otp.js';
+import { getRest } from '../services/settings.js';
+import { resolveFlagged } from '../services/sync.js';
+import { transitionWithdrawal, withdrawalView } from '../services/withdrawals.js';
+
+export const adminRouter = Router();
+const ownerOnly = requireAuth(['owner']);
+adminRouter.use(requireAuth(['owner', 'admin']));
+
+const withClient = async <T>(fn: (c: Db) => Promise<T>) => {
+  const c = await pool.connect();
+  try { return await fn(c); } finally { c.release(); }
+};
+
+// ───────── Drivers (FR-3) ─────────
+adminRouter.get('/drivers', h(async (req, res) => {
+  const q = z.object({
+    status: z.enum(['pending', 'approved', 'rejected', 'suspended']).optional(),
+    q: z.string().max(50).optional(),
+  }).parse(req.query);
+  res.json(await many(pool,
+    `SELECT u.id, u.name, u.phone, u.status, p.plate, p.verification_status, p.created_at, p.verified_at, vc.name_ar AS vehicle_class
+     FROM users u JOIN driver_profiles p ON p.user_id = u.id JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id
+     WHERE ($1::text IS NULL OR p.verification_status = $1)
+       AND ($2::text IS NULL OR u.name ILIKE '%' || $2 || '%' OR p.plate ILIKE '%' || $2 || '%' OR u.phone LIKE '%' || $2 || '%')
+     ORDER BY p.created_at DESC LIMIT 200`, [q.status ?? null, q.q ?? null]));
+}));
+
+/** Detail with decrypted identifiers and a short-lived license image link. Reading PII is audited. */
+adminRouter.get('/drivers/:id', h(async (req, res) => {
+  const id = uuidParam(req);
+  const out = await tx(async (c) => {
+    const d = await one(c,
+      `SELECT u.id, u.name, u.phone, u.status, u.created_at, p.*, vc.name_ar AS vehicle_class
+       FROM users u JOIN driver_profiles p ON p.user_id = u.id JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id
+       WHERE u.id = $1`, [id]);
+    if (!d) throw new DomainError('NOT_FOUND', 'Driver not found');
+    await audit(c, actorOf(req), 'driver.pii_read', 'driver', id);
+    const devices = await many(c,
+      `SELECT id, kid, status, registered_at, approved_at, revoked_at FROM driver_devices WHERE user_id = $1 ORDER BY registered_at DESC`, [id]);
+    const visits = await many(c,
+      `SELECT id, occurred_at, outcome, points, cash_minor, source FROM visits WHERE driver_id = $1 ORDER BY occurred_at DESC LIMIT 20`, [id]);
+    return {
+      id: d.id, name: d.name, phone: d.phone, status: d.status, plate: d.plate,
+      vehicle_class_id: d.vehicle_class_id, vehicle_class: d.vehicle_class,
+      verification_status: d.verification_status, reject_reason: d.reject_reason, verified_at: d.verified_at, created_at: d.created_at,
+      license_no: decryptField(d.license_no_enc),
+      national_id: d.national_id_enc ? decryptField(d.national_id_enc) : null,
+      license_image_url: d.license_image_key ? signedUrl('get', d.license_image_key, 300) : null,
+      balance: await balances(c, id), devices, recent_visits: visits,
+    };
+  });
+  res.json(out);
+}));
+
+for (const action of ['approve', 'reject', 'suspend', 'reinstate'] as const) {
+  adminRouter.post(`/drivers/:id/${action}`, h(async (req, res) => {
+    const b = z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {});
+    await tx((c) => changeDriverStatus(c, uuidParam(req), action, actorOf(req), b.reason));
+    res.json({ ok: true });
+  }));
+}
+
+adminRouter.get('/driver-devices', h(async (req, res) => {
+  const q = z.object({ status: z.enum(['pending', 'active', 'revoked']).default('pending') }).parse(req.query);
+  res.json(await many(pool,
+    `SELECT d.id, d.kid, d.status, d.registered_at, u.id AS driver_id, u.name AS driver_name, p.verification_status
+     FROM driver_devices d JOIN users u ON u.id = d.user_id LEFT JOIN driver_profiles p ON p.user_id = u.id
+     WHERE d.status = $1 ORDER BY d.registered_at DESC LIMIT 200`, [q.status]));
+}));
+adminRouter.post('/driver-devices/:id/approve', h(async (req, res) => {
+  await tx((c) => approveDevice(c, uuidParam(req), actorOf(req)));
+  res.json({ ok: true });
+}));
+adminRouter.post('/driver-devices/:id/revoke', h(async (req, res) => {
+  await tx((c) => revokeDevice(c, uuidParam(req), actorOf(req)));
+  res.json({ ok: true });
+}));
+
+// ───────── Vehicle classes (BR-4) ─────────
+async function snapshotRules(c: Db, by: string | undefined) {
+  const rows = await many(c, `SELECT id, reward_points, reward_cash_minor, active FROM vehicle_classes`);
+  const snap = Object.fromEntries(rows.map((r) => [r.id, { reward_points: r.reward_points, reward_cash_minor: r.reward_cash_minor, active: r.active }]));
+  await c.query(`INSERT INTO rules_versions (snapshot, created_by) VALUES ($1, $2)`, [JSON.stringify(snap), by ?? null]);
+}
+const vcSchema = z.object({
+  code: z.string().trim().min(1).max(30),
+  name_ar: z.string().trim().min(1).max(60),
+  name_en: z.string().trim().max(60).optional(),
+  reward_points: z.number().int().min(0).max(1_000_000),
+  reward_cash_minor: z.number().int().min(0).max(100_000_000),
+  active: z.boolean().default(true),
+});
+adminRouter.get('/vehicle-classes', h(async (_req, res) => {
+  res.json(await many(pool, `SELECT * FROM vehicle_classes ORDER BY code`));
+}));
+adminRouter.post('/vehicle-classes', h(async (req, res) => {
+  const b = vcSchema.parse(req.body);
+  const row = await tx(async (c) => {
+    const r = await one(c,
+      `INSERT INTO vehicle_classes (code, name_ar, name_en, reward_points, reward_cash_minor, active)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [b.code, b.name_ar, b.name_en ?? null, b.reward_points, b.reward_cash_minor, b.active]);
+    await snapshotRules(c, auth(req).userId);
+    await audit(c, actorOf(req), 'vehicle_class.create', 'vehicle_class', r.id, b);
+    return r;
+  });
+  res.status(201).json(row);
+}));
+adminRouter.patch('/vehicle-classes/:id', h(async (req, res) => {
+  const b = vcSchema.partial().parse(req.body);
+  const id = uuidParam(req);
+  const row = await tx(async (c) => {
+    const before = await one(c, `SELECT * FROM vehicle_classes WHERE id = $1 FOR UPDATE`, [id]);
+    if (!before) throw new DomainError('NOT_FOUND');
+    const r = await one(c,
+      `UPDATE vehicle_classes SET code = COALESCE($2, code), name_ar = COALESCE($3, name_ar), name_en = COALESCE($4, name_en),
+         reward_points = COALESCE($5, reward_points), reward_cash_minor = COALESCE($6, reward_cash_minor), active = COALESCE($7, active)
+       WHERE id = $1 RETURNING *`,
+      [id, b.code ?? null, b.name_ar ?? null, b.name_en ?? null, b.reward_points ?? null, b.reward_cash_minor ?? null, b.active ?? null]);
+    await snapshotRules(c, auth(req).userId);
+    await audit(c, actorOf(req), 'vehicle_class.update', 'vehicle_class', id, { before, after: r });
+    return r;
+  });
+  res.json(row);
+}));
+
+// ───────── Catalog (FR-12, BR-6) ─────────
+const itemSchema = z.object({
+  name_ar: z.string().trim().min(1).max(80),
+  name_en: z.string().trim().max(80).optional(),
+  category: z.string().trim().max(40).default('general'),
+  price_points: z.number().int().positive().nullable().optional(),
+  price_cash_minor: z.number().int().positive().nullable().optional(),
+  active: z.boolean().default(true),
+});
+adminRouter.get('/catalog-items', h(async (_req, res) => {
+  res.json(await many(pool, `SELECT * FROM catalog_items ORDER BY category, name_ar`));
+}));
+adminRouter.post('/catalog-items', h(async (req, res) => {
+  const b = itemSchema.parse(req.body);
+  if (b.price_points == null && b.price_cash_minor == null) throw new DomainError('VALIDATION_FAILED', 'At least one price is required');
+  const row = await tx(async (c) => {
+    const r = await one(c,
+      `INSERT INTO catalog_items (name_ar, name_en, category, price_points, price_cash_minor, active)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [b.name_ar, b.name_en ?? null, b.category, b.price_points ?? null, b.price_cash_minor ?? null, b.active]);
+    await audit(c, actorOf(req), 'catalog_item.create', 'catalog_item', r.id, b);
+    return r;
+  });
+  res.status(201).json(row);
+}));
+adminRouter.patch('/catalog-items/:id', h(async (req, res) => {
+  const b = itemSchema.partial().parse(req.body);
+  const id = uuidParam(req);
+  const row = await tx(async (c) => {
+    const before = await one(c, `SELECT * FROM catalog_items WHERE id = $1 FOR UPDATE`, [id]);
+    if (!before) throw new DomainError('NOT_FOUND');
+    const next = { ...before, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined)) };
+    if (next.price_points == null && next.price_cash_minor == null) throw new DomainError('VALIDATION_FAILED', 'At least one price is required');
+    const r = await one(c,
+      `UPDATE catalog_items SET name_ar=$2, name_en=$3, category=$4, price_points=$5, price_cash_minor=$6, active=$7
+       WHERE id=$1 RETURNING *`,
+      [id, next.name_ar, next.name_en, next.category, next.price_points, next.price_cash_minor, next.active]);
+    await audit(c, actorOf(req), 'catalog_item.update', 'catalog_item', id, { before, after: r });
+    return r;
+  });
+  res.json(row);
+}));
+
+// ───────── Staff and scanner devices (FR-4) ─────────
+adminRouter.get('/staff', h(async (_req, res) => {
+  res.json(await many(pool,
+    `SELECT u.id, u.name, u.phone, u.email, u.role, u.status, u.totp_enabled, u.created_at,
+       COALESCE(json_agg(json_build_object('id', d.id, 'name', d.name)) FILTER (WHERE d.id IS NOT NULL), '[]') AS devices
+     FROM users u LEFT JOIN staff_device_bindings b ON b.user_id = u.id LEFT JOIN scanner_devices d ON d.id = b.device_id
+     WHERE u.role IN ('owner','admin','scanner') GROUP BY u.id ORDER BY u.role, u.name`));
+}));
+adminRouter.post('/staff', h(async (req, res) => {
+  const b = z.object({
+    name: z.string().trim().min(2).max(100),
+    role: z.enum(['scanner', 'admin']),
+    phone: z.string().optional(),
+    email: z.string().email().optional(),
+    password: z.string().min(8).max(200),
+  }).parse(req.body);
+  if (b.role === 'admin' && auth(req).role !== 'owner') throw new DomainError('FORBIDDEN', 'Only the owner can create admins');
+  if (!b.phone && !b.email) throw new DomainError('VALIDATION_FAILED', 'Phone or email required');
+  const row = await tx(async (c) => {
+    const r = await one(c,
+      `INSERT INTO users (role, name, phone, email, password_hash) VALUES ($1,$2,$3,$4,$5)
+       RETURNING id, role, name, phone, email, status`,
+      [b.role, b.name, b.phone ? normalizePhone(b.phone) : null, b.email?.toLowerCase() ?? null, await hashPassword(b.password)]);
+    await c.query(`INSERT INTO user_status_events (user_id, status, by_user_id) VALUES ($1,'active',$2)`, [r.id, auth(req).userId]);
+    await audit(c, actorOf(req), 'staff.create', 'user', r.id, { role: b.role, name: b.name });
+    return r;
+  });
+  res.status(201).json(row);
+}));
+adminRouter.patch('/staff/:id', h(async (req, res) => {
+  const b = z.object({
+    status: z.enum(['active', 'suspended']).optional(),
+    password: z.string().min(8).max(200).optional(),
+    name: z.string().trim().min(2).optional(),
+  }).parse(req.body);
+  const id = uuidParam(req);
+  const row = await tx(async (c) => {
+    const u = await one(c, `SELECT id, role FROM users WHERE id = $1 AND role IN ('owner','admin','scanner') FOR UPDATE`, [id]);
+    if (!u) throw new DomainError('NOT_FOUND');
+    if (u.role === 'owner' || (u.role === 'admin' && auth(req).role !== 'owner')) throw new DomainError('FORBIDDEN');
+    const r = await one(c,
+      `UPDATE users SET status = COALESCE($2, status), name = COALESCE($3, name), password_hash = COALESCE($4, password_hash),
+         failed_logins = CASE WHEN $4 IS NULL THEN failed_logins ELSE 0 END,
+         locked_until = CASE WHEN $4 IS NULL THEN locked_until ELSE NULL END
+       WHERE id = $1 RETURNING id, name, role, status`,
+      [id, b.status ?? null, b.name ?? null, b.password ? await hashPassword(b.password) : null]);
+    if (b.status) {
+      await c.query(`INSERT INTO user_status_events (user_id, status, by_user_id) VALUES ($1,$2,$3)`, [id, b.status, auth(req).userId]);
+      if (b.status === 'suspended') await c.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [id]);
+    }
+    await audit(c, actorOf(req), 'staff.update', 'user', id, { status: b.status, name: b.name, password_reset: !!b.password });
+    return r;
+  });
+  res.json(row);
+}));
+
+adminRouter.get('/scanner-devices', h(async (_req, res) => {
+  res.json(await many(pool,
+    `SELECT d.id, d.name, d.status, d.last_seen_at, d.last_sync_at, d.offline_valid_until, d.revoked_at, d.created_at,
+       COALESCE(json_agg(json_build_object('id', u.id, 'name', u.name)) FILTER (WHERE u.id IS NOT NULL), '[]') AS staff
+     FROM scanner_devices d LEFT JOIN staff_device_bindings b ON b.device_id = d.id LEFT JOIN users u ON u.id = b.user_id
+     GROUP BY d.id ORDER BY d.created_at DESC`));
+}));
+
+async function bindStaff(c: Db, deviceId: string, staffIds: string[]) {
+  for (const s of staffIds) {
+    const ok = await one(c, `SELECT 1 FROM users WHERE id = $1 AND role = 'scanner'`, [s]);
+    if (!ok) throw new DomainError('VALIDATION_FAILED', 'Only scanner staff can be bound', { staff_id: s });
+    await c.query(`INSERT INTO staff_device_bindings (user_id, device_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [s, deviceId]);
+  }
+}
+
+/** Returns the device secret once; it is entered on the scanner device at setup. */
+adminRouter.post('/scanner-devices', h(async (req, res) => {
+  const b = z.object({ name: z.string().trim().min(1).max(60), staff_ids: z.array(z.string().uuid()).default([]) }).parse(req.body);
+  const secret = randomToken(24);
+  const row = await tx(async (c) => {
+    const d = await one(c,
+      `INSERT INTO scanner_devices (name, secret_hash, created_by) VALUES ($1,$2,$3) RETURNING id, name, status, created_at`,
+      [b.name, sha256(secret), auth(req).userId]);
+    await bindStaff(c, d.id, b.staff_ids);
+    await audit(c, actorOf(req), 'scanner_device.create', 'scanner_device', d.id, { name: b.name, staff_ids: b.staff_ids });
+    return d;
+  });
+  res.status(201).json({ ...row, device_secret: secret });
+}));
+adminRouter.put('/scanner-devices/:id/staff', h(async (req, res) => {
+  const b = z.object({ staff_ids: z.array(z.string().uuid()) }).parse(req.body);
+  const id = uuidParam(req);
+  await tx(async (c) => {
+    const d = await one(c, `SELECT 1 FROM scanner_devices WHERE id = $1`, [id]);
+    if (!d) throw new DomainError('NOT_FOUND');
+    await c.query(`DELETE FROM staff_device_bindings WHERE device_id = $1`, [id]);
+    await bindStaff(c, id, b.staff_ids);
+    await audit(c, actorOf(req), 'scanner_device.bind', 'scanner_device', id, { staff_ids: b.staff_ids });
+  });
+  res.json({ ok: true });
+}));
+adminRouter.post('/scanner-devices/:id/revoke', h(async (req, res) => {
+  const id = uuidParam(req);
+  await tx(async (c) => {
+    const r = await c.query(`UPDATE scanner_devices SET status = 'revoked', revoked_at = now() WHERE id = $1 AND status = 'active'`, [id]);
+    if (!r.rowCount) throw new DomainError('NOT_FOUND', 'Device not found or already revoked');
+    await audit(c, actorOf(req), 'scanner_device.revoke', 'scanner_device', id);
+  });
+  res.json({ ok: true });
+}));
+
+// ───────── Withdrawals (FR-14) ─────────
+adminRouter.get('/withdrawals', h(async (req, res) => {
+  const q = z.object({ status: z.enum(['pending', 'approved', 'paid', 'rejected', 'cancelled']).optional() }).parse(req.query);
+  const rows = await many(pool,
+    `SELECT id FROM withdrawals WHERE ($1::text IS NULL OR status = $1) ORDER BY created_at LIMIT 200`, [q.status ?? null]);
+  res.json(await withClient((c) => Promise.all(rows.map((r) => withdrawalView(c, r.id, false)))));
+}));
+adminRouter.get('/withdrawals/:id', h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(async (c) => {
+    await audit(c, actorOf(req), 'withdrawal.pii_read', 'withdrawal', id);
+    return withdrawalView(c, id, true);
+  }));
+}));
+for (const [path, action] of [['approve', 'approve'], ['paid', 'pay'], ['reject', 'reject']] as const) {
+  adminRouter.post(`/withdrawals/:id/${path}`, h(async (req, res) => {
+    const b = z.object({
+      reference: z.string().trim().max(200).optional(),
+      reason: z.string().trim().max(500).optional(),
+    }).parse(req.body ?? {});
+    const r = await tx((c) => transitionWithdrawal(c, {
+      id: uuidParam(req), action, actor: actorOf(req), reference: b.reference, reason: b.reason,
+    }));
+    emitRealtime(r.realtime);
+    res.json(r.withdrawal);
+  }));
+}
+
+// ───────── Flagged events (doc 06 §7) ─────────
+adminRouter.get('/flagged-events', h(async (req, res) => {
+  const q = z.object({ status: z.enum(['open', 'approved', 'rejected', 'written_off']).default('open') }).parse(req.query);
+  res.json(await many(pool,
+    `SELECT f.id, f.client_event_id, f.type, f.reason_code, f.reason_detail, f.occurred_at, f.status, f.resolution_note,
+       f.resolved_at, f.created_at, f.payload->'payload' AS payload, s.name AS scanner_name, d.name AS device_name,
+       dr.name AS driver_name, f.driver_id
+     FROM flagged_events f LEFT JOIN users s ON s.id = f.scanner_id LEFT JOIN scanner_devices d ON d.id = f.device_id
+     LEFT JOIN users dr ON dr.id = f.driver_id WHERE f.status = $1 ORDER BY f.created_at DESC LIMIT 200`, [q.status]));
+}));
+adminRouter.post('/flagged-events/:id/resolve', h(async (req, res) => {
+  const b = z.object({
+    action: z.enum(['approve', 'reject', 'write_off']),
+    note: z.string().trim().max(500).optional(),
+  }).parse(req.body);
+  const r = await tx((c) => resolveFlagged(c, { id: uuidParam(req), action: b.action, note: b.note, actor: actorOf(req) }));
+  emitRealtime(r.realtime);
+  const { realtime: _r, ...body } = r;
+  res.json(body);
+}));
+
+// ───────── Reports (FR-17) ─────────
+adminRouter.get('/reports/summary', h(async (req, res) => {
+  const q = z.object({ from: z.string().date().optional(), to: z.string().date().optional() }).parse(req.query);
+  const out = await tx(async (c) => {
+    const { timezone } = await getRest(c);
+    const today: string = (await one(c, `SELECT to_char((now() AT TIME ZONE $1)::date, 'YYYY-MM-DD') AS d`, [timezone])).d;
+    const from = q.from ?? new Date(Date.parse(today) - 6 * 86400_000).toISOString().slice(0, 10);
+    const to = q.to ?? today;
+    const range = `(t.occurred_at AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
+    const sums = `
+      COALESCE(SUM(-e.amount) FILTER (WHERE w.code = 'ISSUANCE_POINTS'), 0)::bigint AS issued_points,
+      COALESCE(SUM(-e.amount) FILTER (WHERE w.code = 'ISSUANCE_EGP'), 0)::bigint AS issued_cash_minor,
+      COALESCE(SUM(e.amount) FILTER (WHERE w.code = 'SALES_POINTS'), 0)::bigint AS spent_points,
+      COALESCE(SUM(e.amount) FILTER (WHERE w.code = 'SALES_EGP'), 0)::bigint AS spent_cash_minor,
+      COALESCE(SUM(e.amount) FILTER (WHERE w.code = 'PAYOUTS_EGP'), 0)::bigint AS paid_out_minor`;
+    const base = `FROM ledger_entries e JOIN wallets w ON w.id = e.wallet_id JOIN ledger_transactions t ON t.id = e.txn_id
+                  WHERE w.kind = 'system' AND ${range}`;
+    const totals = await one(c, `SELECT ${sums} ${base}`, [timezone, from, to]);
+    const daily = await many(c,
+      `SELECT to_char((t.occurred_at AT TIME ZONE $1)::date, 'YYYY-MM-DD') AS day, ${sums} ${base} GROUP BY 1 ORDER BY 1`,
+      [timezone, from, to]);
+    const perScanner = await many(c,
+      `SELECT u.id, u.name,
+         count(*) FILTER (WHERE v.txn_id IS NOT NULL)::int AS grants,
+         count(*) FILTER (WHERE v.cash_minor > 0)::int AS cash_grants,
+         COALESCE(SUM(v.points), 0)::bigint AS points,
+         COALESCE(SUM(v.cash_minor), 0)::bigint AS cash_minor,
+         count(*) FILTER (WHERE v.source = 'offline')::int AS offline_grants
+       FROM visits v JOIN users u ON u.id = v.scanner_id
+       WHERE (v.occurred_at AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date
+       GROUP BY u.id ORDER BY grants DESC`, [timezone, from, to]);
+    const pending = await one(c,
+      `SELECT (SELECT count(*) FROM driver_profiles WHERE verification_status = 'pending')::int AS drivers,
+              (SELECT count(*) FROM driver_devices d JOIN driver_profiles p ON p.user_id = d.user_id
+                WHERE d.status = 'pending' AND p.verification_status = 'approved')::int AS devices,
+              (SELECT count(*) FROM withdrawals WHERE status IN ('pending','approved'))::int AS withdrawals,
+              (SELECT count(*) FROM flagged_events WHERE status = 'open')::int AS flagged,
+              (SELECT count(*) FROM anomaly_alerts WHERE status = 'open')::int AS alerts`);
+    const liabilities = await one(c,
+      `SELECT COALESCE(SUM(balance) FILTER (WHERE code='POINTS'),0)::bigint AS points_outstanding,
+              COALESCE(SUM(balance) FILTER (WHERE code='EGP'),0)::bigint AS cash_outstanding_minor
+       FROM wallets WHERE kind = 'driver'`);
+    const held = await one(c, `SELECT COALESCE(SUM(amount_minor),0)::bigint AS s FROM withdrawals WHERE status IN ('pending','approved')`);
+    return {
+      from, to, totals, daily, per_scanner: perScanner, pending,
+      liabilities: { ...liabilities, cash_held_for_withdrawals_minor: held.s },
+    };
+  });
+  res.json(out);
+}));
+
+adminRouter.get('/visits', h(async (req, res) => {
+  const q = z.object({
+    driver_id: z.string().uuid().optional(),
+    scanner_id: z.string().uuid().optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(100),
+  }).parse(req.query);
+  res.json(await many(pool,
+    `SELECT v.id, v.occurred_at, v.outcome, v.points, v.cash_minor, v.source, v.evidence_key IS NOT NULL AS has_evidence,
+       d.name AS driver_name, s.name AS scanner_name, sd.name AS device_name
+     FROM visits v JOIN users d ON d.id = v.driver_id JOIN users s ON s.id = v.scanner_id
+     LEFT JOIN scanner_devices sd ON sd.id = v.device_id
+     WHERE ($1::uuid IS NULL OR v.driver_id = $1) AND ($2::uuid IS NULL OR v.scanner_id = $2)
+     ORDER BY v.occurred_at DESC LIMIT $3`, [q.driver_id ?? null, q.scanner_id ?? null, q.limit]));
+}));
+
+adminRouter.get('/orders', h(async (req, res) => {
+  const q = z.object({ limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(req.query);
+  res.json(await many(pool,
+    `SELECT o.id, o.created_at, o.status, o.pay_asset, o.total, o.source, d.name AS driver_name, s.name AS scanner_name
+     FROM orders o JOIN users d ON d.id = o.driver_id JOIN users s ON s.id = o.scanner_id
+     ORDER BY o.created_at DESC LIMIT $1`, [q.limit]));
+}));
+
+// ───────── Manual adjustment (owner only, T8) ─────────
+adminRouter.post('/adjustments', ownerOnly, h(async (req, res) => {
+  const b = z.object({
+    driver_id: z.string().uuid(),
+    asset: z.enum(['POINTS', 'EGP']),
+    amount: z.number().int().refine((n) => n !== 0, 'non-zero'),
+    reason: z.string().trim().min(5).max(500),
+  }).parse(req.body);
+  const key = idempotencyKey(req);
+  const out = await tx(async (c) => {
+    const d = await one(c, `SELECT 1 FROM wallets WHERE user_id = $1`, [b.driver_id]);
+    if (!d) throw new DomainError('NOT_FOUND', 'Driver wallet not found');
+    const sys = b.asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP';
+    const r = await post(c, {
+      kind: 'ADJUSTMENT', idempotencyKey: `adj:${key}`, actorId: auth(req).userId, sourceType: 'manual',
+      occurredAt: new Date(), meta: { reason: b.reason },
+      legs: [{ system: sys, asset: b.asset, amount: -b.amount }, { driver: b.driver_id, asset: b.asset, amount: b.amount }],
+    });
+    if (!r.replayed) {
+      await audit(c, actorOf(req), 'ledger.adjustment', 'driver', b.driver_id, { asset: b.asset, amount: b.amount, reason: b.reason, txn_id: r.txnId });
+      await c.query(
+        `INSERT INTO anomaly_alerts (rule, subject_type, subject_id, window_key, details) VALUES ('MANUAL_ADJUSTMENT','driver',$1,$2,$3)`,
+        [b.driver_id, r.txnId, JSON.stringify({ asset: b.asset, amount: b.amount, reason: b.reason, by: auth(req).userId })]);
+      await notifyUser(c, b.driver_id, 'adjustment', 'تعديل على رصيدك', b.reason, { asset: b.asset, amount: b.amount });
+    }
+    return { txn_id: r.txnId, replayed: r.replayed, balance: await balances(c, b.driver_id) };
+  });
+  res.status(out.replayed ? 200 : 201).json(out);
+}));
+
+// ───────── Settings ─────────
+const settingsSchema = z.object({
+  cooldownMinutes: z.number().int().min(0).max(7 * 24 * 60),
+  qrWindowSec: z.number().int().min(15).max(600),
+  qrReplayWindowSec: z.number().int().min(30).max(3600),
+  rewardOverrideMaxPct: z.number().int().min(0).max(100),
+  scannerDailyGrantCap: z.number().int().min(0).max(100_000),
+  scannerDailyCashCapMinor: z.number().int().min(0),
+  minWithdrawalMinor: z.number().int().min(1),
+  orderConfirmTimeoutSec: z.number().int().min(15).max(600),
+  requirePlatePhotoForCash: z.boolean(),
+  newDestinationCooldownHours: z.number().int().min(0).max(168),
+  maxClockSkewSec: z.number().int().min(0).max(3600),
+  offline: z.object({
+    maxOfflineHours: z.number().int().min(1).max(168),
+    maxGrantsPerDevice: z.number().int().min(0),
+    maxCashPerDeviceMinor: z.number().int().min(0),
+    purchaseCapPointsPerDriver: z.number().int().min(0),
+    cashPurchasesEnabled: z.boolean(),
+    purchaseCapCashMinorPerDriver: z.number().int().min(0),
+  }).partial(),
+}).partial();
+
+adminRouter.get('/settings', h(async (_req, res) => { res.json(await withClient((c) => getRest(c))); }));
+adminRouter.patch('/settings', ownerOnly, h(async (req, res) => {
+  const b = z.object({ name: z.string().trim().min(1).max(100).optional(), settings: settingsSchema.optional() }).parse(req.body);
+  const out = await tx(async (c) => {
+    const before = await getRest(c);
+    const merged = mergeSettings({
+      ...before.settings, ...(b.settings ?? {}),
+      offline: { ...before.settings.offline, ...(b.settings?.offline ?? {}) },
+    });
+    await c.query(`UPDATE rest_settings SET settings = $1, name = COALESCE($2, name), updated_at = now() WHERE id = 1`,
+      [JSON.stringify(merged), b.name ?? null]);
+    await audit(c, actorOf(req), 'settings.update', 'rest_settings', '1', { before, after: { name: b.name, settings: merged } });
+    return getRest(c);
+  });
+  res.json(out);
+}));
+
+// ───────── Audit, alerts, reconciliation ─────────
+adminRouter.get('/audit-logs', h(async (req, res) => {
+  const q = z.object({
+    cursor: z.coerce.number().int().optional(),
+    entity_type: z.string().max(40).optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(100),
+  }).parse(req.query);
+  const rows = await many(pool,
+    `SELECT a.*, u.name AS actor_name FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
+     WHERE ($1::bigint IS NULL OR a.id < $1) AND ($2::text IS NULL OR a.entity_type = $2) ORDER BY a.id DESC LIMIT $3`,
+    [q.cursor ?? null, q.entity_type ?? null, q.limit]);
+  res.json({ items: rows, next_cursor: rows.length === q.limit ? rows[rows.length - 1].id : null });
+}));
+
+adminRouter.get('/alerts', h(async (req, res) => {
+  const q = z.object({ status: z.enum(['open', 'acknowledged', 'dismissed']).default('open') }).parse(req.query);
+  res.json(await many(pool, `SELECT * FROM anomaly_alerts WHERE status = $1 ORDER BY created_at DESC LIMIT 200`, [q.status]));
+}));
+for (const [path, status] of [['ack', 'acknowledged'], ['dismiss', 'dismissed']] as const) {
+  adminRouter.post(`/alerts/:id/${path}`, h(async (req, res) => {
+    const id = uuidParam(req);
+    await tx(async (c) => {
+      const r = await c.query(
+        `UPDATE anomaly_alerts SET status = $2, handled_by = $3, handled_at = now() WHERE id = $1 AND status = 'open'`,
+        [id, status, auth(req).userId]);
+      if (!r.rowCount) throw new DomainError('NOT_FOUND');
+      await audit(c, actorOf(req), `alert.${path}`, 'anomaly_alert', id);
+    });
+    res.json({ ok: true });
+  }));
+}
+
+adminRouter.post('/reconcile', ownerOnly, h(async (_req, res) => {
+  const out = await tx(async (c) => {
+    const v = await reconcile(c);
+    await c.query(`INSERT INTO reconciliation_runs (ok, violations) VALUES ($1, $2)`, [v.length === 0, JSON.stringify(v)]);
+    return { ok: v.length === 0, violations: v };
+  });
+  res.json(out);
+}));

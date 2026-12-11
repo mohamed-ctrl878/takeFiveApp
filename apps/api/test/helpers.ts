@@ -1,0 +1,110 @@
+import pg from 'pg';
+import request from 'supertest';
+import { randomUUID } from 'node:crypto';
+import { createQr, generateDeviceKeyPair, signBytes } from '@tf/qr-protocol';
+import { buildApp } from '../src/app.js';
+import { pool } from '../src/db.js';
+import { hashPassword, randomToken, sha256, encryptField } from '../src/lib/crypto.js';
+import { newTotpSecret, totpCode } from '../src/lib/totp.js';
+import { clearLedgerCaches } from '../src/ledger/ledger.js';
+import { loginLimiter, otpIpLimiter } from '../src/routes/auth.js';
+
+export const app = buildApp();
+export const api = () => request(app);
+export const owner = new pg.Pool({ connectionString: process.env.DATABASE_OWNER_URL, max: 3 });
+
+const TABLES = [
+  'qr_nonce_uses', 'flagged_events', 'order_items', 'orders', 'withdrawals', 'visits', 'ledger_entries', 'ledger_transactions',
+  'wallets', 'driver_profiles', 'driver_devices', 'staff_device_bindings', 'scanner_devices', 'refresh_tokens', 'otp_codes',
+  'notifications', 'push_subscriptions', 'anomaly_alerts', 'audit_logs', 'outbox_events', 'user_status_events', 'rules_versions',
+  'catalog_items', 'vehicle_classes', 'users', 'daily_summary', 'reconciliation_runs',
+];
+
+export async function resetDb(settings: Record<string, unknown> = {}) {
+  await owner.query(`TRUNCATE ${TABLES.join(', ')} RESTART IDENTITY CASCADE`);
+  await owner.query(`INSERT INTO wallets (kind, code, asset) VALUES
+    ('system','ISSUANCE_POINTS','POINTS'),('system','ISSUANCE_EGP','EGP'),('system','SALES_POINTS','POINTS'),('system','SALES_EGP','EGP'),
+    ('system','WITHDRAWAL_HOLD_EGP','EGP'),('system','PAYOUTS_EGP','EGP'),('system','ADJUSTMENTS_POINTS','POINTS'),('system','ADJUSTMENTS_EGP','EGP'),
+    ('system','WRITE_OFFS_POINTS','POINTS'),('system','WRITE_OFFS_EGP','EGP')`);
+  await owner.query(`UPDATE rest_settings SET settings = $1, name = 'استراحة الاختبار'`, [JSON.stringify(settings)]);
+  clearLedgerCaches();
+  otpIpLimiter.reset();
+  loginLimiter.reset();
+}
+
+export async function setSettings(settings: Record<string, unknown>) {
+  await owner.query(`UPDATE rest_settings SET settings = $1`, [JSON.stringify(settings)]);
+}
+
+export const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
+
+/** Owner with TOTP already enrolled; returns a full-scope token. */
+export async function makeAdmin(role: 'owner' | 'admin' = 'owner') {
+  const secret = newTotpSecret();
+  const email = `${role}-${randomToken(4)}@test.local`.toLowerCase();
+  const r = await owner.query(
+    `INSERT INTO users (role, name, email, password_hash, totp_secret_enc, totp_enabled) VALUES ($1,$2,$3,$4,$5,true) RETURNING id`,
+    [role, `مدير ${role}`, email, await hashPassword('password123'), encryptField(secret)]);
+  const res = await api().post('/v1/auth/staff/login').send({ login: email, password: 'password123', totp: totpCode(secret, Date.now()) });
+  if (res.status !== 200) throw new Error(`admin login failed: ${JSON.stringify(res.body)}`);
+  return { id: r.rows[0].id as string, token: res.body.access_token as string, email, secret };
+}
+
+export async function makeVehicleClass(adminToken: string, points = 30, cash = 8000, code = 'MINIBUS') {
+  const r = await api().post('/v1/admin/vehicle-classes').set(bearer(adminToken))
+    .send({ code, name_ar: 'ميكروباص', reward_points: points, reward_cash_minor: cash });
+  if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  return r.body.id as string;
+}
+
+export async function makeItem(adminToken: string, pricePoints: number | null, priceCash: number | null, name = 'شاي') {
+  const r = await api().post('/v1/admin/catalog-items').set(bearer(adminToken))
+    .send({ name_ar: name, price_points: pricePoints, price_cash_minor: priceCash });
+  if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  return r.body.id as string;
+}
+
+export async function makeScanner(adminToken: string, name = 'ماسح 1') {
+  const phone = `+2010${Math.floor(10000000 + Math.random() * 89999999)}`;
+  const s = await api().post('/v1/admin/staff').set(bearer(adminToken)).send({ name, role: 'scanner', phone, password: 'scannerpass1' });
+  if (s.status !== 201) throw new Error(JSON.stringify(s.body));
+  const d = await api().post('/v1/admin/scanner-devices').set(bearer(adminToken)).send({ name: `جهاز ${name}`, staff_ids: [s.body.id] });
+  const l = await api().post('/v1/auth/staff/login').send({ login: phone, password: 'scannerpass1', device_id: d.body.id, device_secret: d.body.device_secret });
+  if (l.status !== 200) throw new Error(JSON.stringify(l.body));
+  return { id: s.body.id as string, deviceId: d.body.id as string, token: l.body.access_token as string, phone, secret: d.body.device_secret as string };
+}
+
+let phoneSeq = 0;
+/** Driver who signed up by OTP, registered, registered a device key, and (optionally) was approved. */
+export async function makeDriver(adminToken: string, vehicleClassId: string, approve = true) {
+  phoneSeq++;
+  const phone = `+20111${String(Date.now()).slice(-5)}${String(phoneSeq).padStart(3, '0')}`;
+  const o = await api().post('/v1/auth/otp/request').send({ phone });
+  const v = await api().post('/v1/auth/otp/verify').send({ phone, code: o.body.dev_code });
+  if (v.status !== 200) throw new Error(JSON.stringify(v.body));
+  const token = v.body.access_token as string;
+  const driverId = v.body.user.id as string;
+  const reg = await api().post('/v1/driver/register').set(bearer(token)).send({
+    name: `سائق ${phoneSeq}`, license_no: `LIC-${phone}`, plate: `ق ر ${phoneSeq}${Date.now() % 10000}`, vehicle_class_id: vehicleClassId,
+  });
+  if (reg.status !== 201) throw new Error(JSON.stringify(reg.body));
+  const keys = await generateDeviceKeyPair();
+  const kid = `k${randomToken(8)}`;
+  const dv = await api().post('/v1/driver/devices').set(bearer(token)).send({ kid, public_jwk: keys.publicJwk });
+  if (dv.status !== 201) throw new Error(JSON.stringify(dv.body));
+  if (approve) {
+    const a = await api().post(`/v1/admin/drivers/${driverId}/approve`).set(bearer(adminToken)).send({});
+    if (a.status !== 200) throw new Error(JSON.stringify(a.body));
+  }
+  const qr = (atSec = Date.now() / 1000) => createQr(keys.privateKey, { memberId: driverId, kid, nowSec: atSec });
+  const sign = (msg: string) => signBytes(keys.privateKey, new Uint8Array(new TextEncoder().encode(msg)));
+  return { id: driverId, token, phone, kid, keys, qr, sign };
+}
+
+export async function otp(phone: string, purpose: 'withdrawal' | 'device' | 'login') {
+  const r = await api().post('/v1/auth/otp/request').send({ phone, purpose });
+  return r.body.dev_code as string;
+}
+
+export const uuid = () => randomUUID();
+export { pool, sha256 };

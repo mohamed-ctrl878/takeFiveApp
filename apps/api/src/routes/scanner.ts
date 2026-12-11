@@ -1,0 +1,106 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { DomainError } from '@tf/domain';
+import { many, pool, tx } from '../db.js';
+import { h } from '../http/async.js';
+import { actorOf, uuidParam } from '../http/ctx.js';
+import { auth, requireAuth } from '../auth/middleware.js';
+import { newObjectKey, signedUrl } from '../lib/storage.js';
+import { emitRealtime } from '../services/notify.js';
+import { consumeNonce, driverCard, verifyDriverQr } from '../services/drivers.js';
+import { cancelOrder, createOnlineOrder, orderView } from '../services/orders.js';
+import { grantReward } from '../services/rewards.js';
+
+export const scannerRouter = Router();
+scannerRouter.use(requireAuth(['scanner']));
+
+/** FR-5: verify QR (no nonce consumed) and return the driver card with eligibility. */
+scannerRouter.post('/scan', h(async (req, res) => {
+  const b = z.object({ qr: z.string().max(1024) }).parse(req.body);
+  const card = await tx(async (c) => {
+    const p = await verifyDriverQr(c, b.qr);
+    return driverCard(c, p.mid);
+  });
+  res.json(card);
+}));
+
+scannerRouter.post('/uploads/evidence', h(async (_req, res) => {
+  const key = newObjectKey('evidence', 'jpg');
+  res.json({ key, upload_url: signedUrl('put', key, 600), method: 'PUT' });
+}));
+
+/** FR-6..FR-8: grant (idempotent on client_event_id). */
+scannerRouter.post('/rewards', h(async (req, res) => {
+  const b = z.object({
+    client_event_id: z.string().uuid(),
+    qr: z.string().max(1024),
+    outcome: z.enum(['NONE', 'POINTS', 'POINTS_AND_CASH']),
+    vehicle_class_id: z.string().uuid().optional(),
+    override: z.object({ points: z.number().int().nonnegative().optional(), cash_minor: z.number().int().nonnegative().optional() }).optional(),
+    evidence_key: z.string().max(200).optional(),
+  }).parse(req.body);
+  const a = auth(req);
+  const r = await tx(async (c) => {
+    const p = await verifyDriverQr(c, b.qr);
+    await consumeNonce(c, p, 'REWARD', b.client_event_id);
+    return grantReward(c, {
+      driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, outcome: b.outcome, vehicleClassId: b.vehicle_class_id,
+      override: b.override ? { points: b.override.points, cashMinor: b.override.cash_minor } : undefined,
+      occurredAt: new Date(), clientEventId: b.client_event_id, source: 'online', evidenceKey: b.evidence_key, actor: actorOf(req),
+    });
+  });
+  emitRealtime(r.realtime);
+  const { realtime: _rt, ...body } = r;
+  res.status(r.replayed ? 200 : 201).json(body);
+}));
+
+scannerRouter.get('/catalog', h(async (_req, res) => {
+  res.json(await many(pool, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor FROM catalog_items WHERE active ORDER BY category, name_ar`));
+}));
+
+/** FR-10: create an order; the driver confirms on their phone. */
+scannerRouter.post('/orders', h(async (req, res) => {
+  const b = z.object({
+    client_event_id: z.string().uuid(),
+    qr: z.string().max(1024),
+    pay_asset: z.enum(['POINTS', 'EGP']),
+    items: z.array(z.object({ item_id: z.string().uuid(), qty: z.number().int().min(1).max(100) })).min(1).max(50),
+  }).parse(req.body);
+  const a = auth(req);
+  const r = await tx(async (c) => {
+    const p = await verifyDriverQr(c, b.qr);
+    await consumeNonce(c, p, 'PURCHASE', b.client_event_id);
+    return createOnlineOrder(c, {
+      driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, payAsset: b.pay_asset,
+      items: b.items.map((i) => ({ itemId: i.item_id, qty: i.qty })), clientEventId: b.client_event_id, actor: actorOf(req),
+    });
+  });
+  emitRealtime(r.realtime);
+  res.status(r.replayed ? 200 : 201).json(r.order);
+}));
+
+scannerRouter.get('/orders/:id', h(async (req, res) => {
+  const c = await pool.connect();
+  try {
+    const o = await orderView(c, uuidParam(req));
+    if (o.scanner_id !== auth(req).userId) throw new DomainError('NOT_FOUND');
+    res.json(o);
+  } finally { c.release(); }
+}));
+
+scannerRouter.post('/orders/:id/cancel', h(async (req, res) => {
+  const r = await tx((c) => cancelOrder(c, { orderId: uuidParam(req), userId: auth(req).userId, byDriver: false, actor: actorOf(req) }));
+  emitRealtime(r.realtime);
+  res.json(r.order);
+}));
+
+scannerRouter.get('/activity', h(async (req, res) => {
+  const a = auth(req);
+  const visits = await many(pool,
+    `SELECT v.id, v.occurred_at, v.outcome, v.points, v.cash_minor, v.source, u.name AS driver_name
+     FROM visits v JOIN users u ON u.id = v.driver_id WHERE v.scanner_id = $1 ORDER BY v.occurred_at DESC LIMIT 50`, [a.userId]);
+  const orders = await many(pool,
+    `SELECT o.id, o.created_at, o.status, o.pay_asset, o.total, o.source, u.name AS driver_name
+     FROM orders o JOIN users u ON u.id = o.driver_id WHERE o.scanner_id = $1 ORDER BY o.created_at DESC LIMIT 50`, [a.userId]);
+  res.json({ visits, orders });
+}));

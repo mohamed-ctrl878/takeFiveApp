@@ -1,0 +1,17 @@
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    include: ['test/**/*.test.ts'],
+    globalSetup: ['test/global-setup.ts'],
+    fileParallelism: false,
+    testTimeout: 30000,
+    hookTimeout: 60000,
+    env: {
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgres://tf_app:tf_app_dev@localhost:5434/takefive_test',
+      DATABASE_OWNER_URL: 'postgres://tf_owner:tf_owner_dev@localhost:5434/takefive_test',
+      STORAGE_DIR: './.test-storage',
+      OTP_DEV_ECHO: '1',
+    },
+  },
+});

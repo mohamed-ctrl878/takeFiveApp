@@ -1,0 +1,13 @@
+import { createServer } from 'node:http';
+import { buildApp } from './app.js';
+import { config } from './config.js';
+import { logger } from './lib/logger.js';
+import { attachRealtime } from './realtime.js';
+
+const server = createServer(buildApp());
+attachRealtime(server);
+server.listen(config.port, () => logger.info({ port: config.port }, 'api listening'));
+
+const shutdown = () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(1), 10_000).unref(); };
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

@@ -1,0 +1,167 @@
+import { DomainError, orderConfirmationMessage, priceOrder, type Asset, type CatalogItemPrice, type OrderLineInput } from '@tf/domain';
+import { importPublicKey, verifyBytes } from '@tf/qr-protocol';
+import { many, one, type Db } from '../db.js';
+import { balances, post } from '../ledger/ledger.js';
+import { audit, type AuditActor } from './audit.js';
+import { notifyUser, type RealtimeEvent } from './notify.js';
+import { getRest } from './settings.js';
+
+export async function loadCatalog(c: Db, itemIds?: string[]): Promise<Map<string, CatalogItemPrice>> {
+  const rows = itemIds
+    ? await many(c, `SELECT * FROM catalog_items WHERE id = ANY($1::uuid[])`, [itemIds.filter((x) => /^[0-9a-f-]{36}$/i.test(x))])
+    : await many(c, `SELECT * FROM catalog_items`);
+  return new Map(rows.map((r) => [r.id, {
+    id: r.id, nameAr: r.name_ar, pricePoints: r.price_points, priceCashMinor: r.price_cash_minor, active: r.active,
+  }]));
+}
+
+async function insertOrder(c: Db, a: {
+  driverId: string; scannerId: string; deviceId: string | null; payAsset: Asset; total: number; status: string;
+  source: string; clientEventId: string; expiresAt: Date | null; occurredAt: Date;
+  lines: { itemId: string; nameSnapshot: string; qty: number; unitPrice: number; lineTotal: number }[];
+}) {
+  const o = await one(c,
+    `INSERT INTO orders (driver_id, scanner_id, device_id, pay_asset, total, status, source, client_event_id, expires_at, occurred_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+    [a.driverId, a.scannerId, a.deviceId, a.payAsset, a.total, a.status, a.source, a.clientEventId, a.expiresAt, a.occurredAt]);
+  for (const l of a.lines) {
+    await c.query(`INSERT INTO order_items (order_id, item_id, name_snapshot, qty, unit_price, line_total) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [o.id, l.itemId, l.nameSnapshot, l.qty, l.unitPrice, l.lineTotal]);
+  }
+  return o.id as string;
+}
+
+export async function orderView(c: Db, orderId: string) {
+  const o = await one(c, `SELECT * FROM orders WHERE id = $1`, [orderId]);
+  if (!o) throw new DomainError('NOT_FOUND', 'Order not found');
+  const items = await many(c, `SELECT item_id, name_snapshot, qty, unit_price, line_total FROM order_items WHERE order_id = $1`, [orderId]);
+  return {
+    order_id: o.id, driver_id: o.driver_id, scanner_id: o.scanner_id, status: o.status, pay_asset: o.pay_asset, total: o.total,
+    source: o.source, items, expires_at: o.expires_at, confirmed_at: o.confirmed_at, txn_id: o.txn_id, created_at: o.created_at,
+    confirm_message: orderConfirmationMessage({ orderId: o.id, payAsset: o.pay_asset, total: o.total }),
+  };
+}
+
+/** FR-10/FR-11: scanner creates an order; the driver confirms the exact total on their phone. */
+export async function createOnlineOrder(c: Db, a: {
+  driverId: string; scannerId: string; deviceId: string | null; items: OrderLineInput[]; payAsset: Asset;
+  clientEventId: string; actor: AuditActor;
+}): Promise<{ order: Awaited<ReturnType<typeof orderView>>; realtime: RealtimeEvent[]; replayed: boolean }> {
+  const ex = await one(c, `SELECT id FROM orders WHERE client_event_id = $1`, [a.clientEventId]);
+  if (ex) return { order: await orderView(c, ex.id), realtime: [], replayed: true };
+  const { settings } = await getRest(c);
+  const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId)), a.payAsset);
+  const bal = await balances(c, a.driverId);
+  const available = a.payAsset === 'POINTS' ? bal.points : bal.cash_minor;
+  if (available < priced.total) throw new DomainError('INSUFFICIENT_FUNDS', 'Balance too low', { available, total: priced.total });
+  const expiresAt = new Date(Date.now() + settings.orderConfirmTimeoutSec * 1000);
+  const id = await insertOrder(c, {
+    driverId: a.driverId, scannerId: a.scannerId, deviceId: a.deviceId, payAsset: a.payAsset, total: priced.total,
+    status: 'pending_confirmation', source: 'online', clientEventId: a.clientEventId, expiresAt, occurredAt: new Date(), lines: priced.lines,
+  });
+  await audit(c, a.actor, 'order.create', 'order', id, { driver_id: a.driverId, total: priced.total, pay_asset: a.payAsset });
+  const order = await orderView(c, id);
+  return { order, realtime: [{ userId: a.driverId, event: 'order.confirmation_requested', data: order }], replayed: false };
+}
+
+/** Driver confirms with a signature by their active device key over the canonical message (T7). */
+export async function confirmOrder(c: Db, a: { driverId: string; orderId: string; kid: string; signature: string; actor: AuditActor }) {
+  const o = await one(c, `SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [a.orderId]);
+  if (!o || o.driver_id !== a.driverId) throw new DomainError('NOT_FOUND', 'Order not found');
+  if (o.status === 'paid') return { order: await orderView(c, o.id), realtime: [] as RealtimeEvent[] };
+  if (o.status !== 'pending_confirmation') throw new DomainError('ORDER_NOT_PENDING', `Order is ${o.status}`);
+  if (new Date(o.expires_at) <= new Date()) {
+    await c.query(`UPDATE orders SET status = 'expired' WHERE id = $1`, [o.id]);
+    throw new DomainError('ORDER_EXPIRED', 'Order expired');
+  }
+  const key = await one(c, `SELECT public_jwk FROM driver_devices WHERE user_id = $1 AND kid = $2 AND status = 'active'`, [a.driverId, a.kid]);
+  if (!key) throw new DomainError('DEVICE_REVOKED', 'Device key not active');
+  const msg = orderConfirmationMessage({ orderId: o.id, payAsset: o.pay_asset, total: o.total });
+  const ok = await verifyBytes(await importPublicKey(key.public_jwk), new Uint8Array(new TextEncoder().encode(msg)), a.signature);
+  if (!ok) throw new DomainError('QR_SIGNATURE_INVALID', 'Confirmation signature invalid');
+
+  const r = await post(c, {
+    kind: 'PURCHASE', idempotencyKey: `purchase:${o.client_event_id}`, actorId: o.scanner_id, deviceId: o.device_id,
+    sourceType: 'order', sourceId: o.id, occurredAt: new Date(o.occurred_at), meta: { confirmed_by: a.driverId, kid: a.kid },
+    legs: o.pay_asset === 'POINTS'
+      ? [{ driver: a.driverId, asset: 'POINTS', amount: -o.total }, { system: 'SALES_POINTS', asset: 'POINTS', amount: o.total }]
+      : [{ driver: a.driverId, asset: 'EGP', amount: -o.total }, { system: 'SALES_EGP', asset: 'EGP', amount: o.total }],
+  });
+  await c.query(
+    `UPDATE orders SET status='paid', confirmed_at=now(), confirmation_kid=$2, confirmation_sig=$3, txn_id=$4 WHERE id=$1`,
+    [o.id, a.kid, a.signature, r.txnId]);
+  await audit(c, a.actor, 'order.confirm', 'order', o.id, { total: o.total, pay_asset: o.pay_asset });
+  const order = await orderView(c, o.id);
+  const bal = await balances(c, a.driverId);
+  await notifyUser(c, a.driverId, 'purchase', 'تم الدفع', `${o.total} ${o.pay_asset === 'POINTS' ? 'نقطة' : 'قرش'}`, { order_id: o.id });
+  return {
+    order,
+    realtime: [
+      { userId: o.scanner_id, event: 'order.paid', data: order },
+      { userId: a.driverId, event: 'wallet.updated', data: { balance: bal, reason: 'purchase' } },
+    ],
+  };
+}
+
+export async function cancelOrder(c: Db, a: { orderId: string; userId: string; byDriver: boolean; actor: AuditActor }) {
+  const o = await one(c, `SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [a.orderId]);
+  if (!o || (a.byDriver ? o.driver_id : o.scanner_id) !== a.userId) throw new DomainError('NOT_FOUND', 'Order not found');
+  if (o.status !== 'pending_confirmation') throw new DomainError('ORDER_NOT_PENDING', `Order is ${o.status}`);
+  await c.query(`UPDATE orders SET status = 'cancelled' WHERE id = $1`, [o.id]);
+  await audit(c, a.actor, a.byDriver ? 'order.decline' : 'order.cancel', 'order', o.id);
+  const order = await orderView(c, o.id);
+  return { order, realtime: [
+    { userId: o.driver_id, event: 'order.cancelled', data: order },
+    { userId: o.scanner_id, event: 'order.cancelled', data: order },
+  ] as RealtimeEvent[] };
+}
+
+/** Expires stale pending orders (called by the worker and lazily). */
+export async function expireOrders(c: Db): Promise<number> {
+  const r = await c.query(`UPDATE orders SET status='expired' WHERE status='pending_confirmation' AND expires_at <= now()`);
+  return r.rowCount ?? 0;
+}
+
+/**
+ * Offline purchase (doc 06 §2): no driver confirmation; bounded by caps; posted directly.
+ * Throws INSUFFICIENT_FUNDS / CAP_EXCEEDED for the sync service to flag.
+ */
+export async function postOfflinePurchase(c: Db, a: {
+  driverId: string; scannerId: string; deviceId: string; items: OrderLineInput[]; payAsset: Asset;
+  clientEventId: string; occurredAt: Date; offlineWindowStart: Date; actor: AuditActor; skipChecks?: boolean;
+  extraMeta?: Record<string, unknown>;
+}) {
+  const ex = await one(c, `SELECT id FROM orders WHERE client_event_id = $1`, [a.clientEventId]);
+  if (ex) return { order: await orderView(c, ex.id), replayed: true, realtime: [] as RealtimeEvent[] };
+  const { settings } = await getRest(c);
+  const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId)), a.payAsset);
+  if (!a.skipChecks) {
+    if (a.payAsset === 'EGP' && !settings.offline.cashPurchasesEnabled) {
+      throw new DomainError('CAP_EXCEEDED', 'Offline cash purchases are disabled');
+    }
+    const cap = a.payAsset === 'POINTS' ? settings.offline.purchaseCapPointsPerDriver : settings.offline.purchaseCapCashMinorPerDriver;
+    const spent = await one(c,
+      `SELECT COALESCE(SUM(total),0)::bigint AS s FROM orders
+       WHERE driver_id=$1 AND source='offline' AND status='paid' AND pay_asset=$2 AND occurred_at >= $3`,
+      [a.driverId, a.payAsset, a.offlineWindowStart]);
+    if (spent.s + priced.total > cap) throw new DomainError('CAP_EXCEEDED', 'Offline purchase cap per driver exceeded');
+  }
+  const id = await insertOrder(c, {
+    driverId: a.driverId, scannerId: a.scannerId, deviceId: a.deviceId, payAsset: a.payAsset, total: priced.total,
+    status: 'paid', source: a.skipChecks ? 'admin' : 'offline', clientEventId: a.clientEventId, expiresAt: null,
+    occurredAt: a.occurredAt, lines: priced.lines,
+  });
+  const r = await post(c, {
+    kind: 'PURCHASE', idempotencyKey: `purchase:${a.clientEventId}`, actorId: a.actor.userId, deviceId: a.deviceId,
+    sourceType: 'order', sourceId: id, occurredAt: a.occurredAt, meta: { source: 'offline', ...(a.extraMeta ?? {}) },
+    legs: a.payAsset === 'POINTS'
+      ? [{ driver: a.driverId, asset: 'POINTS', amount: -priced.total }, { system: 'SALES_POINTS', asset: 'POINTS', amount: priced.total }]
+      : [{ driver: a.driverId, asset: 'EGP', amount: -priced.total }, { system: 'SALES_EGP', asset: 'EGP', amount: priced.total }],
+  });
+  await c.query(`UPDATE orders SET txn_id = $2, confirmed_at = now() WHERE id = $1`, [id, r.txnId]);
+  await audit(c, a.actor, 'order.offline', 'order', id, { driver_id: a.driverId, total: priced.total, pay_asset: a.payAsset });
+  await notifyUser(c, a.driverId, 'purchase', 'تم خصم مشتريات', `${priced.total} ${a.payAsset === 'POINTS' ? 'نقطة' : 'قرش'}`, { order_id: id });
+  const bal = await balances(c, a.driverId);
+  return { order: await orderView(c, id), replayed: false,
+    realtime: [{ userId: a.driverId, event: 'wallet.updated', data: { balance: bal, reason: 'purchase' } }] as RealtimeEvent[] };
+}

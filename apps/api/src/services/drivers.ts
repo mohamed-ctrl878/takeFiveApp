@@ -1,0 +1,220 @@
+import { DomainError } from '@tf/domain';
+import { verifyQr, type DriverDirectoryEntry, type QrPayload } from '@tf/qr-protocol';
+import { many, one, type Db } from '../db.js';
+import { encryptField, lookupHash } from '../lib/crypto.js';
+import { ensureDriverWallets } from '../ledger/ledger.js';
+import { audit, type AuditActor } from './audit.js';
+import { notifyUser } from './notify.js';
+import { getRest } from './settings.js';
+
+export interface RegisterInput {
+  name: string;
+  licenseNo: string;
+  nationalId?: string;
+  plate: string;
+  vehicleClassId: string;
+  licenseImageKey?: string;
+}
+
+const normPlate = (p: string) => p.normalize('NFKC').replace(/\s+/g, ' ').trim().toUpperCase();
+
+/** FR-1/FR-2 (+ resubmission after rejection). T4: unique license/national id/plate. */
+export async function registerDriver(c: Db, userId: string, input: RegisterInput, actor: AuditActor) {
+  const u = await one(c, `SELECT id, role, status FROM users WHERE id = $1 FOR UPDATE`, [userId]);
+  if (!u || u.role !== 'driver') throw new DomainError('FORBIDDEN');
+  const existing = await one(c, `SELECT verification_status FROM driver_profiles WHERE user_id = $1 FOR UPDATE`, [userId]);
+  if (existing && existing.verification_status !== 'rejected' && existing.verification_status !== 'pending') {
+    throw new DomainError('INVALID_STATE', `Profile is ${existing.verification_status}`);
+  }
+  const vc = await one(c, `SELECT id FROM vehicle_classes WHERE id = $1 AND active`, [input.vehicleClassId]);
+  if (!vc) throw new DomainError('VALIDATION_FAILED', 'Unknown vehicle class');
+
+  const vals = [
+    userId, encryptField(input.licenseNo), lookupHash(input.licenseNo),
+    input.nationalId ? encryptField(input.nationalId) : null, input.nationalId ? lookupHash(input.nationalId) : null,
+    input.licenseImageKey ?? null, normPlate(input.plate), input.vehicleClassId,
+  ];
+  try {
+    await c.query('SAVEPOINT reg');
+    if (existing) {
+      await c.query(
+        `UPDATE driver_profiles SET license_no_enc=$2, license_no_hash=$3, national_id_enc=$4, national_id_hash=$5,
+           license_image_key=COALESCE($6, license_image_key), plate=$7, vehicle_class_id=$8,
+           verification_status='pending', reject_reason=NULL, verified_by=NULL, verified_at=NULL
+         WHERE user_id=$1`, vals);
+    } else {
+      await c.query(
+        `INSERT INTO driver_profiles (user_id, license_no_enc, license_no_hash, national_id_enc, national_id_hash,
+           license_image_key, plate, vehicle_class_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, vals);
+    }
+    await c.query('RELEASE SAVEPOINT reg');
+  } catch (e) {
+    await c.query('ROLLBACK TO SAVEPOINT reg');
+    if ((e as { code?: string }).code === '23505') {
+      const k = String((e as { constraint?: string }).constraint ?? '');
+      const field = k.includes('plate') ? 'plate' : k.includes('national') ? 'national_id' : 'license_no';
+      throw new DomainError('DUPLICATE', 'Already registered', { field });
+    }
+    throw e;
+  }
+  await c.query(`UPDATE users SET name = $2, status = 'pending' WHERE id = $1`, [userId, input.name.trim()]);
+  await ensureDriverWallets(c, userId);
+  await audit(c, actor, existing ? 'driver.resubmit' : 'driver.register', 'driver', userId, { plate: normPlate(input.plate) });
+  const admins = await many(c, `SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`);
+  for (const a of admins) await notifyUser(c, a.id, 'driver.pending', 'سائق جديد بانتظار المراجعة', input.name, { driver_id: userId });
+}
+
+async function statusEvent(c: Db, userId: string, status: string, by: string | undefined, reason?: string) {
+  await c.query(`INSERT INTO user_status_events (user_id, status, by_user_id, reason) VALUES ($1,$2,$3,$4)`,
+    [userId, status, by ?? null, reason ?? null]);
+}
+
+export type VerificationAction = 'approve' | 'reject' | 'suspend' | 'reinstate';
+
+/** FR-3 and doc 04 §3 state machine. */
+export async function changeDriverStatus(c: Db, driverId: string, action: VerificationAction, actor: AuditActor, reason?: string) {
+  const p = await one(c, `SELECT verification_status FROM driver_profiles WHERE user_id = $1 FOR UPDATE`, [driverId]);
+  if (!p) throw new DomainError('NOT_FOUND', 'Driver not found');
+  const from = p.verification_status as string;
+  const allowed: Record<VerificationAction, string[]> = {
+    approve: ['pending'], reject: ['pending'], suspend: ['approved'], reinstate: ['suspended'],
+  };
+  if (!allowed[action].includes(from)) throw new DomainError('INVALID_STATE', `Cannot ${action} a ${from} driver`);
+  if ((action === 'reject' || action === 'suspend') && !reason) throw new DomainError('VALIDATION_FAILED', 'Reason required');
+
+  const to = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'approved' }[action];
+  const userStatus = { approve: 'active', reject: 'pending', suspend: 'suspended', reinstate: 'active' }[action];
+  await c.query(
+    `UPDATE driver_profiles SET verification_status = $2, reject_reason = $3,
+       verified_by = CASE WHEN $2 = 'approved' THEN $4::uuid ELSE verified_by END,
+       verified_at = CASE WHEN $2 = 'approved' THEN now() ELSE verified_at END
+     WHERE user_id = $1`, [driverId, to, action === 'reject' ? reason : null, actor.userId]);
+  await c.query(`UPDATE users SET status = $2 WHERE id = $1`, [driverId, userStatus]);
+  await statusEvent(c, driverId, to, actor.userId, reason);
+  if (action === 'approve') {
+    // First device keys registered during onboarding become active with the approval.
+    await c.query(
+      `UPDATE driver_devices SET status = 'active', approved_at = now(), approved_by = $2
+       WHERE user_id = $1 AND status = 'pending'`, [driverId, actor.userId]);
+    await ensureDriverWallets(c, driverId);
+  }
+  await audit(c, actor, `driver.${action}`, 'driver', driverId, { from, to, reason });
+  const msg: Record<VerificationAction, [string, string]> = {
+    approve: ['تم تفعيل حسابك', 'يمكنك الآن استخدام رمز QR في الاستراحة'],
+    reject: ['تم رفض طلب التسجيل', reason ?? ''],
+    suspend: ['تم إيقاف حسابك مؤقتاً', reason ?? ''],
+    reinstate: ['تمت إعادة تفعيل حسابك', ''],
+  };
+  await notifyUser(c, driverId, `driver.${action}`, msg[action][0], msg[action][1]);
+}
+
+/**
+ * Registers a device public key. During onboarding (driver not yet approved) the key waits for approval
+ * together with the profile. A new phone after approval needs admin confirmation (doc 05 §4.4).
+ */
+export async function registerDevice(c: Db, driverId: string, kid: string, publicJwk: JsonWebKey, actor: AuditActor) {
+  if (publicJwk.kty !== 'EC' || publicJwk.crv !== 'P-256' || !publicJwk.x || !publicJwk.y || (publicJwk as any).d) {
+    throw new DomainError('VALIDATION_FAILED', 'Expected a public EC P-256 JWK');
+  }
+  const p = await one(c, `SELECT verification_status FROM driver_profiles WHERE user_id = $1`, [driverId]);
+  const pending = await one(c, `SELECT count(*)::int AS n FROM driver_devices WHERE user_id = $1 AND status = 'pending'`, [driverId]);
+  if (pending.n >= 3) throw new DomainError('LIMIT_EXCEEDED', 'Too many pending devices');
+  const row = await one(c,
+    `INSERT INTO driver_devices (user_id, kid, public_jwk) VALUES ($1,$2,$3) RETURNING id, kid, status`,
+    [driverId, kid, JSON.stringify({ kty: 'EC', crv: 'P-256', x: publicJwk.x, y: publicJwk.y })]);
+  await audit(c, actor, 'driver_device.register', 'driver_device', row.id, { kid });
+  if (p?.verification_status === 'approved') {
+    const admins = await many(c, `SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`);
+    for (const a of admins) await notifyUser(c, a.id, 'device.pending', 'جهاز جديد لسائق بانتظار الموافقة', kid, { driver_id: driverId });
+  }
+  return row;
+}
+
+/** Admin approves a pending driver phone: activates it and revokes the previous ones. */
+export async function approveDevice(c: Db, deviceId: string, actor: AuditActor) {
+  const d = await one(c, `SELECT id, user_id, status FROM driver_devices WHERE id = $1 FOR UPDATE`, [deviceId]);
+  if (!d) throw new DomainError('NOT_FOUND', 'Device not found');
+  if (d.status !== 'pending') throw new DomainError('INVALID_STATE', `Device is ${d.status}`);
+  await c.query(`UPDATE driver_devices SET status='revoked', revoked_at=now() WHERE user_id=$1 AND status='active'`, [d.user_id]);
+  await c.query(`UPDATE driver_devices SET status='active', approved_at=now(), approved_by=$2 WHERE id=$1`, [deviceId, actor.userId]);
+  await audit(c, actor, 'driver_device.approve', 'driver_device', deviceId, { driver_id: d.user_id });
+  await notifyUser(c, d.user_id, 'device.approved', 'تمت الموافقة على جهازك الجديد', '');
+}
+
+export async function revokeDevice(c: Db, deviceId: string, actor: AuditActor) {
+  const r = await one(c,
+    `UPDATE driver_devices SET status='revoked', revoked_at=now() WHERE id=$1 AND status <> 'revoked' RETURNING user_id`, [deviceId]);
+  if (!r) throw new DomainError('NOT_FOUND', 'Device not found or already revoked');
+  await audit(c, actor, 'driver_device.revoke', 'driver_device', deviceId, { driver_id: r.user_id });
+}
+
+/** Directory entry with *current* status (online checks). */
+export async function directoryEntry(c: Db, driverId: string): Promise<DriverDirectoryEntry | undefined> {
+  if (!/^[0-9a-f-]{36}$/i.test(driverId)) return undefined;
+  const p = await one(c,
+    `SELECT u.id, u.status AS user_status, p.verification_status FROM users u
+     JOIN driver_profiles p ON p.user_id = u.id WHERE u.id = $1 AND u.role = 'driver'`, [driverId]);
+  if (!p) return undefined;
+  const keys = await many(c, `SELECT kid, public_jwk, status FROM driver_devices WHERE user_id = $1 AND status <> 'pending'`, [driverId]);
+  const status = p.verification_status === 'approved' && p.user_status === 'active' ? 'approved' : p.verification_status;
+  return { memberId: p.id, status, keys: keys.map((k) => ({ kid: k.kid, publicJwk: k.public_jwk, revoked: k.status === 'revoked' })) };
+}
+
+/** Directory entry *as of* a past instant (offline sync re-validation, doc 06 §7). */
+export async function directoryEntryAsOf(c: Db, driverId: string, at: Date): Promise<DriverDirectoryEntry | undefined> {
+  if (!/^[0-9a-f-]{36}$/i.test(driverId)) return undefined;
+  const ev = await one(c,
+    `SELECT status FROM user_status_events WHERE user_id = $1 AND at <= $2 ORDER BY at DESC, id DESC LIMIT 1`, [driverId, at]);
+  if (!ev) return { memberId: driverId, status: 'pending', keys: [] };
+  const keys = await many(c,
+    `SELECT kid, public_jwk, approved_at, revoked_at FROM driver_devices
+     WHERE user_id = $1 AND approved_at IS NOT NULL AND approved_at <= $2`, [driverId, at]);
+  return {
+    memberId: driverId,
+    status: ev.status,
+    keys: keys.map((k) => ({ kid: k.kid, publicJwk: k.public_jwk, revoked: k.revoked_at !== null && new Date(k.revoked_at) <= at })),
+  };
+}
+
+/** Verifies a QR against the current directory (no nonce consumption). */
+export async function verifyDriverQr(c: Db, qr: string, now = new Date()): Promise<QrPayload> {
+  const { settings } = await getRest(c);
+  return verifyQr(qr, { nowSec: now.getTime() / 1000, windowSec: settings.qrWindowSec, lookupDriver: (id) => directoryEntry(c, id) });
+}
+
+/** Records (driver, nonce, purpose); throws QR_REPLAYED if already used. */
+export async function consumeNonce(c: Db, p: QrPayload, purpose: 'REWARD' | 'PURCHASE', clientEventId: string) {
+  const r = await c.query(
+    `INSERT INTO qr_nonce_uses (driver_id, nonce, purpose, client_event_id) VALUES ($1,$2,$3,$4)
+     ON CONFLICT DO NOTHING`, [p.mid, p.n, purpose, clientEventId]);
+  if (r.rowCount === 0) {
+    const ex = await one(c, `SELECT client_event_id FROM qr_nonce_uses WHERE driver_id=$1 AND nonce=$2 AND purpose=$3`, [p.mid, p.n, purpose]);
+    if (ex?.client_event_id !== clientEventId) throw new DomainError('QR_REPLAYED', 'This QR was already used');
+  }
+}
+
+/** Driver card shown to the scanner after a scan (FR-5). */
+export async function driverCard(c: Db, driverId: string) {
+  const { settings } = await getRest(c);
+  const d = await one(c,
+    `SELECT u.id, u.name, p.plate, p.vehicle_class_id, vc.code AS vc_code, vc.name_ar AS vc_name_ar,
+            vc.reward_points, vc.reward_cash_minor
+     FROM users u JOIN driver_profiles p ON p.user_id = u.id JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id
+     WHERE u.id = $1`, [driverId]);
+  if (!d) throw new DomainError('NOT_FOUND', 'Driver not found');
+  const last = await one(c,
+    `SELECT occurred_at FROM visits WHERE driver_id = $1 AND txn_id IS NOT NULL ORDER BY occurred_at DESC LIMIT 1`, [driverId]);
+  const bal = await many(c, `SELECT code, balance FROM wallets WHERE user_id = $1`, [driverId]);
+  const nextEligible = last ? new Date(new Date(last.occurred_at).getTime() + settings.cooldownMinutes * 60_000) : null;
+  return {
+    driver_id: d.id,
+    name: d.name,
+    plate: d.plate,
+    vehicle_class: { id: d.vehicle_class_id, code: d.vc_code, name_ar: d.vc_name_ar, reward_points: d.reward_points, reward_cash_minor: d.reward_cash_minor },
+    cooldown: { active: nextEligible !== null && nextEligible > new Date(), next_eligible_at: nextEligible && nextEligible > new Date() ? nextEligible.toISOString() : null },
+    balance: {
+      points: bal.find((b) => b.code === 'POINTS')?.balance ?? 0,
+      cash_minor: bal.find((b) => b.code === 'EGP')?.balance ?? 0,
+    },
+  };
+}

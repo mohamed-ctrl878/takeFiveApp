@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+*.log
+coverage/
+storage/
+.test-storage/
+apps/api/storage/
+apps/api/.test-storage/

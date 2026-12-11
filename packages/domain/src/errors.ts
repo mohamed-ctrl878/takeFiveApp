@@ -1,0 +1,42 @@
+/** Stable machine-readable error codes shared by server and clients (doc 04 §2.2, doc 06 §7). */
+export type ErrorCode =
+  | 'VALIDATION_FAILED'
+  | 'UNAUTHENTICATED'
+  | 'FORBIDDEN'
+  | 'NOT_FOUND'
+  | 'QR_MALFORMED'
+  | 'QR_WRONG_ISSUER'
+  | 'QR_EXPIRED'
+  | 'QR_SIGNATURE_INVALID'
+  | 'QR_REPLAYED'
+  | 'QR_PROOF_INVALID'
+  | 'DRIVER_NOT_ACTIVE'
+  | 'DEVICE_REVOKED'
+  | 'COOLDOWN_ACTIVE'
+  | 'COOLDOWN_CONFLICT'
+  | 'LIMIT_EXCEEDED'
+  | 'CAP_EXCEEDED'
+  | 'INSUFFICIENT_FUNDS'
+  | 'ORDER_EXPIRED'
+  | 'ORDER_NOT_PENDING'
+  | 'ITEM_NOT_PRICED_IN_ASSET'
+  | 'ITEM_UNAVAILABLE'
+  | 'OVERRIDE_OUT_OF_BOUNDS'
+  | 'AMOUNT_BELOW_MINIMUM'
+  | 'INVALID_STATE'
+  | 'CLOCK_SUSPECT'
+  | 'OTP_INVALID'
+  | 'RATE_LIMITED'
+  | 'DUPLICATE'
+  | 'CONFLICT';
+
+export class DomainError extends Error {
+  constructor(
+    public readonly code: ErrorCode,
+    message?: string,
+    public readonly details?: Record<string, unknown>,
+  ) {
+    super(message ?? code);
+    this.name = 'DomainError';
+  }
+}
