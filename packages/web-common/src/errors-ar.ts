@@ -1,0 +1,52 @@
+import { ApiError } from './api.js';
+
+const AR: Record<string, string> = {
+  NETWORK: 'لا يوجد اتصال بالإنترنت',
+  VALIDATION_FAILED: 'البيانات المدخلة غير صحيحة',
+  UNAUTHENTICATED: 'انتهت الجلسة، سجّل الدخول مرة أخرى',
+  FORBIDDEN: 'غير مسموح بهذا الإجراء',
+  NOT_FOUND: 'غير موجود',
+  QR_MALFORMED: 'رمز QR غير صالح',
+  QR_EXPIRED: 'رمز QR منتهي، اطلب من السائق تحديث الشاشة',
+  QR_SIGNATURE_INVALID: 'رمز QR غير موثّق أو مزوّر',
+  QR_REPLAYED: 'تم استخدام هذا الرمز من قبل، اطلب رمزاً جديداً',
+  QR_PROOF_INVALID: 'إثبات الحضور غير صالح',
+  DRIVER_NOT_ACTIVE: 'حساب السائق غير مفعّل أو موقوف',
+  DEVICE_REVOKED: 'هذا الجهاز ملغى',
+  COOLDOWN_ACTIVE: 'السائق حصل على مكافأة مؤخراً',
+  COOLDOWN_CONFLICT: 'مكافأة مكررة خلال فترة الانتظار',
+  LIMIT_EXCEEDED: 'تم الوصول للحد اليومي',
+  CAP_EXCEEDED: 'تم تجاوز الحد المسموح',
+  INSUFFICIENT_FUNDS: 'الرصيد غير كافٍ',
+  ORDER_EXPIRED: 'انتهت مهلة تأكيد الطلب',
+  ORDER_NOT_PENDING: 'الطلب لم يعد بانتظار التأكيد',
+  ITEM_NOT_PRICED_IN_ASSET: 'هذا الصنف لا يُدفع بالنقاط',
+  ITEM_UNAVAILABLE: 'الصنف غير متاح',
+  OVERRIDE_OUT_OF_BOUNDS: 'القيمة خارج الحدود المسموحة',
+  AMOUNT_BELOW_MINIMUM: 'المبلغ أقل من الحد الأدنى',
+  INVALID_STATE: 'لا يمكن تنفيذ هذا الإجراء في الحالة الحالية',
+  CLOCK_SUSPECT: 'وقت الجهاز غير صحيح',
+  OTP_INVALID: 'الرمز غير صحيح أو منتهي',
+  RATE_LIMITED: 'محاولات كثيرة، حاول لاحقاً',
+  DUPLICATE: 'مسجّل من قبل',
+  DEVICE_REVOKED_LOCAL: 'الجهاز ملغى',
+  OFFLINE_EXPIRED: 'انتهت مدة العمل بدون إنترنت، يجب المزامنة',
+};
+
+const FIELD_AR: Record<string, string> = { license_no: 'رقم الرخصة', plate: 'رقم اللوحة', national_id: 'الرقم القومي', phone: 'رقم الهاتف' };
+
+export function errorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    let msg = AR[e.code] ?? e.message ?? e.code;
+    if (e.code === 'DUPLICATE' && e.body.field) msg = `${FIELD_AR[e.body.field] ?? e.body.field} مسجّل من قبل`;
+    if (e.code === 'AMOUNT_BELOW_MINIMUM' && e.body.min_minor) msg += ` (${(e.body.min_minor / 100).toFixed(2)} ج.م)`;
+    if (e.body.approvable_at) {
+      msg = `وجهة سحب جديدة في فترة الأمان. يمكن الموافقة بعد ${new Date(e.body.approvable_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}`;
+    }
+    return msg;
+  }
+  if (e && typeof e === 'object' && 'code' in e && typeof (e as any).code === 'string' && AR[(e as any).code]) return AR[(e as any).code];
+  return e instanceof Error ? e.message : String(e);
+}
+
+export const reasonText = (code: string) => AR[code] ?? code;

@@ -14,7 +14,10 @@ for how the code differs from the original design package in [docs/](docs/README
 | `packages/domain`: business rules (rewards, cooldown, caps, pricing, withdrawals, clock) | Done, unit-tested |
 | `packages/qr-protocol`: ECDSA P-256 rotating QR, sign/verify shared by phone, scanner and server | Done, unit-tested |
 | `apps/api`: REST API, ledger, auth, offline sync, admin, realtime, worker | Done, integration-tested against PostgreSQL |
-| `apps/web-driver`, `apps/web-scanner`, `apps/web-admin` (PWAs) | **Not started** |
+| `apps/web-driver`: driver PWA (OTP login, registration, rotating QR, order confirmation, withdrawals) | Done |
+| `apps/web-scanner`: staff PWA (camera scan, rewards, sales, full offline mode with sync queue) | Done |
+| `apps/web-admin`: admin console (approvals, withdrawals, flagged events, fraud alerts, catalog, staff, devices, settings, audit, reports) | Done |
+| `packages/web-common`: shared API client, Arabic RTL styles, formatting, components | Done |
 
 ## Quick start (development)
 
@@ -24,14 +27,25 @@ Requirements: Node 20+, Docker, pnpm via corepack.
 corepack pnpm@9.15.0 install
 corepack pnpm@9.15.0 db:up            # PostgreSQL 16 on localhost:5434
 corepack pnpm@9.15.0 migrate          # creates role tf_app and the schema
-cd apps/api
-corepack pnpm@9.15.0 create-owner --name "Owner" --email owner@example.com --password "long-password-here"
-corepack pnpm@9.15.0 dev              # API on :4000 (OTP codes printed to the console in dev)
-corepack pnpm@9.15.0 worker           # background jobs, in a second terminal
+corepack pnpm@9.15.0 build            # builds packages/domain and packages/qr-protocol (the apps import their dist)
+corepack pnpm@9.15.0 seed:dev         # empty DB only: owner, vehicle classes, catalog, one scanner + device; prints logins
+corepack pnpm@9.15.0 dev:api          # API on :4000 (OTP codes are printed and echoed to the app in dev)
+corepack pnpm@9.15.0 dev:worker       # background jobs
+corepack pnpm@9.15.0 dev:apps         # driver :5173, scanner :5174, admin :5175
 ```
 
-The owner logs in with `POST /v1/auth/staff/login`, gets an `mfa_setup` token, enrols TOTP with
-`/v1/auth/mfa/setup` + `/v1/auth/mfa/confirm`, then has full access.
+| App | URL | Login |
+|---|---|---|
+| Driver | http://localhost:5173 | any phone number + OTP (shown on screen in dev) |
+| Scanner | http://localhost:5174 | device id + secret from the admin console (Staff and devices), then staff phone + password |
+| Admin | http://localhost:5175 | owner or admin email + password; first login enrols TOTP (scan the QR with an authenticator app) |
+
+For production, use `create-owner` instead of `seed:dev`:
+`cd apps/api && corepack pnpm@9.15.0 create-owner --name "Owner" --email owner@example.com --password "long-password-here"`.
+
+**Phones on the LAN:** camera access and service workers need HTTPS (or `localhost`). Serve the built apps
+(`apps/*/dist`) behind HTTPS with `/v1` proxied to the API, including WebSocket upgrades for `/v1/realtime`.
+The scanner falls back to typing/pasting the QR text if no camera is available.
 
 ## Tests
 
