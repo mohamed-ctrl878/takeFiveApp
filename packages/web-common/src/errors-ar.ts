@@ -25,6 +25,7 @@ const AR: Record<string, string> = {
   OVERRIDE_OUT_OF_BOUNDS: 'القيمة خارج الحدود المسموحة',
   AMOUNT_BELOW_MINIMUM: 'المبلغ أقل من الحد الأدنى',
   INVALID_STATE: 'لا يمكن تنفيذ هذا الإجراء في الحالة الحالية',
+  DELIVERY_FAILED: 'تعذّر إرسال الرمز الآن. حاول مرة أخرى بعد قليل.',
   CLOCK_SUSPECT: 'وقت الجهاز غير صحيح',
   OTP_INVALID: 'الرمز غير صحيح أو منتهي',
   RATE_LIMITED: 'محاولات كثيرة، حاول لاحقاً',

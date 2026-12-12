@@ -9,13 +9,13 @@ export type OtpPurpose = 'login' | 'withdrawal' | 'device';
 /** Pluggable OTP delivery (SMS / WhatsApp). The code never goes through the DB outbox in clear text. */
 export interface OtpSender { send(phone: string, code: string, purpose: OtpPurpose): Promise<void> }
 
-export const consoleSender: OtpSender = {
+const devConsole: OtpSender = {
   async send(phone, code, purpose) {
     if (!config.isTest) process.stdout.write(`[dev-otp] ${purpose} ${phone}: ${code}\n`);
   },
 };
 
-let sender: OtpSender = consoleSender;
+let sender: OtpSender = devConsole;
 export function setOtpSender(s: OtpSender) { sender = s; }
 
 /** Normalises Egyptian local numbers (01xxxxxxxxx) to E.164 and validates. */

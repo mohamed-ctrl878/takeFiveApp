@@ -33,6 +33,7 @@ const STATUS: Partial<Record<ErrorCode, number>> = {
   RATE_LIMITED: 429,
   DUPLICATE: 409,
   CONFLICT: 409,
+  DELIVERY_FAILED: 503,
 };
 
 export const notFound = (what = 'Resource') => new DomainError('NOT_FOUND', `${what} not found`);

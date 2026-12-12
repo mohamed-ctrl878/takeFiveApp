@@ -21,31 +21,37 @@ for how the code differs from the original design package in [docs/](docs/README
 
 ## Quick start (development)
 
-Requirements: Node 20+, Docker, pnpm via corepack.
+Requirements: Node 20+, Docker Desktop running, pnpm via corepack. Once per machine, run `corepack enable`
+so that `pnpm` works directly (otherwise prefix every command with `corepack pnpm@9.15.0`).
 
 ```bash
-corepack pnpm@9.15.0 install
-corepack pnpm@9.15.0 db:up            # PostgreSQL 16 on localhost:5434
-corepack pnpm@9.15.0 migrate          # creates role tf_app and the schema
-corepack pnpm@9.15.0 build            # builds packages/domain and packages/qr-protocol (the apps import their dist)
-corepack pnpm@9.15.0 seed:dev         # empty DB only: owner, vehicle classes, catalog, one scanner + device; prints logins
-corepack pnpm@9.15.0 dev:api          # API on :4000 (OTP codes are printed and echoed to the app in dev)
-corepack pnpm@9.15.0 dev:worker       # background jobs
-corepack pnpm@9.15.0 dev:apps         # driver :5173, scanner :5174, admin :5175
+pnpm install
+cp apps/api/.env.example apps/api/.env   # then: pnpm gen-vapid, and paste the keys into apps/api/.env
+pnpm dev                                 # everything, in one terminal
 ```
+
+`pnpm dev` starts PostgreSQL (Docker, waits until healthy), builds the shared packages, applies migrations,
+then runs five processes with coloured prefixes: `api` (:4000), `worker`, `driver` (:5173), `scanner` (:5174),
+`admin` (:5175). The API and worker reload on code changes. **Ctrl+C stops all of them**; `pnpm stop` stops the
+database container (data is kept in a Docker volume). If a port is already taken (for example by a previous run
+in another terminal) that app exits with "Port … is already in use": close the other terminal first.
+
+First time on an empty database: `pnpm seed:dev` creates the owner, vehicle classes, catalog and one cashier
+device, and prints the logins. For a real deployment use `create-owner` instead (see below).
+
+Separate terminals, if you prefer: `pnpm db:up`, `pnpm dev:api`, `pnpm dev:worker`, `pnpm dev:apps`.
 
 | App | URL | Login |
 |---|---|---|
-| Driver | http://localhost:5173 | any phone number + OTP (shown on screen in dev) |
-| Scanner | http://localhost:5174 | device id + secret from the admin console (Staff and devices), then staff phone + password |
-| Admin | http://localhost:5175 | owner or admin email + password; first login enrols TOTP (scan the QR with an authenticator app) |
+| Driver | http://localhost:5173 | phone number + verification code |
+| Cashier | http://localhost:5174 | scan the pairing QR shown when a device is created (Staff and devices), then staff phone + password |
+| Admin | http://localhost:5175 | owner or admin email + password; first login enrols an authenticator app |
 
-For production, use `create-owner` instead of `seed:dev`:
-`cd apps/api && corepack pnpm@9.15.0 create-owner --name "Owner" --email owner@example.com --password "long-password-here"`.
+**Phones on the LAN:** camera, push notifications and offline mode need HTTPS (or `localhost`). For real use,
+serve the built apps (`apps/*/dist`) behind HTTPS with `/v1` proxied to the API, including WebSocket upgrades
+for `/v1/realtime`. Push notifications need the built app (the service worker is not registered by `vite dev`).
 
-**Phones on the LAN:** camera access and service workers need HTTPS (or `localhost`). Serve the built apps
-(`apps/*/dist`) behind HTTPS with `/v1` proxied to the API, including WebSocket upgrades for `/v1/realtime`.
-The scanner falls back to typing/pasting the QR text if no camera is available.
+Production owner account: `cd apps/api && pnpm create-owner --name "Owner" --email owner@example.com --password "long-password-here"`.
 
 ## Tests
 
@@ -75,5 +81,11 @@ refresh-token reuse detection, and the full reward → purchase → withdrawal f
 
 ## Configuration
 
-See `apps/api/.env.example`. In production `JWT_SECRET`, `FIELD_ENC_KEY` and `HASH_PEPPER` are required
-(32+ random bytes, base64); OTP and push providers plug into `setOtpSender` / `setPushSender`.
+All settings live in `apps/api/.env` (template: `apps/api/.env.example`).
+
+- **Secrets:** in production `JWT_SECRET`, `FIELD_ENC_KEY` and `HASH_PEPPER` are required (32+ random bytes, base64).
+- **Verification codes (`OTP_PROVIDER`):**
+  - `console` is for development only: the code is printed in the API terminal and shown on screen. Production refuses to start with it.
+  - `twilio` sends by SMS or WhatsApp (`OTP_CHANNEL`).
+  - `http` works with any SMS gateway that has an HTTP API, through a URL and body template with `{phone}`, `{phone_local}`, `{phone_intl}`, `{code}` and `{message}`.
+- **Phone notifications:** `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` from `pnpm gen-vapid`. Without them, notifications stay in-app only. Drivers turn them on from the Notifications tab.

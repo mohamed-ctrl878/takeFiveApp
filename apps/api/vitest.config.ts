@@ -12,6 +12,10 @@ export default defineConfig({
       DATABASE_OWNER_URL: 'postgres://tf_owner:tf_owner_dev@localhost:5434/takefive_test',
       STORAGE_DIR: './.test-storage',
       OTP_DEV_ECHO: '1',
+      // Never use real providers from a developer's .env during tests.
+      OTP_PROVIDER: 'console',
+      VAPID_PUBLIC_KEY: '',
+      VAPID_PRIVATE_KEY: '',
     },
   },
 });

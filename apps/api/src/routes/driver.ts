@@ -13,6 +13,7 @@ import { cancelOrder, confirmOrder, orderView } from '../services/orders.js';
 import { verifyOtp } from '../services/otp.js';
 import { transitionWithdrawal, requestWithdrawal, withdrawalView } from '../services/withdrawals.js';
 import { getRest } from '../services/settings.js';
+import { config } from '../config.js';
 
 export const driverRouter = Router();
 const onboarding = requireAuth(['driver'], { allowPendingDriver: true });
@@ -158,5 +159,29 @@ driverRouter.get('/notifications', onboarding, h(async (req, res) => {
 
 driverRouter.post('/notifications/read', onboarding, h(async (req, res) => {
   await pool.query(`UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL`, [auth(req).userId]);
+  res.status(204).end();
+}));
+
+/** Web Push: the PWA subscribes with the server's VAPID public key (null when push is not configured). */
+driverRouter.get('/push/key', onboarding, h(async (_req, res) => {
+  res.json({ public_key: config.vapid.publicKey && config.vapid.privateKey ? config.vapid.publicKey : null });
+}));
+
+const pushSub = z.object({
+  endpoint: z.string().url().max(1000).refine((u) => u.startsWith('https://'), 'push endpoint must be https'),
+  keys: z.object({ p256dh: z.string().min(16).max(200), auth: z.string().min(8).max(100) }),
+});
+driverRouter.post('/push/subscribe', onboarding, h(async (req, res) => {
+  const b = pushSub.parse(req.body);
+  await pool.query(
+    `INSERT INTO push_subscriptions (user_id, endpoint, keys) VALUES ($1,$2,$3)
+     ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, keys = EXCLUDED.keys`,
+    [auth(req).userId, b.endpoint, JSON.stringify(b.keys)]);
+  res.status(204).end();
+}));
+
+driverRouter.post('/push/unsubscribe', onboarding, h(async (req, res) => {
+  const b = z.object({ endpoint: z.string().max(1000) }).parse(req.body);
+  await pool.query(`DELETE FROM push_subscriptions WHERE user_id = $1 AND endpoint = $2`, [auth(req).userId, b.endpoint]);
   res.status(204).end();
 }));

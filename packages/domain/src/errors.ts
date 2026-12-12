@@ -28,7 +28,8 @@ export type ErrorCode =
   | 'OTP_INVALID'
   | 'RATE_LIMITED'
   | 'DUPLICATE'
-  | 'CONFLICT';
+  | 'CONFLICT'
+  | 'DELIVERY_FAILED';
 
 export class DomainError extends Error {
   constructor(

@@ -3,6 +3,11 @@ import { buildApp } from './app.js';
 import { config } from './config.js';
 import { logger } from './lib/logger.js';
 import { attachRealtime } from './realtime.js';
+import { createOtpSender } from './lib/otp-senders.js';
+import { setOtpSender } from './services/otp.js';
+
+setOtpSender(createOtpSender());
+logger.info({ otp: config.otp.provider, push: !!config.vapid.publicKey }, 'delivery providers');
 
 const server = createServer(buildApp());
 attachRealtime(server);

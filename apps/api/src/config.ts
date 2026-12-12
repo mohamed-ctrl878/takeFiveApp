@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { randomBytes } from 'node:crypto';
 
 function env(name: string, fallback?: string): string {
@@ -34,7 +35,9 @@ export const config = {
   refreshTokenTtlSec: 30 * 24 * 3600,
   fieldEncKey: secret('FIELD_ENC_KEY'),
   hashPepper: secret('HASH_PEPPER'),
-  otpDevEcho: !isProd && process.env.OTP_DEV_ECHO !== '0',
+  otp: otpConfig(),
+  /** The code is echoed to the app only in development with the console provider. */
+  otpDevEcho: !isProd && (process.env.OTP_PROVIDER ?? 'console') === 'console' && process.env.OTP_DEV_ECHO !== '0',
   otpTtlSec: 300,
   otpMaxAttempts: 5,
   otpMaxPerHour: 5,
@@ -44,4 +47,31 @@ export const config = {
   corsOrigins: (process.env.CORS_ORIGINS ?? 'http://localhost:5173,http://localhost:5174,http://localhost:5175')
     .split(',').map((s) => s.trim()).filter(Boolean),
   instanceId: randomBytes(4).toString('hex'),
+  /** Web Push (VAPID). Generate keys with `pnpm --filter @tf/api gen-vapid`. Empty = push disabled. */
+  vapid: {
+    publicKey: process.env.VAPID_PUBLIC_KEY ?? '',
+    privateKey: process.env.VAPID_PRIVATE_KEY ?? '',
+    subject: process.env.VAPID_SUBJECT ?? 'mailto:admin@example.com',
+  },
 };
+
+function otpConfig() {
+  const provider = (process.env.OTP_PROVIDER ?? (isProd ? '' : 'console')) as 'console' | 'twilio' | 'http';
+  if (!['console', 'twilio', 'http'].includes(provider)) throw new Error('OTP_PROVIDER must be twilio or http in production (console is for development)');
+  if (isProd && provider === 'console') throw new Error('OTP_PROVIDER=console is not allowed in production: drivers would never receive their codes');
+  const req = (n: string) => (provider === 'console' ? process.env[n] ?? '' : env(n));
+  return {
+    provider,
+    twilio: provider === 'twilio' ? {
+      accountSid: req('TWILIO_ACCOUNT_SID'), authToken: req('TWILIO_AUTH_TOKEN'), from: req('TWILIO_FROM'),
+      channel: (process.env.OTP_CHANNEL ?? 'sms') as 'sms' | 'whatsapp',
+    } : { accountSid: '', authToken: '', from: '', channel: 'sms' as const },
+    http: provider === 'http' ? {
+      url: req('OTP_HTTP_URL'),
+      method: (process.env.OTP_HTTP_METHOD ?? 'POST').toUpperCase(),
+      headers: JSON.parse(process.env.OTP_HTTP_HEADERS ?? '{}') as Record<string, string>,
+      body: process.env.OTP_HTTP_BODY ?? '',
+      contentType: (process.env.OTP_HTTP_CONTENT_TYPE ?? 'json') as 'json' | 'form',
+    } : { url: '', method: 'POST', headers: {}, body: '', contentType: 'json' as const },
+  };
+}

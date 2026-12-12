@@ -1,7 +1,12 @@
 import { tx } from '../db.js';
+import { config } from '../config.js';
+import { pushEnabled, webPushSender } from '../lib/push.js';
 import { logger } from '../lib/logger.js';
 import { runAnomalyDetection } from './anomaly.js';
-import { cleanup, expireOrders, processOutbox, rebuildDailySummary, runReconciliation } from './jobs.js';
+import { cleanup, expireOrders, processOutbox, rebuildDailySummary, runReconciliation, setPushSender } from './jobs.js';
+
+if (pushEnabled()) setPushSender(webPushSender());
+else if (config.isProd) logger.warn('VAPID keys not set: phone notifications are disabled (in-app notifications still work)');
 
 /**
  * Worker process: same codebase as the API, different entry point (doc 02 §1).

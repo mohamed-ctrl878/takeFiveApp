@@ -4,7 +4,7 @@ import { reconcile } from '../ledger/ledger.js';
 import { expireOrders } from '../services/orders.js';
 import { getRest } from '../services/settings.js';
 
-/** Push / SMS delivery. Pluggable; the default logs (no provider configured in v1). */
+/** Push delivery. The worker installs the Web Push sender when VAPID keys are configured; otherwise this logs. */
 export interface PushSender { send(userId: string, title: string, body: string, data: unknown): Promise<void> }
 export let pushSender: PushSender = { async send(userId, title) { logger.info({ userId, title }, 'push (no provider configured)'); } };
 export function setPushSender(s: PushSender) { pushSender = s; }

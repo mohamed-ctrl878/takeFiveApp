@@ -15,7 +15,7 @@ export default defineConfig({
         theme_color: '#1f2a8c', background_color: '#f4f5fa', display: 'standalone', start_url: '/',
         icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,webp,woff2}'], navigateFallbackDenylist: [/^\/v1\//], runtimeCaching: [] },
+      workbox: { importScripts: ['push-sw.js'], globPatterns: ['**/*.{js,css,html,svg,webp,woff2}'], navigateFallbackDenylist: [/^\/v1\//], runtimeCaching: [] },
     }),
   ],
   server: { port: 5173, proxy: { '/v1': { target: api, ws: true, changeOrigin: true } } },
