@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { LogIn, MonitorSmartphone } from 'lucide-react';
-import { askConfirm, ErrorBox, Field, ic, Logo, UiHost } from '@tf/web-common';
+import { askConfirm, ErrorBox, Field, ic, InstallBanner, Logo, UiHost } from '@tf/web-common';
 import { api, device, staff } from '../lib/session';
 
 export function Login({ onReset }: { onReset: () => void }) {
@@ -32,6 +32,7 @@ export function Login({ onReset }: { onReset: () => void }) {
           <MonitorSmartphone {...ic} />تغيير ربط الجهاز</button>
       </form>
       <UiHost />
+      <InstallBanner />
     </div>
   );
 }

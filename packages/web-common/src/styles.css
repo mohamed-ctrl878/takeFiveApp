@@ -315,3 +315,8 @@ dl.kv dd { margin: 0; font-weight: 700; }
 .timeline .t-title { font-weight: 700; }
 .timeline .t-meta { font-size: .8rem; color: var(--muted); }
 .timeline .t-diff { font-size: .82rem; color: var(--muted); margin-top: .2rem; display: flex; flex-wrap: wrap; gap: .3rem .9rem; }
+
+/* Install-the-app banner */
+.install-banner { position: fixed; z-index: 90; inset-inline: .75rem; bottom: calc(.75rem + env(safe-area-inset-bottom)); max-width: 520px; margin-inline: auto; display: flex; align-items: center; gap: .7rem; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: .7rem .8rem; box-shadow: var(--shadow-lg); animation: rise .2s ease-out; }
+.install-banner img { border-radius: 10px; flex: none; }
+.install-banner .small { color: var(--muted); margin-top: .1rem; }

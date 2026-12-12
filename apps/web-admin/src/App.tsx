@@ -4,7 +4,7 @@ import {
   Activity as ActivityIcon, Banknote, Car, Flag, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
   ShieldAlert, Smartphone, Users, UserCog,
 } from 'lucide-react';
-import { askConfirm, fmtNum, ic, Logo, UiHost, useInterval, useLoad } from '@tf/web-common';
+import { askConfirm, fmtNum, ic, InstallBanner, Logo, UiHost, useInterval, useLoad } from '@tf/web-common';
 import { api, currentUser, isOwner } from './lib';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
@@ -15,7 +15,7 @@ import { Audit, Catalog, Settings, Staff, VehicleClasses } from './pages/Config'
 export function App() {
   const tokens = useSyncExternalStore(api.subscribe, () => api.tokens);
   if (!tokens || !currentUser.get()) return <><Login /><UiHost /></>;
-  return <><Shell /><UiHost /></>;
+  return <><Shell /><UiHost /><InstallBanner /></>;
 }
 
 function Shell() {

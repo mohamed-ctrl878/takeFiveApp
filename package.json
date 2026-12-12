@@ -4,6 +4,7 @@
   "packageManager": "pnpm@9.15.0",
   "scripts": {
     "dev": "pnpm db:up && pnpm build:libs && pnpm migrate && concurrently -k --names api,worker,driver,scanner,admin --prefix-colors blue,magenta,red,green,cyan \"pnpm --filter @tf/api dev\" \"pnpm --filter @tf/api worker:dev\" \"pnpm --filter @tf/web-driver dev\" \"pnpm --filter @tf/web-scanner dev\" \"pnpm --filter @tf/web-admin dev\"",
+    "phone": "pnpm db:up && pnpm build:libs && pnpm migrate && pnpm --filter @tf/web-driver --filter @tf/web-scanner --filter @tf/web-admin build && concurrently -k --names api,worker,driver,scanner,admin --prefix-colors blue,magenta,red,green,cyan \"pnpm --filter @tf/api dev\" \"pnpm --filter @tf/api worker:dev\" \"pnpm --filter @tf/web-driver preview\" \"pnpm --filter @tf/web-scanner preview\" \"pnpm --filter @tf/web-admin preview\"",
     "stop": "docker compose -f infra/docker-compose.yml stop",
     "build": "pnpm -r build",
     "build:libs": "pnpm --filter @tf/domain --filter @tf/qr-protocol build",
@@ -17,11 +18,13 @@
     "dev:worker": "pnpm --filter @tf/api worker:dev",
     "dev:apps": "pnpm --parallel --filter @tf/web-driver --filter @tf/web-scanner --filter @tf/web-admin dev",
     "reset-login": "pnpm --filter @tf/api reset-login",
-    "create-owner": "pnpm --filter @tf/api create-owner"
+    "create-owner": "pnpm --filter @tf/api create-owner",
+    "gen-icons": "node scripts/gen-icons.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",
     "concurrently": "^9.1.0",
+    "sharp": "^0.33.5",
     "typescript": "^5.6.3",
     "vitest": "^2.1.8"
   }

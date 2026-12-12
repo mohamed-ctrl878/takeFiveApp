@@ -6,3 +6,4 @@ export * from './hooks.js';
 export * from './components.js';
 export * from './idb.js';
 export * from './image.js';
+export * from './install.js';

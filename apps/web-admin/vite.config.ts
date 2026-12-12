@@ -13,13 +13,18 @@ export default defineConfig({
     ...(certs ? [] : [basicSsl()]),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'logo.webp'],
+      includeAssets: ['icon.svg', 'logo.webp', 'apple-touch-icon.png'],
       manifest: {
         name: 'Take 5 · لوحة الإدارة', short_name: 'Take 5 إدارة', lang: 'ar', dir: 'rtl',
         theme_color: '#1f2a8c', background_color: '#f4f5fa', display: 'standalone', start_url: '/',
-        icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }],
+        icons: [
+          { src: 'pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+        ],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,webp,woff2}'], navigateFallbackDenylist: [/^\/v1\//], runtimeCaching: [] },
+      workbox: { globPatterns: ['**/*.{js,css,html,svg,webp,woff2,png}'], navigateFallbackDenylist: [/^\/v1\//], runtimeCaching: [] },
     }),
   ],
   server: { port: 5175, https: certs, proxy: { '/v1': { target: api, ws: true, changeOrigin: true } } },

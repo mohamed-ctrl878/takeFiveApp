@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { Activity as ActivityIcon, CloudOff, CloudUpload, Lock, LogOut, RefreshCw, ScanLine } from 'lucide-react';
-import { askConfirm, ic, Logo, SecureContextNotice, secureContextOk, UiHost, useInterval, useOnline } from '@tf/web-common';
+import { askConfirm, ic, InstallBanner, Logo, SecureContextNotice, secureContextOk, UiHost, useInterval, useOnline } from '@tf/web-common';
 import { getSnapshot, type Snapshot } from './lib/db';
 import { api, device, staff } from './lib/session';
 import { bootstrap, loadOffset, now, onSyncChange, pendingCount, syncNow } from './lib/sync';
@@ -15,7 +15,7 @@ export function App() {
   const tokens = useSyncExternalStore(api.subscribe, () => api.tokens);
   const [creds, setCreds] = useState(device.get());
   if (!secureContextOk()) return <SecureContextNotice app="تطبيق الكاشير" />;
-  if (!creds) return <Setup onDone={() => setCreds(device.get())} />;
+  if (!creds) return <><Setup onDone={() => setCreds(device.get())} /><UiHost /><InstallBanner /></>;
   if (!tokens) return <Login onReset={() => { device.clear(); setCreds(null); }} />;
   return <Main />;
 }
@@ -75,6 +75,7 @@ function Main() {
         <NavLink to="/activity"><ActivityIcon {...ic} />نشاطي</NavLink>
       </nav>
       <UiHost />
+      <InstallBanner />
     </div>
   );
 }
