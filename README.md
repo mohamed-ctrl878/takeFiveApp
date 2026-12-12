@@ -41,9 +41,6 @@ which then shows "create owner account", and enter the code with your name, emai
 creates admins and cashiers under Staff and devices. Drivers sign themselves up in the driver app (phone, code,
 details); the owner approves them. Lost the authenticator or password: `pnpm reset-login --email you@example.com --password "new-long-password"`.
 
-Or, for demo data: `pnpm seed:dev` creates the owner, vehicle classes, catalog and one cashier
-device, and prints the logins. For a real deployment use `create-owner` instead (see below).
-
 Separate terminals, if you prefer: `pnpm db:up`, `pnpm dev:api`, `pnpm dev:worker`, `pnpm dev:apps`.
 
 | App | URL | Login |
@@ -56,7 +53,7 @@ Separate terminals, if you prefer: `pnpm db:up`, `pnpm dev:api`, `pnpm dev:worke
 serve the built apps (`apps/*/dist`) behind HTTPS with `/v1` proxied to the API, including WebSocket upgrades
 for `/v1/realtime`. Push notifications need the built app (the service worker is not registered by `vite dev`).
 
-Production owner account: `cd apps/api && pnpm create-owner --name "Owner" --email owner@example.com --password "long-password-here"`.
+Owner account without the browser (headless servers): `pnpm create-owner --name "Owner" --email owner@example.com --password "long-password-here"`.
 
 ## Tests
 

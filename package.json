@@ -12,7 +12,6 @@
     "db:up": "docker compose -f infra/docker-compose.yml up -d --wait",
     "db:down": "docker compose -f infra/docker-compose.yml down",
     "migrate": "pnpm --filter @tf/api migrate",
-    "seed:dev": "pnpm --filter @tf/api seed:dev",
     "gen-vapid": "pnpm --filter @tf/api gen-vapid",
     "dev:api": "pnpm --filter @tf/api dev",
     "dev:worker": "pnpm --filter @tf/api worker:dev",

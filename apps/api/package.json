@@ -13,7 +13,6 @@
     "start:worker": "node dist/worker/main.js",
     "migrate": "tsx src/cli/migrate.ts",
     "create-owner": "tsx src/cli/create-owner.ts",
-    "seed:dev": "tsx src/cli/seed-dev.ts",
     "test": "vitest run",
     "gen-vapid": "tsx src/cli/gen-vapid.ts",
     "worker:dev": "tsx watch src/worker/main.ts",
