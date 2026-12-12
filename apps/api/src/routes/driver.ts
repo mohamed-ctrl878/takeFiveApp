@@ -8,7 +8,7 @@ import { auth, requireAuth } from '../auth/middleware.js';
 import { balances } from '../ledger/ledger.js';
 import { newObjectKey, signedUrl } from '../lib/storage.js';
 import { emitRealtime } from '../services/notify.js';
-import { registerDevice, registerDriver } from '../services/drivers.js';
+import { registerDevice, registerDriver, hasAnyDevice } from '../services/drivers.js';
 import { cancelOrder, confirmOrder, orderView } from '../services/orders.js';
 import { verifyOtp } from '../services/otp.js';
 import { transitionWithdrawal, requestWithdrawal, withdrawalView } from '../services/withdrawals.js';
@@ -58,7 +58,7 @@ driverRouter.post('/devices', onboarding, h(async (req, res) => {
   const a = auth(req);
   const row = await tx(async (c) => {
     const p = await one(c, `SELECT p.verification_status, u.phone FROM users u LEFT JOIN driver_profiles p ON p.user_id = u.id WHERE u.id = $1`, [a.userId]);
-    if (p?.verification_status === 'approved') {
+    if (p?.verification_status === 'approved' && (await hasAnyDevice(c, a.userId))) {
       if (!b.otp) throw new DomainError('VALIDATION_FAILED', 'OTP required to add a new device', { field: 'otp' });
       await verifyOtp(c, p.phone, 'device', b.otp);
     }

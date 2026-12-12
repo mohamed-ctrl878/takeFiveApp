@@ -13,6 +13,21 @@ export function NewDevice({ me, onDone }: { me: Me; onDone: () => void }) {
     setBusy(true); setError(undefined);
     try { await fn(); } catch (e) { setError(e); } finally { setBusy(false); }
   };
+  if (me.devices.length === 0) {
+    // Registered at the rest stop by staff: this is the first phone, activated at once.
+    return (
+      <div className="card stack">
+        <div className="card-head"><h2><Smartphone {...ic} />تفعيل هذا الهاتف</h2></div>
+        <p className="muted">تم تسجيلك في الاستراحة. فعّل هذا الهاتف ليظهر رمز QR الخاص بك. لاحقاً، أي هاتف آخر يحتاج موافقة الإدارة.</p>
+        <button className="btn brand block" disabled={busy} onClick={() => run(async () => {
+          const { kid, publicJwk } = await keystore.create(me.id);
+          await api.post('/v1/driver/devices', { kid, public_jwk: publicJwk });
+          onDone();
+        })}>تفعيل الهاتف</button>
+        <ErrorBox error={error} />
+      </div>
+    );
+  }
   return (
     <div className="card stack">
       <div className="card-head"><h2><Smartphone {...ic} />تسجيل هذا الهاتف</h2></div>

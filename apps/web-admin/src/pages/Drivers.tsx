@@ -1,19 +1,23 @@
 import { useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ActionButton, Badge, Empty, ErrorBox, Field, ic, PageHead, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, toast, toMinor, useLoad, uuidv7,
 } from '@tf/web-common';
-import { ArrowRight, Car, IdCard, Image as ImageIcon, Scale, Smartphone } from 'lucide-react';
+import { ArrowRight, Car, IdCard, Image as ImageIcon, Scale, Smartphone, UserPlus } from 'lucide-react';
 import { api, isOwner } from '../lib';
 
 export function Drivers() {
   const [params, setParams] = useSearchParams();
   const status = params.get('status') ?? 'pending';
   const [q, setQ] = useState('');
+  const [adding, setAdding] = useState(false);
   const list = useLoad(() => api.get(`/v1/admin/drivers?${new URLSearchParams({ ...(status !== 'all' ? { status } : {}), ...(q ? { q } : {}) })}`), [status, q]);
   return (
     <div>
-      <PageHead title="السائقون" sub="مراجعة طلبات التسجيل وإدارة حسابات السائقين" />
+      <PageHead title="السائقون" sub="مراجعة طلبات التسجيل وإدارة حسابات السائقين">
+        <button className="btn brand" onClick={() => setAdding(true)}><UserPlus {...ic} />تسجيل سائق</button>
+      </PageHead>
+      {adding && <NewDriver onClose={() => setAdding(false)} />}
       <div className="toolbar">
         <Field label="الحالة">
           <select value={status} onChange={(e) => setParams({ status: e.target.value })}>
@@ -38,6 +42,56 @@ export function Drivers() {
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Register a driver at the counter (documents checked in person). The driver then signs in with this phone number. */
+function NewDriver({ onClose }: { onClose: () => void }) {
+  const nav = useNavigate();
+  const classes = useLoad(() => api.get('/v1/admin/vehicle-classes'));
+  const [f, setF] = useState({ phone: '', name: '', license_no: '', national_id: '', plate: '', vehicle_class_id: '', approve: true });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>();
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+  const active = (classes.data ?? []).filter((c: any) => c.active);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setError(undefined);
+    try {
+      const r = await api.post('/v1/admin/drivers', { ...f, national_id: f.national_id || undefined });
+      toast(f.approve ? 'تم تسجيل السائق وتفعيله' : 'تم تسجيل السائق، بانتظار المراجعة');
+      nav(`/drivers/${r.id}`);
+    } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+  return (
+    <div className="modal-back" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <form className="modal" role="dialog" aria-modal="true" onSubmit={submit}>
+        <h2><UserPlus {...ic} color="var(--navy)" />تسجيل سائق جديد</h2>
+        <p className="muted">راجع الرخصة وبطاقة الهوية مع السائق قبل الحفظ.</p>
+        <Field label="رقم الهاتف" hint="يدخل به السائق إلى التطبيق برمز يصله على هذا الرقم">
+          <input className="ltr" inputMode="tel" placeholder="01xxxxxxxxx" value={f.phone} onChange={set('phone')} required autoFocus />
+        </Field>
+        <Field label="الاسم بالكامل"><input value={f.name} onChange={set('name')} required minLength={2} /></Field>
+        <Field label="رقم الرخصة"><input value={f.license_no} onChange={set('license_no')} required minLength={4} /></Field>
+        <Field label="الرقم القومي (اختياري)"><input className="ltr" inputMode="numeric" value={f.national_id} onChange={set('national_id')} minLength={6} /></Field>
+        <Field label="رقم اللوحة"><input value={f.plate} onChange={set('plate')} required minLength={2} /></Field>
+        <Field label="فئة المركبة">
+          <select value={f.vehicle_class_id} onChange={set('vehicle_class_id')} required>
+            <option value="">اختر الفئة</option>
+            {active.map((c: any) => <option key={c.id} value={c.id}>{c.name_ar}</option>)}
+          </select>
+        </Field>
+        {classes.data && !active.length && <p className="muted">لا توجد فئات مركبات بعد. أضفها أولاً من «فئات المركبات».</p>}
+        <label className="row" style={{ gap: '.5rem', marginTop: '.4rem' }}>
+          <input type="checkbox" checked={f.approve} onChange={(e) => setF({ ...f, approve: e.target.checked })} style={{ width: 'auto' }} />
+          تفعيل الحساب فوراً (تم التحقق من المستندات)
+        </label>
+        <ErrorBox error={error} />
+        <div className="actions">
+          <button type="button" className="btn secondary" onClick={onClose}>إلغاء</button>
+          <button className="btn brand" disabled={busy || !f.vehicle_class_id}>حفظ</button>
+        </div>
+      </form>
     </div>
   );
 }

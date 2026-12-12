@@ -19,7 +19,7 @@ export interface RegisterInput {
 const normPlate = (p: string) => p.normalize('NFKC').replace(/\s+/g, ' ').trim().toUpperCase();
 
 /** FR-1/FR-2 (+ resubmission after rejection). T4: unique license/national id/plate. */
-export async function registerDriver(c: Db, userId: string, input: RegisterInput, actor: AuditActor) {
+export async function registerDriver(c: Db, userId: string, input: RegisterInput, actor: AuditActor, opts: { byStaff?: boolean } = {}) {
   const u = await one(c, `SELECT id, role, status FROM users WHERE id = $1 FOR UPDATE`, [userId]);
   if (!u || u.role !== 'driver') throw new DomainError('FORBIDDEN');
   const existing = await one(c, `SELECT verification_status FROM driver_profiles WHERE user_id = $1 FOR UPDATE`, [userId]);
@@ -59,7 +59,8 @@ export async function registerDriver(c: Db, userId: string, input: RegisterInput
   }
   await c.query(`UPDATE users SET name = $2, status = 'pending' WHERE id = $1`, [userId, input.name.trim()]);
   await ensureDriverWallets(c, userId);
-  await audit(c, actor, existing ? 'driver.resubmit' : 'driver.register', 'driver', userId, { plate: normPlate(input.plate) });
+  await audit(c, actor, opts.byStaff ? 'driver.register_by_staff' : existing ? 'driver.resubmit' : 'driver.register', 'driver', userId, { plate: normPlate(input.plate) });
+  if (opts.byStaff) return;
   const admins = await many(c, `SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`);
   for (const a of admins) await notifyUser(c, a.id, 'driver.pending', 'سائق جديد بانتظار المراجعة', input.name, { driver_id: userId });
 }
@@ -119,15 +120,21 @@ export async function registerDevice(c: Db, driverId: string, kid: string, publi
   const p = await one(c, `SELECT verification_status FROM driver_profiles WHERE user_id = $1`, [driverId]);
   const pending = await one(c, `SELECT count(*)::int AS n FROM driver_devices WHERE user_id = $1 AND status = 'pending'`, [driverId]);
   if (pending.n >= 3) throw new DomainError('LIMIT_EXCEEDED', 'Too many pending devices');
+  // A driver registered and approved by staff has no phone yet: the first one (after OTP login) is active at once.
+  const first = p?.verification_status === 'approved' && !(await hasAnyDevice(c, driverId));
   const row = await one(c,
-    `INSERT INTO driver_devices (user_id, kid, public_jwk) VALUES ($1,$2,$3) RETURNING id, kid, status`,
-    [driverId, kid, JSON.stringify({ kty: 'EC', crv: 'P-256', x: publicJwk.x, y: publicJwk.y })]);
-  await audit(c, actor, 'driver_device.register', 'driver_device', row.id, { kid });
-  if (p?.verification_status === 'approved') {
+    `INSERT INTO driver_devices (user_id, kid, public_jwk, status, approved_at) VALUES ($1,$2,$3,$4,$5) RETURNING id, kid, status`,
+    [driverId, kid, JSON.stringify({ kty: 'EC', crv: 'P-256', x: publicJwk.x, y: publicJwk.y }), first ? 'active' : 'pending', first ? new Date() : null]);
+  await audit(c, actor, first ? 'driver_device.first_activate' : 'driver_device.register', 'driver_device', row.id, { kid });
+  if (p?.verification_status === 'approved' && !first) {
     const admins = await many(c, `SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`);
     for (const a of admins) await notifyUser(c, a.id, 'device.pending', 'جهاز جديد لسائق بانتظار الموافقة', kid, { driver_id: driverId });
   }
   return row;
+}
+
+export async function hasAnyDevice(c: Db, driverId: string): Promise<boolean> {
+  return ((await c.query(`SELECT 1 FROM driver_devices WHERE user_id = $1 LIMIT 1`, [driverId])).rowCount ?? 0) > 0;
 }
 
 /** Admin approves a pending driver phone: activates it and revokes the previous ones. */

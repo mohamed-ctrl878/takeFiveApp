@@ -9,7 +9,7 @@ import { decryptField, hashPassword, randomToken, sha256 } from '../lib/crypto.j
 import { signedUrl } from '../lib/storage.js';
 import { balances, post, reconcile } from '../ledger/ledger.js';
 import { audit } from '../services/audit.js';
-import { approveDevice, changeDriverStatus, revokeDevice } from '../services/drivers.js';
+import { approveDevice, changeDriverStatus, registerDriver, revokeDevice } from '../services/drivers.js';
 import { emitRealtime, notifyUser } from '../services/notify.js';
 import { normalizePhone } from '../services/otp.js';
 import { getRest } from '../services/settings.js';
@@ -26,6 +26,36 @@ const withClient = async <T>(fn: (c: Db) => Promise<T>) => {
 };
 
 // ───────── Drivers (FR-3) ─────────
+/**
+ * Staff registers a driver at the counter (documents checked in person). The driver then signs in on their
+ * own phone with the phone number + OTP; that first phone is activated without a second approval.
+ */
+adminRouter.post('/drivers', h(async (req, res) => {
+  const b = z.object({
+    phone: z.string().trim().min(8).max(20),
+    name: z.string().trim().min(2).max(100),
+    license_no: z.string().trim().min(4).max(40),
+    national_id: z.string().trim().min(6).max(30).optional(),
+    plate: z.string().trim().min(2).max(20),
+    vehicle_class_id: z.string().uuid(),
+    approve: z.boolean().default(true),
+  }).parse(req.body);
+  const phone = normalizePhone(b.phone);
+  const actor = actorOf(req);
+  const id = await tx(async (c) => {
+    const existing = await one(c, `SELECT id FROM users WHERE phone = $1`, [phone]);
+    if (existing) throw new DomainError('DUPLICATE', 'Phone already registered', { field: 'phone' });
+    const u = await one(c, `INSERT INTO users (role, phone, name, status) VALUES ('driver',$1,$2,'pending') RETURNING id`, [phone, b.name]);
+    await c.query(`INSERT INTO user_status_events (user_id, status, by_user_id) VALUES ($1,'pending',$2)`, [u.id, actor.userId ?? null]);
+    await registerDriver(c, u.id, {
+      name: b.name, licenseNo: b.license_no, nationalId: b.national_id, plate: b.plate, vehicleClassId: b.vehicle_class_id,
+    }, actor, { byStaff: true });
+    if (b.approve) await changeDriverStatus(c, u.id, 'approve', actor);
+    return u.id as string;
+  });
+  res.status(201).json({ id, phone });
+}));
+
 adminRouter.get('/drivers', h(async (req, res) => {
   const q = z.object({
     status: z.enum(['pending', 'approved', 'rejected', 'suspended']).optional(),

@@ -319,9 +319,10 @@ function Reconcile() {
 // ───────── Audit ─────────
 const ACTION_AR: Record<string, string> = {
   'auth.mfa_enabled': 'فعّل المصادقة الثنائية', 'auth.otp_login': 'دخل برمز تحقق', 'auth.staff_login': 'سجّل الدخول', 'catalog_item.create': 'أضاف صنفاً', 'catalog_item.update': 'عدّل صنفاً',
-  'driver.pii_read': 'اطّلع على بيانات سائق', 'driver.register': 'سجّل كسائق', 'driver.resubmit': 'أعاد إرسال بيانات التسجيل',
+  'setup.owner_created': 'أنشأ حساب المالك', 'auth.reset_login': 'أُعيد ضبط الدخول',
+  'driver.pii_read': 'اطّلع على بيانات سائق', 'driver.register': 'سجّل كسائق', 'driver.register_by_staff': 'سجّل سائقاً من الإدارة', 'driver.resubmit': 'أعاد إرسال بيانات التسجيل',
   'driver.approve': 'اعتمد سائقاً', 'driver.reject': 'رفض سائقاً', 'driver.suspend': 'أوقف سائقاً', 'driver.reinstate': 'أعاد تفعيل سائق',
-  'driver_device.register': 'سجّل هاتفاً', 'driver_device.approve': 'وافق على هاتف سائق', 'driver_device.revoke': 'ألغى هاتف سائق',
+  'driver_device.register': 'سجّل هاتفاً', 'driver_device.first_activate': 'فعّل أول هاتف له', 'driver_device.approve': 'وافق على هاتف سائق', 'driver_device.revoke': 'ألغى هاتف سائق',
   'ledger.adjustment': 'عدّل رصيداً يدوياً', 'order.create': 'أنشأ طلب بيع', 'order.confirm': 'أكّد الدفع', 'order.offline': 'باع بدون إنترنت',
   'order.decline': 'رفض طلب الدفع', 'order.cancel': 'ألغى طلب بيع', 'scanner_device.create': 'أنشأ جهاز كاشير', 'scanner_device.bind': 'غيّر موظفي جهاز',
   'scanner_device.revoke': 'ألغى جهاز كاشير', 'settings.update': 'غيّر الإعدادات', 'staff.create': 'أضاف موظفاً', 'staff.update': 'عدّل موظفاً',
