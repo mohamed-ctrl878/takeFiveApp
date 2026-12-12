@@ -5,7 +5,7 @@ import { tx } from '../db.js';
 import { h } from '../http/async.js';
 import { hashPassword, safeEqual } from '../lib/crypto.js';
 import { RateLimiter } from '../lib/rate-limit.js';
-import { clearSetupCode, getSetupCode, ownerExists } from '../lib/setup.js';
+import { clearSetupCode, getSetupCode, ownerExists, prepareSetup } from '../lib/setup.js';
 import { audit } from '../services/audit.js';
 
 export const setupRouter = Router();
@@ -13,7 +13,10 @@ export const setupLimiter = new RateLimiter(10, 15 * 60_000);
 
 /** Public: tells the admin console whether to show the first-run owner form. */
 setupRouter.get('/status', h(async (_req, res) => {
-  res.json({ needs_setup: !(await ownerExists()) });
+  const needs = !(await ownerExists());
+  // Re-print the code each time the setup screen loads (also covers a database emptied while the API was running).
+  if (needs) await prepareSetup(process.env.NODE_ENV !== 'test');
+  res.json({ needs_setup: needs });
 }));
 
 const ownerBody = z.object({

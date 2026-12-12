@@ -102,7 +102,7 @@ function OwnerSetup({ onDone }: { onDone: (email: string) => void }) {
         <Logo className="auth-logo" />
         <h2><UserPlus {...ic} color="var(--navy)" /> إنشاء حساب المالك</h2>
         <p className="lead">أول تشغيل للنظام. هذا الحساب يدير كل شيء، ومنه تُنشأ حسابات المديرين والكاشير.</p>
-        <Notice>رمز الإعداد يظهر في نافذة الخادم (API) داخل مربع بعنوان <b className="ltr">FIRST-RUN SETUP</b>.</Notice>
+        <Notice>رمز الإعداد يظهر في نافذة الخادم (الطرفية التي شغّلت فيها <span className="ltr">pnpm dev</span>) داخل مربع بعنوان <b className="ltr">FIRST-RUN SETUP</b>. يُطبع من جديد في آخر السجل كلما فتحت هذه الصفحة، فإن لم تجده حدّث الصفحة وانظر إلى آخر سطور الطرفية.</Notice>
         <Field label="رمز الإعداد"><input className="ltr" style={{ textAlign: 'center', letterSpacing: '.15em', fontWeight: 800 }} placeholder="XXXX-XXXX-XXXX" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} required autoFocus /></Field>
         <Field label="الاسم"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required minLength={2} /></Field>
         <Field label="البريد الإلكتروني" hint="تستخدمه لتسجيل الدخول"><input type="email" className="ltr" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required /></Field>

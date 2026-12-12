@@ -17,9 +17,10 @@ export async function ownerExists(db: Queryable = pool): Promise<boolean> {
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const newCode = () => Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('')).join('-');
 
+/** Ensures a code exists while there is no owner and (re)prints it, so it is never lost in scrolled-away logs. */
 export async function prepareSetup(print = true): Promise<void> {
   if (await ownerExists()) { setupCode = null; return; }
-  setupCode = process.env.SETUP_CODE?.trim() || newCode();
+  setupCode ??= process.env.SETUP_CODE?.trim() || newCode();
   if (print) {
     const line = '═'.repeat(58);
     process.stdout.write(`\n╔${line}╗\n║  FIRST-RUN SETUP: no owner account yet.${' '.repeat(18)}║\n║  Open the admin console and enter this setup code:${' '.repeat(7)}║\n║      ${setupCode}${' '.repeat(52 - setupCode.length)}║\n╚${line}╝\n\n`);
