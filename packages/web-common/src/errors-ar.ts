@@ -57,6 +57,7 @@ export function errorText(e: unknown): string {
     }
     return msg;
   }
+  if (e instanceof Error && /webcrypto is not available/i.test(e.message)) return 'افتح التطبيق عبر رابط يبدأ بـ https، فالمتصفح لا يسمح بإنشاء مفتاح الأمان على رابط http.';
   if (e && typeof e === 'object' && 'code' in e && typeof (e as any).code === 'string' && AR[(e as any).code]) return AR[(e as any).code];
   return e instanceof Error ? e.message : String(e);
 }

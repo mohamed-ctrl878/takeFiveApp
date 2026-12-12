@@ -45,13 +45,25 @@ Separate terminals, if you prefer: `pnpm db:up`, `pnpm dev:api`, `pnpm dev:worke
 
 | App | URL | Login |
 |---|---|---|
-| Driver | http://localhost:5173 | phone number + verification code |
-| Cashier | http://localhost:5174 | scan the pairing QR shown when a device is created (Staff and devices), then staff phone + password |
-| Admin | http://localhost:5175 | owner or admin email + password; first login enrols an authenticator app |
+| Driver | https://localhost:5173 | phone number + verification code |
+| Cashier | https://localhost:5174 | scan the pairing QR shown when a device is created (Staff and devices), then staff phone + password |
+| Admin | https://localhost:5175 | owner or admin email + password; first login enrols an authenticator app |
 
-**Phones on the LAN:** camera, push notifications and offline mode need HTTPS (or `localhost`). For real use,
-serve the built apps (`apps/*/dist`) behind HTTPS with `/v1` proxied to the API, including WebSocket upgrades
-for `/v1/realtime`. Push notifications need the built app (the service worker is not registered by `vite dev`).
+**Testing on a phone (same Wi-Fi):**
+- The dev apps are served over HTTPS. Open the `Network:` address that Vite prints, e.g. `https://192.168.1.20:5173`.
+  Over plain `http://` the browser blocks WebCrypto (the driver's signing key) and the camera.
+- By default the certificate is self-signed. The phone warns once: tap *Advanced → Proceed*. With that, registration,
+  the QR code and the cashier camera all work.
+- Push notifications and offline install need a *trusted* certificate (browsers refuse service workers on an
+  untrusted one). Install [mkcert](https://github.com/FiloSottile/mkcert), then:
+  - Run `mkcert -install`.
+  - Run `mkcert -cert-file infra/certs/dev.pem -key-file infra/certs/dev-key.pem <your-PC-IP> localhost`.
+  - Install the root CA from `mkcert -CAROOT` (`rootCA.pem`) on the phone:
+    - Android: Settings → Security → Encryption & credentials → Install a certificate → CA certificate.
+    - iOS: AirDrop or email the file, install the profile, then enable it under Settings → General → About → Certificate Trust Settings.
+  - The apps pick up `infra/certs/` automatically.
+- Production: serve the built apps (`apps/*/dist`) behind a real HTTPS certificate, with `/v1` proxied to the API,
+  including WebSocket upgrades for `/v1/realtime`.
 
 Owner account without the browser (headless servers): `pnpm create-owner --name "Owner" --email owner@example.com --password "long-password-here"`.
 

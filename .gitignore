@@ -7,3 +7,4 @@ storage/
 .test-storage/
 apps/api/storage/
 apps/api/.test-storage/
+infra/certs/

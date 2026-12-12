@@ -28,6 +28,10 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setError(undefined);
     try {
+      // Create the phone's signing key first: if this browser cannot (no HTTPS), nothing is sent half-way.
+      const existing = await keystore.get();
+      const needsKey = !existing || existing.userId !== me.id || !me.devices.some((d) => d.kid === existing.kid);
+      const newKey = needsKey ? await keystore.create(me.id) : null;
       let license_image_key: string | undefined;
       if (photo) {
         const u = await api.post('/v1/driver/uploads/license', { content_type: photo.type });
@@ -38,12 +42,8 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
         name: f.name, license_no: f.license_no, plate: f.plate, vehicle_class_id: f.vehicle_class_id,
         ...(f.national_id ? { national_id: f.national_id } : {}), ...(license_image_key ? { license_image_key } : {}),
       });
-      // The phone's signing key is registered with the profile and activated on approval.
-      const existing = await keystore.get();
-      if (!existing || existing.userId !== me.id || !me.devices.some((d) => d.kid === existing.kid)) {
-        const { kid, publicJwk } = await keystore.create(me.id);
-        await api.post('/v1/driver/devices', { kid, public_jwk: publicJwk });
-      }
+      // The phone's public key is registered with the profile and activated on approval.
+      if (newKey) await api.post('/v1/driver/devices', { kid: newKey.kid, public_jwk: newKey.publicJwk });
       onDone();
     } catch (err) { setError(err); } finally { setBusy(false); }
   };

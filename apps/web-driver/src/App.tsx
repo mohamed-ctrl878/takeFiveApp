@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { Bell, Clock, Hourglass, LogOut, QrCode, ShieldAlert, Smartphone, Wallet } from 'lucide-react';
-import { ErrorBox, ic, Logo, Spinner, UiHost, useLoad } from '@tf/web-common';
+import { ErrorBox, ic, Logo, Spinner, UiHost, useLoad, SecureContextNotice, secureContextOk } from '@tf/web-common';
 import { api, keystore, syncClock, type DeviceKey, type Me } from './lib';
 import { Login } from './screens/Login';
 import { Register } from './screens/Register';
@@ -13,6 +13,7 @@ import { NewDevice } from './screens/NewDevice';
 
 export function App() {
   const tokens = useSyncExternalStore(api.subscribe, () => api.tokens);
+  if (!secureContextOk()) return <SecureContextNotice app="محفظة السائق" />;
   if (!tokens) return <Login />;
   return <Authed />;
 }

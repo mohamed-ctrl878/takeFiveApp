@@ -44,7 +44,7 @@ export const config = {
   storageDir: process.env.STORAGE_DIR ?? './storage',
   /** Empty = signed URLs are relative (/v1/files/...), resolved against the client's origin. */
   publicBaseUrl: process.env.PUBLIC_BASE_URL ?? '',
-  corsOrigins: (process.env.CORS_ORIGINS ?? 'http://localhost:5173,http://localhost:5174,http://localhost:5175')
+  corsOrigins: (process.env.CORS_ORIGINS ?? 'http://localhost:5173,http://localhost:5174,http://localhost:5175,https://localhost:5173,https://localhost:5174,https://localhost:5175')
     .split(',').map((s) => s.trim()).filter(Boolean),
   instanceId: randomBytes(4).toString('hex'),
   /** Web Push (VAPID). Generate keys with `pnpm --filter @tf/api gen-vapid`. Empty = push disabled. */

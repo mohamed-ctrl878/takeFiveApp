@@ -95,6 +95,26 @@ export function toast(text: string, kind: Toast['kind'] = 'ok') {
 }
 
 /** Mount once per app. */
+/** True where WebCrypto, the camera and service workers are available (HTTPS or localhost). */
+export const secureContextOk = () => typeof window !== 'undefined' && window.isSecureContext && !!globalThis.crypto?.subtle;
+
+/** Full-page notice shown when the app is opened over plain http from another device. */
+export function SecureContextNotice({ app }: { app: string }) {
+  const https = typeof location !== 'undefined' ? `https://${location.host}${location.pathname}` : '';
+  return (
+    <div className="auth">
+      <div className="card stack" style={{ maxWidth: 440 }}>
+        <Logo className="auth-logo" />
+        <h2>افتح {app} عبر رابط آمن (https)</h2>
+        <p className="muted">هذا الرابط يبدأ بـ http، والمتصفح لا يسمح عليه بإنشاء مفتاح الأمان الخاص بالهاتف ولا باستخدام الكاميرا.</p>
+        <p>افتح هذا الرابط بدلاً منه:</p>
+        <a className="btn brand block ltr" href={https}>{https}</a>
+        <p className="muted small">إن ظهر تحذير «الاتصال غير خاص»، اضغط «متقدم» ثم «المتابعة». يظهر التحذير مرة واحدة على هذا الهاتف.</p>
+      </div>
+    </div>
+  );
+}
+
 export function UiHost() {
   useSyncExternalStore(subscribe, () => dialog);
   const list = useSyncExternalStore(subscribe, () => toasts);
