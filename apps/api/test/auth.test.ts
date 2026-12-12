@@ -58,6 +58,14 @@ describe('auth', () => {
     // next login requires the TOTP code
     const noCode = await api().post('/v1/auth/staff/login').send({ login: 'o@x.test', password: 'password123' });
     expect(noCode.status).toBe(401);
+    expect(noCode.body.reason).toBe('totp_required');
+    const badCode = await api().post('/v1/auth/staff/login').send({ login: 'o@x.test', password: 'password123', totp: '000000' });
+    expect(badCode.body.reason).toBe('totp_invalid');
+    const badPass = await api().post('/v1/auth/staff/login').send({ login: 'o@x.test', password: 'wrong-password' });
+    expect(badPass.body.reason).toBe('credentials');
+    // a missing code (after a correct password) is not counted as a failed attempt
+    const f = await owner.query(`SELECT failed_logins FROM users WHERE email = 'o@x.test'`);
+    expect(f.rows[0].failed_logins).toBe(2);
   });
 
   it('scanner login is bound to a registered device', async () => {
@@ -105,6 +113,11 @@ describe('auth', () => {
     const v = await api().post('/v1/auth/otp/verify').send({ phone, code: o.body.dev_code });
     const r1 = await api().post('/v1/auth/refresh').send({ refresh_token: v.body.refresh_token });
     expect(r1.status).toBe(200);
+    // within the grace window (lost response / second tab) the old token still continues the family
+    const retry = await api().post('/v1/auth/refresh').send({ refresh_token: v.body.refresh_token });
+    expect(retry.status).toBe(200);
+    // later, presenting it again is treated as theft
+    await owner.query(`UPDATE refresh_tokens SET used_at = now() - interval '5 minutes' WHERE used_at IS NOT NULL`);
     const reuse = await api().post('/v1/auth/refresh').send({ refresh_token: v.body.refresh_token });
     expect(reuse.status).toBe(401);
     // the newer token in the same family is now revoked too

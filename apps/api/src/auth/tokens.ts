@@ -49,12 +49,21 @@ export async function issueTokens(c: Db, claims: AccessClaims, familyId: string 
   return { access_token: await signAccessToken(claims), refresh_token: refresh, expires_in: config.accessTokenTtlSec };
 }
 
+const REUSE_GRACE_MS = 60_000;
+
 /** Rotating refresh with reuse detection: presenting a used token revokes the whole family. */
 export async function rotateRefresh(c: Db, refresh: string): Promise<TokenPair> {
   const row = await one(c,
     `SELECT rt.*, u.role, u.status, u.totp_enabled FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id
      WHERE rt.token_hash = $1 FOR UPDATE OF rt`, [sha256(refresh)]);
   if (!row) throw new DomainError('UNAUTHENTICATED', 'Unknown refresh token');
+  // A response lost in transit (or two tabs refreshing at once) re-presents the token just rotated:
+  // within a short grace window continue the same family instead of treating it as theft.
+  if (row.used_at && !row.revoked_at && Date.now() - new Date(row.used_at).getTime() < REUSE_GRACE_MS
+      && row.status !== 'suspended' && row.status !== 'closed') {
+    const scope: Scope = (row.role === 'owner' || row.role === 'admin') && !row.totp_enabled ? 'mfa_setup' : 'full';
+    return issueTokens(c, { sub: row.user_id, role: row.role, scope, did: row.device_id ?? undefined }, row.family_id);
+  }
   if (row.used_at || row.revoked_at) {
     await c.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL`, [row.family_id]);
     throw new CommitThenThrow(new DomainError('UNAUTHENTICATED', 'Refresh token reuse detected'));

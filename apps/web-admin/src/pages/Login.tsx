@@ -11,6 +11,7 @@ export function Login() {
   const [f, setF] = useState({ login: '', password: '', totp: '' });
   const [setup, setSetup] = useState<{ token: string; secret?: string; url?: string; user: any } | null>(null);
   const [code, setCode] = useState('');
+  const [needTotp, setNeedTotp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -21,7 +22,15 @@ export function Login() {
   };
 
   const login = run(async () => {
-    const r = await api.post('/v1/auth/staff/login', { login: f.login, password: f.password, ...(f.totp ? { totp: f.totp } : {}) });
+    let r: any;
+    try {
+      r = await api.post('/v1/auth/staff/login', { login: f.login, password: f.password, ...(f.totp ? { totp: f.totp } : {}) });
+    } catch (err) {
+      // Password accepted, the account has an authenticator: ask for the 6-digit code as step two.
+      if (err instanceof ApiError && err.body?.reason === 'totp_required') { setNeedTotp(true); return; }
+      if (err instanceof ApiError && err.body?.reason === 'totp_invalid') setF((x) => ({ ...x, totp: '' }));
+      throw err;
+    }
     if (r.user.role === 'scanner') throw new Error('هذه اللوحة للمالك والمديرين فقط');
     if (r.scope === 'mfa_setup') {
       const res = await fetch('/v1/auth/mfa/setup', { method: 'POST', headers: { Authorization: `Bearer ${r.access_token}` } });
@@ -54,13 +63,16 @@ export function Login() {
             <Logo className="auth-logo" />
             <h2>لوحة الإدارة</h2>
             <p className="lead">للمالك والمديرين فقط</p>
-            <Field label="البريد الإلكتروني أو الهاتف"><input value={f.login} onChange={(e) => setF({ ...f, login: e.target.value })} required /></Field>
-            <Field label="كلمة المرور"><input type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></Field>
-            <Field label="رمز تطبيق المصادقة" hint="اتركه فارغاً في أول دخول لإعداد التطبيق">
-              <input className="code-input" inputMode="numeric" maxLength={6} value={f.totp} onChange={(e) => setF({ ...f, totp: e.target.value.replace(/\D/g, '') })} />
-            </Field>
+            <Field label="البريد الإلكتروني أو الهاتف"><input value={f.login} onChange={(e) => { setF({ ...f, login: e.target.value }); setNeedTotp(false); }} required /></Field>
+            <Field label="كلمة المرور"><input type="password" value={f.password} onChange={(e) => { setF({ ...f, password: e.target.value }); setNeedTotp(false); }} required /></Field>
+            {needTotp && (
+              <Field label="رمز تطبيق المصادقة" hint="افتح Google Authenticator وأدخل الرمز الظاهر الآن لحساب TakeFive">
+                <input className="code-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} autoFocus value={f.totp}
+                  onChange={(e) => setF({ ...f, totp: e.target.value.replace(/\D/g, '') })} required />
+              </Field>
+            )}
             <ErrorBox error={error} />
-            <button className="btn brand block" disabled={busy}><LogIn {...ic} />دخول</button>
+            <button className="btn brand block" disabled={busy || (needTotp && f.totp.length !== 6)}><LogIn {...ic} />{needTotp ? 'تأكيد الدخول' : 'دخول'}</button>
             <p className="foot">لا تملك حساباً؟ حسابات المديرين والكاشير يُنشئها المالك من «الموظفون والأجهزة».<br />
               فقدت تطبيق المصادقة؟ صاحب صلاحية الخادم يشغّل <span className="ltr">pnpm reset-login --email …</span></p>
           </form>

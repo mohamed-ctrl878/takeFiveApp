@@ -30,6 +30,17 @@ export function createApi(opts: ApiOptions) {
     else localStorage.removeItem(opts.storageKey);
     listeners.forEach((l) => l());
   };
+  const stored = (): Tokens | null => { try { return JSON.parse(localStorage.getItem(opts.storageKey) ?? 'null'); } catch { return null; } };
+
+  // Keep every open tab on the same session: a refresh or logout in one tab is adopted by the others,
+  // so no tab is left holding an already-rotated refresh token.
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (e) => {
+      if (e.key !== opts.storageKey) return;
+      tokens = stored();
+      listeners.forEach((l) => l());
+    });
+  }
 
   async function raw(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
     try {
@@ -47,18 +58,37 @@ export function createApi(opts: ApiOptions) {
     }
   }
 
+  async function doRefresh(failedAccess: string | undefined): Promise<boolean> {
+    // Another tab may already have rotated the tokens while we waited.
+    const latest = stored();
+    if (!latest) { tokens = null; listeners.forEach((l) => l()); return false; }
+    if (latest.access_token !== failedAccess) { tokens = latest; return true; }
+    let r: Response;
+    try {
+      r = await fetch(base + '/v1/auth/refresh', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: latest.refresh_token }),
+      });
+    } catch { return false; } // offline or server restarting: keep the session, try again later
+    if (r.ok) { setTokens(await r.json()); return true; }
+    if (r.status === 401) {
+      // Only end the session if no other tab replaced the token in the meantime.
+      const now = stored();
+      if (now && now.refresh_token !== latest.refresh_token) { tokens = now; return true; }
+      setTokens(null); opts.onLogout?.();
+    }
+    return false;
+  }
+
   async function refresh(): Promise<boolean> {
     if (!tokens) return false;
+    const failedAccess = tokens.access_token;
     refreshing ??= (async () => {
       try {
-        const r = await fetch(base + '/v1/auth/refresh', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: tokens!.refresh_token }),
-        });
-        if (!r.ok) { if (r.status === 401) { setTokens(null); opts.onLogout?.(); } return false; }
-        setTokens(await r.json());
-        return true;
-      } catch { return false; } finally { setTimeout(() => { refreshing = null; }, 0); }
+        const locks = (typeof navigator !== 'undefined' ? (navigator as any).locks : undefined);
+        // One refresh at a time across all tabs of this app.
+        return locks ? await locks.request(`${opts.storageKey}:refresh`, () => doRefresh(failedAccess)) : await doRefresh(failedAccess);
+      } finally { setTimeout(() => { refreshing = null; }, 0); }
     })();
     return refreshing;
   }

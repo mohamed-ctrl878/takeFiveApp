@@ -36,9 +36,18 @@ const AR: Record<string, string> = {
 
 const FIELD_AR: Record<string, string> = { license_no: 'رقم الرخصة', plate: 'رقم اللوحة', national_id: 'الرقم القومي', phone: 'رقم الهاتف' };
 
+const LOGIN_AR: Record<string, string> = {
+  credentials: 'البريد/الهاتف أو كلمة المرور غير صحيحة',
+  totp_required: 'أدخل رمز تطبيق المصادقة (6 أرقام) من تطبيق Google Authenticator',
+  totp_invalid: 'رمز تطبيق المصادقة غير صحيح أو انتهت صلاحيته. أدخل الرمز الظاهر الآن في التطبيق',
+  device: 'هذا الجهاز غير مصرّح له بحساب هذا الموظف',
+};
+
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
     let msg = AR[e.code] ?? e.message ?? e.code;
+    if (e.code === 'UNAUTHENTICATED' && e.body.reason && LOGIN_AR[e.body.reason]) msg = LOGIN_AR[e.body.reason];
+    if (e.code === 'RATE_LIMITED' && /locked/i.test(e.body.detail ?? '')) msg = 'تم إيقاف الدخول مؤقتاً بعد عدة محاولات خاطئة. حاول بعد قليل.';
     if (e.code === 'DUPLICATE' && e.body.field) msg = `${FIELD_AR[e.body.field] ?? e.body.field} مسجّل من قبل`;
     if (e.code === 'AMOUNT_BELOW_MINIMUM' && e.body.min_minor) msg += ` (${(e.body.min_minor / 100).toFixed(2)} ج.م)`;
     if (e.body.approvable_at) {

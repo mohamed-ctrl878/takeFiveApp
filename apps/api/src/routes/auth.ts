@@ -61,14 +61,14 @@ authRouter.post('/staff/login', limitBy(loginLimiter, (r) => `staff:${r.ip}`), h
   const out = await tx(async (c) => {
     const u = await one(c,
       `SELECT * FROM users WHERE (email = $1 OR phone = $1) AND role IN ('owner','admin','scanner') FOR UPDATE`, [login]);
-    const fail = async (msg = 'Invalid credentials') => {
+    const fail = async (msg = 'Invalid credentials', reason = 'credentials') => {
       if (u) await c.query(
         `UPDATE users SET failed_logins = failed_logins + 1,
            locked_until = CASE WHEN failed_logins + 1 >= 5 THEN now() + make_interval(mins => LEAST(60, 5 * (failed_logins - 3))) ELSE locked_until END
          WHERE id = $1`, [u.id]);
-      return new CommitThenThrow(new DomainError('UNAUTHENTICATED', msg));
+      return new CommitThenThrow(new DomainError('UNAUTHENTICATED', msg, { reason }));
     };
-    if (!u) { await verifyPassword(b.password, 'scrypt$AAAA$AAAA'); throw new DomainError('UNAUTHENTICATED', 'Invalid credentials'); }
+    if (!u) { await verifyPassword(b.password, 'scrypt$AAAA$AAAA'); throw new DomainError('UNAUTHENTICATED', 'Invalid credentials', { reason: 'credentials' }); }
     if (u.locked_until && new Date(u.locked_until) > new Date()) throw new DomainError('RATE_LIMITED', 'Account temporarily locked');
     if (!(await verifyPassword(b.password, u.password_hash))) throw await fail();
     if (u.status !== 'active') throw new DomainError('FORBIDDEN', `Account is ${u.status}`);
@@ -79,14 +79,16 @@ authRouter.post('/staff/login', limitBy(loginLimiter, (r) => `staff:${r.ip}`), h
       const d = await one(c,
         `SELECT d.id, d.secret_hash, d.status FROM scanner_devices d
          JOIN staff_device_bindings sb ON sb.device_id = d.id AND sb.user_id = $2 WHERE d.id = $1`, [b.device_id, u.id]);
-      if (!d || !safeEqual(d.secret_hash, sha256(b.device_secret))) throw await fail('Device not authorised for this user');
+      if (!d || !safeEqual(d.secret_hash, sha256(b.device_secret))) throw await fail('Device not authorised for this user', 'device');
       if (d.status !== 'active') throw new DomainError('DEVICE_REVOKED');
       did = d.id;
     }
     let scope: 'full' | 'mfa_setup' = 'full';
     if (role === 'owner' || role === 'admin') {
       if (u.totp_enabled) {
-        if (!b.totp || !verifyTotp(decryptField(u.totp_secret_enc), b.totp)) throw await fail('Invalid or missing TOTP code');
+        // Password was right: a missing code is a prompt for step two, not a failed attempt.
+        if (!b.totp) throw new DomainError('UNAUTHENTICATED', 'TOTP code required', { reason: 'totp_required' });
+        if (!verifyTotp(decryptField(u.totp_secret_enc), b.totp)) throw await fail('Invalid TOTP code', 'totp_invalid');
       } else scope = 'mfa_setup';
     }
     await c.query(`UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1`, [u.id]);
