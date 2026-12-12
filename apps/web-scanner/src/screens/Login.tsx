@@ -22,7 +22,7 @@ export function Login({ onReset }: { onReset: () => void }) {
       <form className="card" onSubmit={submit}>
         <Logo className="auth-logo" />
         <h2>دخول الكاشير</h2>
-        <p className="lead">سجّل دخولك لبدء الوردية.</p>
+        <p className="lead">سجّل دخولك لبدء الوردية. حسابات الكاشير يُنشئها المالك أو المدير من لوحة الإدارة.</p>
         <Field label="رقم الهاتف"><input type="tel" autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} required autoFocus /></Field>
         <Field label="كلمة المرور"><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
         <ErrorBox error={error} />

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { LogIn, ShieldCheck } from 'lucide-react';
-import { ErrorBox, Field, ic, Logo } from '@tf/web-common';
+import { KeyRound, LogIn, ShieldCheck, UserPlus } from 'lucide-react';
+import { ApiError, ErrorBox, Field, ic, Logo, Notice, Spinner, toast } from '@tf/web-common';
 import { api, currentUser } from '../lib';
 
 /** Staff login with mandatory TOTP; first login enrols the authenticator app (doc 05 §2). */
 export function Login() {
+  const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
+  useEffect(() => { fetch('/v1/setup/status').then((r) => r.json()).then((d) => setNeedsSetup(!!d.needs_setup)).catch(() => setNeedsSetup(false)); }, []);
   const [f, setF] = useState({ login: '', password: '', totp: '' });
   const [setup, setSetup] = useState<{ token: string; secret?: string; url?: string; user: any } | null>(null);
   const [code, setCode] = useState('');
@@ -39,6 +41,11 @@ export function Login() {
     currentUser.set(setup!.user); api.setTokens(data);
   });
 
+  if (needsSetup === null) return <div className="auth"><Spinner /></div>;
+  if (needsSetup) {
+    return <OwnerSetup onDone={(email) => { setNeedsSetup(false); setF({ ...f, login: email }); toast('تم إنشاء حساب المالك. سجّل الدخول الآن.'); }} />;
+  }
+
   return (
     <div className="auth">
       <div style={{ width: '100%', maxWidth: 420 }}>
@@ -54,6 +61,8 @@ export function Login() {
             </Field>
             <ErrorBox error={error} />
             <button className="btn brand block" disabled={busy}><LogIn {...ic} />دخول</button>
+            <p className="foot">لا تملك حساباً؟ حسابات المديرين والكاشير يُنشئها المالك من «الموظفون والأجهزة».<br />
+              فقدت تطبيق المصادقة؟ صاحب صلاحية الخادم يشغّل <span className="ltr">pnpm reset-login --email …</span></p>
           </form>
         ) : (
           <form className="card stack" onSubmit={confirm}>
@@ -68,6 +77,42 @@ export function Login() {
           </form>
         )}
       </div>
+    </div>
+  );
+}
+
+/** First run: no owner yet. Requires the one-time setup code printed in the API terminal. */
+function OwnerSetup({ onDone }: { onDone: (email: string) => void }) {
+  const [f, setF] = useState({ code: '', name: '', email: '', password: '', confirm: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>();
+  const mismatch = f.confirm.length > 0 && f.password !== f.confirm;
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setError(undefined);
+    try {
+      await api.post('/v1/setup/owner', { code: f.code, name: f.name, email: f.email, password: f.password });
+      onDone(f.email.trim().toLowerCase());
+    } catch (err) {
+      setError(err instanceof ApiError && err.code === 'FORBIDDEN' ? new Error('رمز الإعداد غير صحيح. انسخه من نافذة الخادم (API) كما هو.') : err);
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="auth">
+      <form className="card" onSubmit={submit}>
+        <Logo className="auth-logo" />
+        <h2><UserPlus {...ic} color="var(--navy)" /> إنشاء حساب المالك</h2>
+        <p className="lead">أول تشغيل للنظام. هذا الحساب يدير كل شيء، ومنه تُنشأ حسابات المديرين والكاشير.</p>
+        <Notice>رمز الإعداد يظهر في نافذة الخادم (API) داخل مربع بعنوان <b className="ltr">FIRST-RUN SETUP</b>.</Notice>
+        <Field label="رمز الإعداد"><input className="ltr" style={{ textAlign: 'center', letterSpacing: '.15em', fontWeight: 800 }} placeholder="XXXX-XXXX-XXXX" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} required autoFocus /></Field>
+        <Field label="الاسم"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required minLength={2} /></Field>
+        <Field label="البريد الإلكتروني" hint="تستخدمه لتسجيل الدخول"><input type="email" className="ltr" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required /></Field>
+        <Field label="كلمة المرور" hint="10 أحرف على الأقل"><input type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required minLength={10} /></Field>
+        <Field label="تأكيد كلمة المرور"><input type="password" autoComplete="new-password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} required /></Field>
+        {mismatch && <Notice kind="warn">كلمتا المرور غير متطابقتين.</Notice>}
+        <ErrorBox error={error} />
+        <button className="btn brand block" disabled={busy || mismatch || f.password.length < 10 || !f.code}><KeyRound {...ic} />إنشاء الحساب</button>
+        <p className="foot">بعد الإنشاء ستسجّل الدخول وتربط تطبيق المصادقة (Google Authenticator) لحماية الحساب.</p>
+      </form>
     </div>
   );
 }

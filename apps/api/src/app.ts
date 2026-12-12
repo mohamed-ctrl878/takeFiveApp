@@ -12,6 +12,7 @@ import { authRouter } from './routes/auth.js';
 import { driverRouter } from './routes/driver.js';
 import { filesRouter } from './routes/files.js';
 import { scannerRouter } from './routes/scanner.js';
+import { setupRouter } from './routes/setup.js';
 import { syncRouter } from './routes/sync.js';
 
 export function buildApp() {
@@ -29,6 +30,7 @@ export function buildApp() {
 
   app.use('/v1/files', filesRouter); // raw body, before the JSON parser
   app.use(express.json({ limit: '1mb' }));
+  app.use('/v1/setup', setupRouter);
   app.use('/v1/auth', authRouter);
   app.use('/v1/driver', driverRouter);
   app.use('/v1/scanner', scannerRouter);

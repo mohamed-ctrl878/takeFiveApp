@@ -16,7 +16,9 @@
     "gen-vapid": "pnpm --filter @tf/api gen-vapid",
     "dev:api": "pnpm --filter @tf/api dev",
     "dev:worker": "pnpm --filter @tf/api worker:dev",
-    "dev:apps": "pnpm --parallel --filter @tf/web-driver --filter @tf/web-scanner --filter @tf/web-admin dev"
+    "dev:apps": "pnpm --parallel --filter @tf/web-driver --filter @tf/web-scanner --filter @tf/web-admin dev",
+    "reset-login": "pnpm --filter @tf/api reset-login",
+    "create-owner": "pnpm --filter @tf/api create-owner"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",

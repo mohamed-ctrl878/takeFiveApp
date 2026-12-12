@@ -36,7 +36,12 @@ then runs five processes with coloured prefixes: `api` (:4000), `worker`, `drive
 database container (data is kept in a Docker volume). If a port is already taken (for example by a previous run
 in another terminal) that app exits with "Port … is already in use": close the other terminal first.
 
-First time on an empty database: `pnpm seed:dev` creates the owner, vehicle classes, catalog and one cashier
+**Accounts.** On an empty database the API terminal prints a one-time **setup code**; open the admin console,
+which then shows "create owner account", and enter the code with your name, email and password. The owner then
+creates admins and cashiers under Staff and devices. Drivers sign themselves up in the driver app (phone, code,
+details); the owner approves them. Lost the authenticator or password: `pnpm reset-login --email you@example.com --password "new-long-password"`.
+
+Or, for demo data: `pnpm seed:dev` creates the owner, vehicle classes, catalog and one cashier
 device, and prints the logins. For a real deployment use `create-owner` instead (see below).
 
 Separate terminals, if you prefer: `pnpm db:up`, `pnpm dev:api`, `pnpm dev:worker`, `pnpm dev:apps`.

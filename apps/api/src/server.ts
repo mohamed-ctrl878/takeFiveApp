@@ -5,13 +5,17 @@ import { logger } from './lib/logger.js';
 import { attachRealtime } from './realtime.js';
 import { createOtpSender } from './lib/otp-senders.js';
 import { setOtpSender } from './services/otp.js';
+import { prepareSetup } from './lib/setup.js';
 
 setOtpSender(createOtpSender());
 logger.info({ otp: config.otp.provider, push: !!config.vapid.publicKey }, 'delivery providers');
 
 const server = createServer(buildApp());
 attachRealtime(server);
-server.listen(config.port, () => logger.info({ port: config.port }, 'api listening'));
+server.listen(config.port, () => {
+  logger.info({ port: config.port }, 'api listening');
+  void prepareSetup().catch((e) => logger.error({ err: e }, 'setup check failed'));
+});
 
 const shutdown = () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(1), 10_000).unref(); };
 process.on('SIGTERM', shutdown);

@@ -16,7 +16,8 @@
     "seed:dev": "tsx src/cli/seed-dev.ts",
     "test": "vitest run",
     "gen-vapid": "tsx src/cli/gen-vapid.ts",
-    "worker:dev": "tsx watch src/worker/main.ts"
+    "worker:dev": "tsx watch src/worker/main.ts",
+    "reset-login": "tsx src/cli/reset-login.ts"
   },
   "dependencies": {
     "@tf/domain": "workspace:*",
