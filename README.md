@@ -96,6 +96,23 @@ refresh-token reuse detection, and the full reward → purchase → withdrawal f
 - **Worker:** outbox delivery with backoff, order expiry, anomaly rules (doc 05 §6), nightly
   reconciliation, daily summary, cleanup.
 
+## Production deployment
+
+One Ubuntu server (DigitalOcean, 2 GB) runs everything with Docker Compose: Postgres, API, worker, Caddy (serves the
+three PWAs, automatic HTTPS) and nightly backups. With no domain, hosts are `app.|cashier.|admin.<ip-dashed>.sslip.io`.
+
+```powershell
+powershell -File deploy/pack.ps1 -Server <ip>       # on the PC: archive of the last commit
+scp deploy/takefive-deploy.tar.gz root@<ip>:/root/
+```
+```bash
+mkdir -p /opt/takefive/app && tar -xzf /root/takefive-deploy.tar.gz -C /opt/takefive/app
+bash /opt/takefive/app/deploy/setup.sh               # once; later: tf update /root/takefive-deploy.tar.gz
+```
+
+Step-by-step Arabic guide: [docs/Take5-deploy-guide.pdf](docs/Take5-deploy-guide.pdf). Server helper: `tf help`.
+`OTP_PROVIDER=none` lets the system run before an SMS gateway is configured (`tf sms`); driver codes fail until then.
+
 ## Configuration
 
 All settings live in `apps/api/.env` (template: `apps/api/.env.example`).

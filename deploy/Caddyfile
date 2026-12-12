@@ -1,0 +1,47 @@
+# Take 5 — three PWAs on their own hosts, each proxying /v1 (REST + WebSocket) to the API.
+# Hosts come from the environment (DRIVER_HOST, CASHIER_HOST, ADMIN_HOST); certificates are automatic.
+{
+	email {$ACME_EMAIL}
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+(pwa) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	handle /v1/* {
+		reverse_proxy api:4000
+	}
+	# Hashed build files: cache for a year, never fall back to index.html
+	handle /assets/* {
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+	# Everything else (index.html, sw.js, manifest, icons, app routes): always revalidate so updates arrive
+	handle {
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+{$DRIVER_HOST} {
+	root * /srv/driver
+	import pwa
+}
+
+{$CASHIER_HOST} {
+	root * /srv/cashier
+	import pwa
+}
+
+{$ADMIN_HOST} {
+	root * /srv/admin
+	import pwa
+}

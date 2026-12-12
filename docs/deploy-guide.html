@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<title>Take 5 · دليل رفع النظام على السيرفر</title>
+<style>
+  @font-face { font-family: Cairo; font-weight: 400; src: url('../node_modules/.pnpm/@fontsource+cairo@5.3.1/node_modules/@fontsource/cairo/files/cairo-arabic-400-normal.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF, U+200C-200E; }
+  @font-face { font-family: Cairo; font-weight: 700; src: url('../node_modules/.pnpm/@fontsource+cairo@5.3.1/node_modules/@fontsource/cairo/files/cairo-arabic-700-normal.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF, U+200C-200E; }
+  @font-face { font-family: Cairo; font-weight: 800; src: url('../node_modules/.pnpm/@fontsource+cairo@5.3.1/node_modules/@fontsource/cairo/files/cairo-arabic-800-normal.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF, U+200C-200E; }
+  @font-face { font-family: Cairo; font-weight: 400; src: url('../node_modules/.pnpm/@fontsource+cairo@5.3.1/node_modules/@fontsource/cairo/files/cairo-latin-400-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+2000-206F; }
+  @font-face { font-family: Cairo; font-weight: 700; src: url('../node_modules/.pnpm/@fontsource+cairo@5.3.1/node_modules/@fontsource/cairo/files/cairo-latin-700-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+2000-206F; }
+  @font-face { font-family: Cairo; font-weight: 800; src: url('../node_modules/.pnpm/@fontsource+cairo@5.3.1/node_modules/@fontsource/cairo/files/cairo-latin-800-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+2000-206F; }
+
+  @page { size: A4; margin: 16mm 14mm 18mm; }
+  :root { --navy: #1f2a8c; --navy-d: #141b5e; --red: #d7141a; --ink: #1b1f3b; --muted: #5d6485; --line: #e1e4ef; --soft: #f4f5fa; }
+  * { box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: Cairo, 'Segoe UI', Tahoma, sans-serif; color: var(--ink); font-size: 10.5pt; line-height: 1.75; margin: 0; }
+  h1, h2, h3 { line-height: 1.35; margin: 0; }
+  h2 { font-size: 17pt; color: var(--navy-d); padding-bottom: 4pt; border-bottom: 3px solid var(--red); display: inline-block; margin: 0 0 10pt; }
+  h3 { font-size: 12.5pt; color: var(--navy); margin: 14pt 0 5pt; }
+  p { margin: 0 0 7pt; }
+  ul, ol { margin: 0 0 8pt; padding-inline-start: 18pt; }
+  li { margin-bottom: 2.5pt; }
+  b, strong { font-weight: 700; }
+  .ltr { direction: ltr; unicode-bidi: embed; font-family: Consolas, 'Courier New', monospace; font-size: 9.5pt; background: var(--soft); padding: 0 4pt; border-radius: 4px; }
+  section { page-break-before: always; }
+  .muted { color: var(--muted); }
+  .small { font-size: 9pt; }
+
+  /* cover */
+  .cover { height: 255mm; display: flex; flex-direction: column; justify-content: space-between; page-break-after: always; }
+  .cover .top { background: linear-gradient(135deg, var(--navy-d), var(--navy)); color: #fff; border-radius: 18px; padding: 34pt 30pt; position: relative; overflow: hidden; }
+  .cover .top::after { content: ''; position: absolute; width: 190px; height: 190px; border: 18px solid rgba(215,20,26,.55); border-radius: 50%; inset-inline-end: -70px; top: -70px; }
+  .cover img { height: 62px; background: #fff; padding: 8px 14px; border-radius: 12px; }
+  .cover h1 { font-size: 30pt; font-weight: 800; margin: 26pt 0 6pt; }
+  .cover .sub { font-size: 13pt; opacity: .9; }
+  .cover .meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10pt; }
+  .cover .meta div { border: 1px solid var(--line); border-radius: 12px; padding: 10pt 12pt; }
+  .cover .meta b { display: block; color: var(--navy); font-size: 11pt; }
+
+  /* toc */
+  .toc ol { list-style: none; padding: 0; counter-reset: t; columns: 2; column-gap: 24pt; }
+  .toc li { counter-increment: t; padding: 5pt 0; border-bottom: 1px dashed var(--line); break-inside: avoid; }
+  .toc li::before { content: counter(t); display: inline-block; width: 20pt; height: 20pt; line-height: 20pt; text-align: center; background: var(--navy); color: #fff; border-radius: 50%; font-size: 9pt; margin-inline-end: 7pt; font-weight: 700; }
+
+  /* tables */
+  table { width: 100%; border-collapse: collapse; margin: 6pt 0 12pt; font-size: 9.6pt; page-break-inside: auto; }
+  tr { page-break-inside: avoid; }
+  th { background: var(--navy); color: #fff; font-weight: 700; text-align: start; padding: 6pt 8pt; }
+  td { padding: 5.5pt 8pt; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tbody tr:nth-child(even) td { background: #fafbfe; }
+  td.c, th.c { text-align: center; width: 13%; }
+  .yes { color: #12804a; font-weight: 800; }
+  .no { color: var(--red); font-weight: 800; }
+  .part { color: #b26a00; font-weight: 800; }
+
+  /* callouts */
+  .note, .warn, .tip { border-radius: 10px; padding: 8pt 12pt; margin: 8pt 0 10pt; border-inline-start: 5px solid; page-break-inside: avoid; }
+  .note { background: #eef0fb; border-color: var(--navy); }
+  .warn { background: #fdeced; border-color: var(--red); }
+  .tip { background: #eaf7f0; border-color: #12804a; }
+  .note b:first-child, .warn b:first-child, .tip b:first-child { display: block; margin-bottom: 2pt; }
+
+  .page-tag { display: inline-block; background: var(--soft); color: var(--navy); border: 1px solid var(--line); border-radius: 999px; padding: 0 10pt; font-size: 9pt; font-weight: 700; margin-bottom: 6pt; }
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 5pt; margin: 6pt 0 10pt; }
+  .flow span { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 2pt 9pt; font-weight: 700; font-size: 9.5pt; }
+  .flow i { color: var(--red); font-style: normal; font-weight: 800; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10pt; }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 9pt 12pt; page-break-inside: avoid; }
+  .card h4 { margin: 0 0 3pt; color: var(--navy); font-size: 11pt; }
+  pre { direction: ltr; text-align: left; background: #141b5e; color: #eef0fb; border-radius: 10px; padding: 9pt 12pt; font-family: Consolas, 'Courier New', monospace; font-size: 9.2pt; line-height: 1.55; white-space: pre-wrap; word-break: break-all; margin: 5pt 0 10pt; page-break-inside: avoid; }
+  pre .c { color: #9aa3d6; }
+  .step { display: flex; gap: 10pt; margin: 10pt 0 4pt; align-items: center; }
+  .step .n { flex: none; width: 26pt; height: 26pt; line-height: 26pt; text-align: center; background: var(--red); color: #fff; border-radius: 50%; font-weight: 800; }
+  .step h3 { margin: 0; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <div class="top">
+    <img src="../apps/web-admin/public/logo.webp" alt="Take 5" />
+    <h1>دليل رفع النظام على السيرفر</h1>
+    <div class="sub">تشغيل تطبيقات السائق والكاشير والإدارة على الإنترنت برابط آمن (https) يعمل على أي هاتف</div>
+  </div>
+  <div class="meta">
+    <div><b>السيرفر</b>DigitalOcean · Ubuntu 24.04</div>
+    <div><b>الوقت المتوقع</b>حوالي 30 دقيقة لأول مرة</div>
+    <div><b>التكلفة</b>حوالي 12 دولاراً شهرياً</div>
+  </div>
+</div>
+
+<section style="page-break-before:auto">
+  <h2>الفكرة باختصار</h2>
+  <p>الآيفون والأندرويد لا يسمحان للتطبيق باستخدام الكاميرا ومفاتيح الأمان والتثبيت كتطبيق إلا من رابط آمن موثوق. لذلك نرفع النظام على سيرفر حقيقي يأخذ شهادة أمان مجانية تلقائياً، فيعمل على أي هاتف بدون أي إعداد.</p>
+  <div class="flow"><span>هاتف السائق / الكاشير / المدير</span><i>←</i><span>https</span><i>←</i><span>السيرفر (Caddy)</span><i>←</i><span>الخادم + قاعدة البيانات</span></div>
+  <table>
+    <thead><tr><th>التطبيق</th><th>الرابط (بدون نطاق)</th><th>لمن</th></tr></thead>
+    <tbody>
+      <tr><td>السائق</td><td><span class="ltr">https://app.&lt;IP&gt;.sslip.io</span></td><td>السائقون: تسجيل، محفظة، رمز QR</td></tr>
+      <tr><td>الكاشير</td><td><span class="ltr">https://cashier.&lt;IP&gt;.sslip.io</span></td><td>هاتف أو تابلت الكاشير</td></tr>
+      <tr><td>الإدارة</td><td><span class="ltr">https://admin.&lt;IP&gt;.sslip.io</span></td><td>المالك والمديرون</td></tr>
+    </tbody>
+  </table>
+  <p class="small muted"><span class="ltr">&lt;IP&gt;</span> هو عنوان السيرفر بشرطات بدل النقاط، مثلاً السيرفر 164.90.1.2 يصبح <span class="ltr">app.164-90-1-2.sslip.io</span>. هذه عناوين مجانية تلقائية، ويمكن الانتقال لنطاق خاص لاحقاً بأمر واحد.</p>
+
+  <h3>ما الذي يعمل على السيرفر</h3>
+  <ul>
+    <li><b>قاعدة البيانات</b> (PostgreSQL): غير مكشوفة على الإنترنت، بكلمات سر عشوائية قوية.</li>
+    <li><b>الخادم</b> و<b>العامل</b> (المهام الدورية: انتهاء الطلبات، الملخص اليومي، المطابقة، الإشعارات).</li>
+    <li><b>Caddy</b>: يعرض التطبيقات الثلاثة ويجدد شهادات الأمان تلقائياً.</li>
+    <li><b>النسخ الاحتياطي</b>: نسخة كل يوم الساعة 5 صباحاً بتوقيت مصر (3:00 UTC) من البيانات وصور الرخص، تُحفظ 14 يوماً.</li>
+    <li><b>جدار ناري</b>: لا يُفتح إلا SSH و 80 و 443.</li>
+  </ul>
+
+  <h3>ما تحتاجه قبل البدء</h3>
+  <ul>
+    <li>حساب DigitalOcean ببطاقة دفع (الدفع تقوم به أنت).</li>
+    <li>بريد إلكتروني لتنبيهات شهادة الأمان.</li>
+    <li>بيانات بوابة الرسائل المصرية (رابط الإرسال ومفتاح API). <b>يمكن تأجيلها</b>: الإدارة والكاشير يعملان بدونها، لكن السائقين لن تصلهم رموز التحقق حتى تضيفها.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>الخطوات لأول مرة</h2>
+
+  <div class="step"><span class="n">1</span><h3>إنشاء السيرفر على DigitalOcean</h3></div>
+  <ol>
+    <li>من لوحة DigitalOcean: <b>Create ← Droplets</b>.</li>
+    <li><b>Region</b>: Frankfurt (الأقرب لمصر).</li>
+    <li><b>Image</b>: Ubuntu 24.04 (LTS) x64.</li>
+    <li><b>Size</b>: Basic ← Regular ← <b>2 GB RAM / 1 CPU</b> (حوالي 12 دولاراً). الأصغر قد يفشل في بناء التطبيقات.</li>
+    <li><b>Authentication</b>: اختر <b>Password</b> واكتب كلمة سر قوية واحفظها عندك (لا ترسلها لأحد)، أو SSH Key إن كنت تعرفه.</li>
+    <li>اختياري: فعّل <b>Backups</b> (حوالي 2.4 دولار إضافية) لنسخة أسبوعية كاملة من السيرفر.</li>
+    <li>اضغط <b>Create Droplet</b> وانسخ عنوان <b>IPv4</b> الذي يظهر (مثل 164.90.1.2).</li>
+  </ol>
+
+  <div class="step"><span class="n">2</span><h3>تجهيز ملف النظام على الكمبيوتر</h3></div>
+  <p>افتح PowerShell داخل مجلد المشروع واكتب (ضع عنوان سيرفرك):</p>
+<pre>powershell -File deploy/pack.ps1 -Server 164.90.1.2</pre>
+  <p>ينشئ ملفاً واحداً <span class="ltr">deploy/takefive-deploy.tar.gz</span> من آخر نسخة محفوظة (commit)، بدون أي كلمات سر أو ملفات خاصة بجهازك، ثم يطبع أمر الرفع.</p>
+
+  <div class="step"><span class="n">3</span><h3>رفع الملف إلى السيرفر</h3></div>
+<pre>scp deploy/takefive-deploy.tar.gz root@164.90.1.2:/root/</pre>
+  <p>أول مرة يسألك <span class="ltr">Are you sure you want to continue connecting</span> اكتب <span class="ltr">yes</span>، ثم كلمة سر السيرفر (لا تظهر أثناء الكتابة، هذا طبيعي).</p>
+
+  <div class="step"><span class="n">4</span><h3>الدخول للسيرفر وتشغيل أمر التثبيت</h3></div>
+<pre>ssh root@164.90.1.2
+mkdir -p /opt/takefive/app && tar -xzf /root/takefive-deploy.tar.gz -C /opt/takefive/app
+bash /opt/takefive/app/deploy/setup.sh</pre>
+  <p>السكربت يقوم بكل شيء ويسألك سؤالين فقط:</p>
+  <ul>
+    <li><b>بريدك الإلكتروني</b>: لتنبيهات تجديد شهادة الأمان.</li>
+    <li><b>هل عندك بيانات بوابة الرسائل الآن؟</b> اكتب <span class="ltr">y</span> للإعداد الآن (انظر صفحة «بوابة الرسائل»)، أو اضغط Enter للتأجيل.</li>
+  </ul>
+  <p>البناء يستغرق من 5 إلى 10 دقائق أول مرة. في النهاية يطبع روابط التطبيقات الثلاثة و<b>رمز إنشاء حساب المالك</b>:</p>
+<pre style="direction:rtl;text-align:right;font-family:Cairo,sans-serif">✔ تم! افتح لوحة الإدارة من الكمبيوتر أو الهاتف:
+      https://admin.164-90-1-2.sslip.io
+رمز إنشاء حساب المالك (أول مرة فقط):  ABCD-EFGH-JKLM</pre>
+
+  <div class="step"><span class="n">5</span><h3>إنشاء حساب المالك وتجهيز النظام</h3></div>
+  <ol>
+    <li>افتح رابط الإدارة، وأدخل الرمز مع اسمك وبريدك وكلمة مرور (10 أحرف على الأقل).</li>
+    <li>سجّل الدخول وفعّل التحقق بخطوتين (Google Authenticator أو مشابه). هذا إجباري للمالك والمديرين.</li>
+    <li>أضف فئات المركبات والمنتجات وإعدادات النقاط، ثم أنشئ أجهزة الكاشير وفعّلها من هاتف الكاشير عبر رابط الكاشير.</li>
+    <li>شارك رابط السائق مع السائقين (أو اطبعه كرمز QR في الاستراحة). على الآيفون: Safari ← مشاركة ← «إضافة إلى الشاشة الرئيسية».</li>
+  </ol>
+  <div class="tip"><b>نسيت الرمز؟</b>اكتب على السيرفر: <span class="ltr">tf setup-code</span></div>
+</section>
+
+<section>
+  <h2>بوابة الرسائل (رموز تحقق السائقين)</h2>
+  <p>النظام يرسل رمز التحقق عبر أي شركة رسائل مصرية لديها واجهة HTTP (أغلب الشركات). اطلب من الشركة: <b>رابط الإرسال</b>، و<b>طريقة التوثيق</b> (اسم مستخدم وكلمة سر أو مفتاح API)، و<b>شكل الطلب</b>، واسم المرسل المعتمد (Sender ID).</p>
+  <p>على السيرفر اكتب:</p>
+<pre>tf sms</pre>
+  <p>وأجب عن الأسئلة. يمكنك استخدام هذه المتغيرات، والنظام يستبدلها عند كل إرسال:</p>
+  <table>
+    <thead><tr><th>المتغير</th><th>يصبح</th></tr></thead>
+    <tbody>
+      <tr><td><span class="ltr">{phone_intl}</span></td><td><span class="ltr">201012345678</span> (الصيغة الدولية بدون +)</td></tr>
+      <tr><td><span class="ltr">{phone_local}</span></td><td><span class="ltr">01012345678</span></td></tr>
+      <tr><td><span class="ltr">{phone}</span></td><td><span class="ltr">+201012345678</span></td></tr>
+      <tr><td><span class="ltr">{message}</span></td><td>نص الرسالة كاملاً بالعربية مع الرمز</td></tr>
+      <tr><td><span class="ltr">{code}</span></td><td>الرمز وحده (6 أرقام)</td></tr>
+    </tbody>
+  </table>
+  <h3>مثال 1: شركة تقبل JSON مع مفتاح API</h3>
+<pre><span class="c"># URL</span>      https://gateway.example.com/api/send
+<span class="c"># الطريقة</span>  POST     <span class="c"># النوع</span> json
+<span class="c"># الرؤوس</span>   {"Authorization":"Bearer YOUR_API_KEY"}
+<span class="c"># النص</span>     {"to":"{phone_intl}","message":"{message}","sender":"Take5"}</pre>
+  <h3>مثال 2: شركة تقبل نموذج (form) باسم مستخدم وكلمة سر</h3>
+<pre><span class="c"># URL</span>      https://sms.example.com/send
+<span class="c"># الطريقة</span>  POST     <span class="c"># النوع</span> form
+<span class="c"># الرؤوس</span>   (Enter)
+<span class="c"># النص</span>     username=USER&amp;password=PASS&amp;mobile={phone_intl}&amp;message={message}&amp;sender=Take5</pre>
+  <p>في النهاية يعرض إرسال رسالة تجريبية لرقمك. لإعادة التجربة في أي وقت:</p>
+<pre>tf sms-test 01012345678</pre>
+  <div class="warn"><b>إن فشل الإرسال</b>تأكد من الرابط والمفتاح واسم المرسل مع الشركة، وراجع السجل بـ <span class="ltr">tf logs api</span> (يظهر رد الشركة)، ثم أعد <span class="ltr">tf sms</span>. لا تستخدم علامة <span class="ltr">'</span> داخل القيم.</div>
+</section>
+
+<section>
+  <h2>التشغيل اليومي والصيانة</h2>
+  <p>كل الأوامر تُكتب على السيرفر بعد <span class="ltr">ssh root@IP</span>:</p>
+  <table>
+    <thead><tr><th>الأمر</th><th>ماذا يفعل</th></tr></thead>
+    <tbody>
+      <tr><td><span class="ltr">tf status</span></td><td>حالة الخدمات والمساحة وآخر النسخ الاحتياطية</td></tr>
+      <tr><td><span class="ltr">tf urls</span></td><td>روابط التطبيقات الثلاثة</td></tr>
+      <tr><td><span class="ltr">tf logs api</span></td><td>السجل المباشر (أيضاً worker أو web أو db أو backup). Ctrl+C للخروج</td></tr>
+      <tr><td><span class="ltr">tf setup-code</span></td><td>رمز إنشاء حساب المالك (أول مرة فقط)</td></tr>
+      <tr><td><span class="ltr">tf sms</span> / <span class="ltr">tf sms-test رقم</span></td><td>إعداد بوابة الرسائل وتجربتها</td></tr>
+      <tr><td><span class="ltr">tf backup-now</span></td><td>نسخة احتياطية فورية</td></tr>
+      <tr><td><span class="ltr">tf restore ملف</span></td><td>استعادة نسخة احتياطية (يطلب كتابة RESTORE للتأكيد)</td></tr>
+      <tr><td><span class="ltr">tf reset-login --email E --password P</span></td><td>استرداد دخول المالك أو مدير: يمسح التحقق بخطوتين والقفل ويضبط كلمة مرور جديدة</td></tr>
+      <tr><td><span class="ltr">tf restart api</span></td><td>إعادة تشغيل خدمة</td></tr>
+      <tr><td><span class="ltr">tf update ملف</span></td><td>تحديث النظام لنسخة جديدة</td></tr>
+      <tr><td><span class="ltr">tf set-domain نطاق</span></td><td>الانتقال إلى نطاق خاص</td></tr>
+    </tbody>
+  </table>
+
+  <h3>تحديث النظام بعد أي تعديل</h3>
+<pre><span class="c"># على الكمبيوتر (بعد حفظ التعديلات بـ commit)</span>
+powershell -File deploy/pack.ps1 -Server 164.90.1.2
+scp deploy/takefive-deploy.tar.gz root@164.90.1.2:/root/
+<span class="c"># على السيرفر</span>
+tf update /root/takefive-deploy.tar.gz</pre>
+  <p>التحديث يبني النسخة الجديدة أولاً (وإن فشل البناء تبقى النسخة القديمة تعمل كما هي)، ثم يأخذ نسخة احتياطية، ثم يحدّث قاعدة البيانات ويعيد التشغيل. البيانات لا تُمس. التطبيقات على الهواتف تتحدث تلقائياً عند فتحها.</p>
+
+  <h3>النسخ الاحتياطية</h3>
+  <ul>
+    <li>تُحفظ في <span class="ltr">/opt/takefive/backups</span>: ملف قاعدة البيانات <span class="ltr">db-*.dump</span> وملف الصور <span class="ltr">uploads-*.tar.gz</span>.</li>
+    <li>يُفضّل تنزيل نسخة إلى الكمبيوتر من وقت لآخر (من PowerShell على الكمبيوتر):</li>
+  </ul>
+<pre>scp -r root@164.90.1.2:/opt/takefive/backups ./takefive-backups</pre>
+
+  <h3>الانتقال لنطاق خاص لاحقاً</h3>
+  <ol>
+    <li>اشترِ نطاقاً (مثلاً take5-rest.com)، ومن إعدادات DNS أضف 3 سجلات من نوع <b>A</b>: <span class="ltr">app</span> و <span class="ltr">cashier</span> و <span class="ltr">admin</span>، كلها تشير لعنوان السيرفر.</li>
+    <li>بعد دقائق اكتب: <span class="ltr">tf set-domain take5-rest.com</span></li>
+  </ol>
+  <div class="note"><b>ملاحظة</b>الهواتف التي ثبّتت التطبيق من العنوان القديم تحتاج فتح العنوان الجديد وتسجيل الدخول وتثبيته من جديد، لأن مفاتيح الأمان مرتبطة بالعنوان. لذلك الأفضل الانتقال للنطاق قبل توزيع الرابط على السائقين.</div>
+
+  <h3>الأمان</h3>
+  <ul>
+    <li>كلمات السر والمفاتيح في <span class="ltr">/opt/takefive/.env.prod</span>، ولا يقرؤها إلا root. لا ترسل هذا الملف لأحد، واحتفظ بنسخة منه في مكان آمن (بدونه لا يمكن قراءة بعض البيانات المشفرة من النسخ الاحتياطية).</li>
+    <li>استخدم كلمة سر قوية للسيرفر، ولا تشاركها.</li>
+  </ul>
+</section>
+
+</body>
+</html>

@@ -21,7 +21,11 @@ export function buildApp() {
   app.set('trust proxy', 1);
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' } }));
   app.use(cors({ origin: config.corsOrigins, allowedHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key'], maxAge: 600 }));
-  app.use(pinoHttp({ logger, genReqId: (req) => (req.headers['x-request-id'] as string) || randomUUID() }));
+  app.use(pinoHttp({
+    logger,
+    genReqId: (req) => (req.headers['x-request-id'] as string) || randomUUID(),
+    autoLogging: { ignore: (req) => req.url === '/healthz' }, // container health checks every 10 s
+  }));
 
   app.get('/healthz', (_req, res) => { res.json({ ok: true }); });
   app.get('/readyz', async (_req, res) => {

@@ -77,6 +77,9 @@ export function createOtpSender(): OtpSender {
   switch (config.otp.provider) {
     case 'twilio': return twilioSender();
     case 'http': return httpSender();
+    case 'none': return {
+      async send() { throw new DomainError('DELIVERY_FAILED', 'No SMS provider configured yet (OTP_PROVIDER=none)'); },
+    };
     default: return consoleSender;
   }
 }

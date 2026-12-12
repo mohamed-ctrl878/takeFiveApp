@@ -9,6 +9,7 @@ import { prepareSetup } from './lib/setup.js';
 
 setOtpSender(createOtpSender());
 logger.info({ otp: config.otp.provider, push: !!config.vapid.publicKey }, 'delivery providers');
+if (config.otp.provider === 'none') logger.warn('OTP_PROVIDER=none: drivers cannot receive verification codes until an SMS gateway is configured (tf sms)');
 
 const server = createServer(buildApp());
 attachRealtime(server);

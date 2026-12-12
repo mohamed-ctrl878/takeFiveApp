@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# Take 5 server helper. Installed to /usr/local/bin/tf by deploy/setup.sh. Run as root (sudo tf ...).
+set -euo pipefail
+
+BASE=/opt/takefive
+APP=$BASE/app
+ENVF=$BASE/.env.prod
+C=(docker compose -p takefive -f "$APP/deploy/docker-compose.prod.yml" --env-file "$ENVF")
+
+say() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+ok()  { printf '\033[1;32m✔ %s\033[0m\n' "$*"; }
+die() { printf '\033[1;31m✘ %s\033[0m\n' "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "استخدم: sudo tf $*"
+
+get_env() { grep -E "^$1=" "$ENVF" | tail -1 | sed -E "s/^$1=//; s/^'(.*)'$/\1/" || true; }
+set_env() {
+  case "$2" in *"'"*) die "القيمة الخاصة بـ $1 لا يجوز أن تحتوي علامة '";; esac
+  local tmp; tmp=$(mktemp); grep -vE "^$1=" "$ENVF" > "$tmp" || true
+  printf "%s='%s'\n" "$1" "$2" >> "$tmp"; cat "$tmp" > "$ENVF"; rm -f "$tmp"; chmod 600 "$ENVF"
+}
+
+wait_api() {
+  for _ in $(seq 1 60); do
+    "${C[@]}" exec -T api wget -qO- http://127.0.0.1:4000/healthz >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  "${C[@]}" logs --tail 40 api; die "الخادم لم يبدأ. راجع السجل أعلاه."
+}
+
+wait_https() {
+  local host; host=$(get_env ADMIN_HOST)
+  printf "انتظار شهادة الأمان لـ %s " "$host"
+  for _ in $(seq 1 45); do
+    if curl -fsS --max-time 5 "https://$host/v1/setup/status" >/dev/null 2>&1; then echo; ok "https يعمل"; return 0; fi
+    printf "."; sleep 4
+  done
+  echo; echo "⚠ لم تجهز الشهادة بعد. انتظر دقيقة ثم افتح الرابط. السجل: tf logs web"
+}
+
+build() {
+  cd "$APP"
+  docker build -f deploy/Dockerfile --target api -t takefive-api:latest .
+  docker build -f deploy/Dockerfile --target web -t takefive-web:latest .
+}
+
+cmd_up() {
+  "${C[@]}" up -d db
+  say "تحديث قاعدة البيانات"
+  "${C[@]}" run --rm -T api node dist/cli/migrate.js
+  "${C[@]}" up -d --remove-orphans
+  wait_api; ok "الخادم يعمل"
+  wait_https
+}
+
+cmd_setup_code() {
+  local st; st=$("${C[@]}" exec -T api wget -qO- http://127.0.0.1:4000/v1/setup/status 2>/dev/null || true)
+  case "$st" in
+    *'"needs_setup":true'*)
+      sleep 1
+      local code; code=$("${C[@]}" logs --tail 200 api 2>/dev/null | grep -oE '[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}' | tail -1)
+      echo; echo "رمز إنشاء حساب المالك (أول مرة فقط):  $code"
+      echo "افتح https://$(get_env ADMIN_HOST) وأدخله مع اسمك وبريدك وكلمة المرور." ;;
+    *'"needs_setup":false'*) echo "حساب المالك موجود بالفعل. لاسترداد الدخول: tf reset-login --email ... --password ..." ;;
+    *) echo "الخادم لا يستجيب بعد. جرّب: tf status" ; return 1 ;;
+  esac
+}
+
+cmd_sms() {
+  local restart=1; [ "${1:-}" = "--no-restart" ] && restart=0
+  cat <<'TXT'
+إعداد بوابة الرسائل (HTTP). تحتاج من شركة الرسائل: رابط الإرسال، وطريقة التوثيق (مفتاح API)، وشكل الطلب.
+يمكنك استخدام هذه المتغيرات داخل الرابط أو نص الطلب:
+  {phone_intl} = 2010xxxxxxxx    {phone_local} = 010xxxxxxxx    {phone} = +2010xxxxxxxx
+  {message}    = نص الرسالة كاملاً بالعربية     {code} = الرمز وحده
+TXT
+  read -rp "رابط الإرسال (URL): " url; [ -n "$url" ] || die "الرابط مطلوب"
+  read -rp "الطريقة [POST]: " method; method=${method:-POST}
+  read -rp "نوع البيانات json أو form [json]: " ctype; ctype=${ctype:-json}
+  echo 'رؤوس الطلب بصيغة JSON، مثال: {"Authorization":"Bearer KEY"}  (Enter لعدم وجودها)'
+  read -rp "الرؤوس: " headers; headers=${headers:-'{}'}
+  if [ "$ctype" = "form" ]; then echo 'مثال: username=USER&password=PASS&mobile={phone_intl}&message={message}&sender=Take5'
+  else echo 'مثال: {"to":"{phone_intl}","message":"{message}","sender":"Take5"}'; fi
+  read -rp "نص الطلب: " body
+  echo "$headers" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null || die "الرؤوس ليست JSON صحيحاً"
+  set_env OTP_PROVIDER http; set_env OTP_HTTP_URL "$url"; set_env OTP_HTTP_METHOD "$method"
+  set_env OTP_HTTP_CONTENT_TYPE "$ctype"; set_env OTP_HTTP_HEADERS "$headers"; set_env OTP_HTTP_BODY "$body"
+  ok "تم حفظ إعدادات البوابة"
+  if [ "$restart" = 1 ]; then "${C[@]}" up -d api worker; wait_api; fi
+  read -rp "رقم هاتف لإرسال رسالة تجريبية (Enter للتخطي): " ph
+  if [ -n "$ph" ]; then cmd_sms_test "$ph" || echo "⚠ فشل الإرسال. راجع البيانات مع شركة الرسائل ثم أعد: tf sms"; fi
+}
+
+cmd_sms_test() {
+  [ -n "${1:-}" ] || die "استخدم: tf sms-test 01xxxxxxxxx"
+  docker image inspect takefive-api:latest >/dev/null 2>&1 || die "التطبيق غير مبني بعد"
+  "${C[@]}" run --rm -T --no-deps api node dist/cli/sms-test.js "$1"
+}
+
+cmd_update() {
+  local archive="${1:-}"; [ -f "$archive" ] || die "استخدم: tf update /root/takefive-deploy.tar.gz"
+  say "فك النسخة الجديدة"
+  rm -rf "$APP.new"; mkdir -p "$APP.new"; tar -xzf "$archive" -C "$APP.new"
+  [ -f "$APP.new/deploy/docker-compose.prod.yml" ] || die "الأرشيف لا يحتوي ملفات المشروع"
+  rm -rf "$APP.prev"; mv "$APP" "$APP.prev"; mv "$APP.new" "$APP"
+  install -m 0755 "$APP/deploy/tf" /usr/local/bin/tf
+  say "بناء النسخة الجديدة"
+  if ! build; then
+    echo "⚠ فشل البناء. أعيد النسخة السابقة كما هي."
+    rm -rf "$APP"; mv "$APP.prev" "$APP"; exit 1
+  fi
+  say "نسخة احتياطية قبل التحديث"; cmd_backup_now
+  cmd_up
+  ok "تم التحديث"
+}
+
+cmd_backup_now() {
+  local before; before=$(ls "$BASE"/backups/db-*.dump 2>/dev/null | wc -l)
+  touch "$BASE/backups/.now"
+  printf "جارٍ النسخ الاحتياطي "
+  for _ in $(seq 1 150); do
+    if [ "$(ls "$BASE"/backups/db-*.dump 2>/dev/null | wc -l)" -gt "$before" ]; then
+      sleep 3; echo; ls -1t "$BASE"/backups | head -2; ok "تمت النسخة الاحتياطية في $BASE/backups"; return 0
+    fi
+    printf "."; sleep 2
+  done
+  echo; die "خدمة النسخ الاحتياطي لا تستجيب: tf logs backup"
+}
+
+cmd_restore() {
+  local f="${1:-}"; [ -f "$f" ] || die "استخدم: tf restore $BASE/backups/db-YYYYMMDD-HHMMSS.dump"
+  echo "⚠ سيستبدل هذا كل بيانات النظام الحالية بمحتوى النسخة: $f"
+  read -rp "اكتب RESTORE للمتابعة: " a; [ "$a" = "RESTORE" ] || die "أُلغي"
+  "${C[@]}" stop api worker
+  "${C[@]}" exec -T -e PGPASSWORD="$(get_env DB_OWNER_PASSWORD)" db pg_restore -U tf_owner -d takefive --clean --if-exists --no-owner < "$f"
+  "${C[@]}" start api worker; wait_api; ok "تمت الاستعادة"
+}
+
+cmd_set_domain() {
+  local d="${1:-}"; [ -n "$d" ] || die "استخدم: tf set-domain take5.example.com"
+  echo "تأكد أولاً أن سجلات DNS من نوع A لـ app.$d و cashier.$d و admin.$d تشير إلى عنوان هذا السيرفر."
+  read -rp "متابعة؟ (y/n): " a; [ "$a" = "y" ] || die "أُلغي"
+  set_env DRIVER_HOST "app.$d"; set_env CASHIER_HOST "cashier.$d"; set_env ADMIN_HOST "admin.$d"
+  "${C[@]}" up -d api worker web; wait_api; wait_https
+  echo "ملاحظة: السائقون الذين ثبّتوا التطبيق من العنوان القديم يحتاجون فتح العنوان الجديد وتثبيته من جديد."
+}
+
+case "${1:-help}" in
+  up)            cmd_up ;;
+  status)        "${C[@]}" ps; echo; df -h / | tail -1; echo; ls -1t "$BASE/backups" 2>/dev/null | head -3 ;;
+  logs)          shift; "${C[@]}" logs --tail 200 -f "${@:-api}" ;;
+  restart)       shift; "${C[@]}" restart "$@" ;;
+  update)        shift; cmd_update "$@" ;;
+  backup-now)    cmd_backup_now ;;
+  restore)       shift; cmd_restore "$@" ;;
+  setup-code)    cmd_setup_code ;;
+  reset-login)   shift; "${C[@]}" run --rm -T --no-deps api node dist/cli/reset-login.js "$@" ;;
+  create-owner)  shift; "${C[@]}" run --rm -T --no-deps api node dist/cli/create-owner.js "$@" ;;
+  sms)           shift; cmd_sms "$@" ;;
+  sms-test)      shift; cmd_sms_test "$@" ;;
+  set-domain)    shift; cmd_set_domain "$@" ;;
+  urls)          for h in DRIVER_HOST CASHIER_HOST ADMIN_HOST; do echo "$h: https://$(get_env $h)"; done ;;
+  help|*)        cat <<'TXT'
+tf status                     حالة الخدمات والمساحة وآخر النسخ الاحتياطية
+tf urls                       روابط التطبيقات الثلاثة
+tf logs [api|worker|web|db|backup]   السجل المباشر (Ctrl+C للخروج)
+tf setup-code                 رمز إنشاء حساب المالك (أول مرة)
+tf sms                        إعداد بوابة الرسائل المصرية
+tf sms-test 01xxxxxxxxx       إرسال رسالة تجريبية
+tf update /root/takefive-deploy.tar.gz   تحديث النظام لنسخة جديدة
+tf backup-now                 نسخة احتياطية فورية
+tf restore <file.dump>        استعادة نسخة احتياطية
+tf reset-login --email E --password P   استرداد دخول المالك أو مدير
+tf set-domain example.com     الانتقال إلى نطاق حقيقي
+tf restart [service]          إعادة تشغيل خدمة
+TXT
+  ;;
+esac

@@ -1,0 +1,102 @@
+# Take 5 production stack. Managed by deploy/setup.sh and the `tf` helper; settings in /opt/takefive/.env.prod
+name: takefive
+
+x-api: &api
+  image: takefive-api:latest
+  restart: unless-stopped
+  env_file: ${TF_ENV_FILE:-/opt/takefive/.env.prod}
+  environment:
+    NODE_ENV: production
+    STORAGE_DIR: /data/storage
+    DATABASE_URL: postgres://tf_app:${APP_DB_PASSWORD}@db:5432/takefive
+    DATABASE_OWNER_URL: postgres://tf_owner:${DB_OWNER_PASSWORD}@db:5432/takefive
+    CORS_ORIGINS: https://${DRIVER_HOST},https://${CASHIER_HOST},https://${ADMIN_HOST}
+  volumes:
+    - storage:/data/storage
+  depends_on:
+    db:
+      condition: service_healthy
+  logging: &logging
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tf_owner
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD}
+      POSTGRES_DB: takefive
+    volumes:
+      - pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tf_owner -d takefive"]
+      interval: 3s
+      retries: 40
+    logging: *logging
+
+  api:
+    <<: *api
+    command: ["node", "dist/server.js"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/healthz >/dev/null || exit 1"]
+      interval: 10s
+      retries: 6
+
+  worker:
+    <<: *api
+    command: ["node", "dist/worker/main.js"]
+
+  web:
+    image: takefive-web:latest
+    restart: unless-stopped
+    environment:
+      DRIVER_HOST: ${DRIVER_HOST}
+      CASHIER_HOST: ${CASHIER_HOST}
+      ADMIN_HOST: ${ADMIN_HOST}
+      ACME_EMAIL: ${ACME_EMAIL}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    logging: *logging
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${DB_OWNER_PASSWORD}
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ${TF_BACKUP_DIR:-/opt/takefive/backups}:/backups
+      - storage:/data/storage:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "backup service: daily at 03:00 UTC, keeping $${KEEP_DAYS} days"
+        while true; do
+          now=$$(date -u +%H%M); if [ "$$now" = "0300" ] || [ -f /backups/.now ]; then
+            rm -f /backups/.now; ts=$$(date -u +%Y%m%d-%H%M%S)
+            pg_dump -h db -U tf_owner -d takefive -Fc -f /backups/db-$$ts.dump.part && mv /backups/db-$$ts.dump.part /backups/db-$$ts.dump \
+              && tar -czf /backups/uploads-$$ts.tar.gz -C /data storage && echo "backup ok $$ts" || echo "backup FAILED $$ts"
+            find /backups -name 'db-*.dump' -mtime +$${KEEP_DAYS} -delete; find /backups -name 'uploads-*.tar.gz' -mtime +$${KEEP_DAYS} -delete
+            sleep 61
+          fi
+          sleep 20
+        done
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
+volumes:
+  pg:
+  storage:
+  caddy_data:
+  caddy_config:

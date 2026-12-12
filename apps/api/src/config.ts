@@ -56,10 +56,11 @@ export const config = {
 };
 
 function otpConfig() {
-  const provider = (process.env.OTP_PROVIDER ?? (isProd ? '' : 'console')) as 'console' | 'twilio' | 'http';
-  if (!['console', 'twilio', 'http'].includes(provider)) throw new Error('OTP_PROVIDER must be twilio or http in production (console is for development)');
+  // none = not configured yet: the API runs (admin, cashier) but sending a driver code fails with DELIVERY_FAILED.
+  const provider = (process.env.OTP_PROVIDER ?? (isProd ? '' : 'console')) as 'console' | 'twilio' | 'http' | 'none';
+  if (!['console', 'twilio', 'http', 'none'].includes(provider)) throw new Error('OTP_PROVIDER must be twilio, http or none in production (console is for development)');
   if (isProd && provider === 'console') throw new Error('OTP_PROVIDER=console is not allowed in production: drivers would never receive their codes');
-  const req = (n: string) => (provider === 'console' ? process.env[n] ?? '' : env(n));
+  const req = (n: string) => (provider === 'console' || provider === 'none' ? process.env[n] ?? '' : env(n));
   return {
     provider,
     twilio: provider === 'twilio' ? {

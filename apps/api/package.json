@@ -16,7 +16,8 @@
     "test": "vitest run",
     "gen-vapid": "tsx src/cli/gen-vapid.ts",
     "worker:dev": "tsx watch src/worker/main.ts",
-    "reset-login": "tsx src/cli/reset-login.ts"
+    "reset-login": "tsx src/cli/reset-login.ts",
+    "sms-test": "tsx src/cli/sms-test.ts"
   },
   "dependencies": {
     "@tf/domain": "workspace:*",

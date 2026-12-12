@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import webpush from 'web-push';
 import { config } from '../src/config.js';
-import { httpSender, otpMessage, twilioSender } from '../src/lib/otp-senders.js';
+import { createOtpSender, httpSender, otpMessage, twilioSender } from '../src/lib/otp-senders.js';
 import { webPushSender } from '../src/lib/push.js';
 import { api, bearer, makeAdmin, makeVehicleClass, owner, resetDb } from './helpers.js';
 
@@ -43,6 +43,13 @@ describe('OTP delivery providers', () => {
     const form = new URLSearchParams(String(init.body));
     expect(form.get('To')).toBe('whatsapp:+201012345678');
     expect(form.get('From')).toBe('whatsapp:+14155550000');
+  });
+
+  it('none provider (not configured yet) fails clearly instead of pretending to send', async () => {
+    const prev = config.otp.provider;
+    (config.otp as any).provider = 'none';
+    try { await expect(createOtpSender().send('+201012345678', '123456', 'login')).rejects.toMatchObject({ code: 'DELIVERY_FAILED' }); }
+    finally { (config.otp as any).provider = prev; }
   });
 
   it('provider failure surfaces as DELIVERY_FAILED (and the code is not stored)', async () => {
