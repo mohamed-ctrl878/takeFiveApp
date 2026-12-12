@@ -84,6 +84,21 @@ describe('auth', () => {
     expect(locked.status).toBe(429);
   });
 
+  it('a staff password reset ends existing sessions', async () => {
+    const admin = await makeAdmin();
+    const s = await makeScanner(admin.token);
+    const login = await api().post('/v1/auth/staff/login').send({ login: s.phone, password: 'scannerpass1', device_id: s.deviceId, device_secret: s.secret });
+    expect(login.status).toBe(200);
+    const reset = await api().patch(`/v1/admin/staff/${s.id}`).set({ Authorization: `Bearer ${admin.token}` }).send({ password: 'brand-new-pass' });
+    expect(reset.status).toBe(200);
+    const refresh = await api().post('/v1/auth/refresh').send({ refresh_token: login.body.refresh_token });
+    expect(refresh.status).toBe(401);
+    const oldPass = await api().post('/v1/auth/staff/login').send({ login: s.phone, password: 'scannerpass1', device_id: s.deviceId, device_secret: s.secret });
+    expect(oldPass.status).toBe(401);
+    const newPass = await api().post('/v1/auth/staff/login').send({ login: s.phone, password: 'brand-new-pass', device_id: s.deviceId, device_secret: s.secret });
+    expect(newPass.status).toBe(200);
+  });
+
   it('rotates refresh tokens and revokes the family on reuse', async () => {
     const phone = '+201077777777';
     const o = await api().post('/v1/auth/otp/request').send({ phone });

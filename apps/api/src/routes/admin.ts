@@ -229,7 +229,10 @@ adminRouter.patch('/staff/:id', h(async (req, res) => {
       [id, b.status ?? null, b.name ?? null, b.password ? await hashPassword(b.password) : null]);
     if (b.status) {
       await c.query(`INSERT INTO user_status_events (user_id, status, by_user_id) VALUES ($1,$2,$3)`, [id, b.status, auth(req).userId]);
-      if (b.status === 'suspended') await c.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [id]);
+    }
+    // Suspension or a password reset ends every existing session (the old password may be compromised).
+    if (b.status === 'suspended' || b.password) {
+      await c.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [id]);
     }
     await audit(c, actorOf(req), 'staff.update', 'user', id, { status: b.status, name: b.name, password_reset: !!b.password });
     return r;

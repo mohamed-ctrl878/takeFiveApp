@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ActionButton, Badge, Empty, fmtDateTime, fmtMoney, fmtPoints, reasonText, useOnline } from '@tf/web-common';
+import { AlertTriangle, Gift, History, RefreshCw, ShoppingBag } from 'lucide-react';
+import { ActionButton, Badge, Empty, fmtDateTime, fmtMoney, fmtPoints, ic, Notice, reasonText, useOnline } from '@tf/web-common';
 import { db, getSnapshot, type QueuedEvent, type Snapshot } from '../lib/db';
 import { lastSummary, onSyncChange, syncNow, type SyncSummary } from '../lib/sync';
 
@@ -19,8 +20,8 @@ export function QueueScreen() {
   return (
     <div className="stack">
       <div className="card stack">
-        <div className="row between">
-          <h2 style={{ margin: 0 }}>المزامنة</h2>
+        <div className="card-head" style={{ margin: 0 }}>
+          <h2><RefreshCw {...ic} />المزامنة</h2>
           <span className={`badge ${online ? 's-active' : 's-suspended'}`}>{online ? 'متصل' : 'غير متصل'}</span>
         </div>
         <p className="muted small" style={{ margin: 0 }}>
@@ -28,18 +29,18 @@ export function QueueScreen() {
           العمل بدون إنترنت متاح حتى: {snap ? fmtDateTime(snap.offline_valid_until) : '—'}
         </p>
         {summary && (
-          <div className="alert info small">آخر رفع: {summary.accepted} مقبولة، {summary.flagged} للمراجعة{summary.retry ? `، ${summary.retry} ستُعاد` : ''}</div>
+          <Notice>آخر رفع: {summary.accepted} مقبولة، {summary.flagged} للمراجعة{summary.retry ? `، ${summary.retry} ستُعاد` : ''}</Notice>
         )}
         <ActionButton className="btn block" disabled={!online} onClick={() => syncNow()}>مزامنة الآن ({pending.length})</ActionButton>
       </div>
       {flagged.length > 0 && (
         <div className="card">
-          <h3>عمليات تحتاج مراجعة الإدارة</h3>
+          <div className="card-head"><h2><AlertTriangle {...ic} />عمليات تحتاج مراجعة الإدارة</h2></div>
           <ul className="list">{flagged.map((e) => <Row key={e.client_event_id} e={e} />)}</ul>
         </div>
       )}
       <div className="card">
-        <h3>آخر العمليات على هذا الجهاز</h3>
+        <div className="card-head"><h2><History {...ic} />آخر العمليات على هذا الجهاز</h2></div>
         {!events.length ? <Empty /> : <ul className="list">{events.filter((e) => e.status !== 'flagged').map((e) => <Row key={e.client_event_id} e={e} />)}</ul>}
       </div>
     </div>
@@ -52,9 +53,10 @@ function Row({ e }: { e: QueuedEvent }) {
     : e.points ? fmtPoints(e.points) : fmtMoney(e.cash_minor);
   return (
     <li>
+      <span className="li-ic">{e.type === 'REWARD' ? <Gift {...ic} /> : <ShoppingBag {...ic} />}</span>
       <div className="grow">
-        <div>{e.type === 'REWARD' ? 'مكافأة' : 'بيع'} · {e.driver_name} · {amount}</div>
-        <div className="muted small">{fmtDateTime(e.created_at)}{e.result?.reason_code ? ` · ${reasonText(e.result.reason_code)}` : ''}</div>
+        <div className="li-title">{e.type === 'REWARD' ? 'مكافأة' : 'بيع'} · {e.driver_name}</div>
+        <div className="li-sub">{amount} · {fmtDateTime(e.created_at)}{e.result?.reason_code ? ` · ${reasonText(e.result.reason_code)}` : ''}</div>
       </div>
       <Badge status={e.status} />
     </li>

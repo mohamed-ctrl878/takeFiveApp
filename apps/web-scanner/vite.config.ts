@@ -9,13 +9,13 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg'],
+      includeAssets: ['icon.svg', 'logo.webp'],
       manifest: {
-        name: 'ماسح الاستراحة', short_name: 'الماسح', lang: 'ar', dir: 'rtl',
-        theme_color: '#0f6e5c', background_color: '#f4f1ea', display: 'standalone', start_url: '/',
+        name: 'Take 5 · الكاشير', short_name: 'Take 5 كاشير', lang: 'ar', dir: 'rtl',
+        theme_color: '#1f2a8c', background_color: '#f4f5fa', display: 'standalone', start_url: '/',
         icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }],
       },
-      workbox: { navigateFallbackDenylist: [/^\/v1\//], runtimeCaching: [] },
+      workbox: { globPatterns: ['**/*.{js,css,html,svg,webp,woff2}'], navigateFallbackDenylist: [/^\/v1\//], runtimeCaching: [] },
     }),
   ],
   server: { port: 5174, proxy: { '/v1': { target: api, ws: true, changeOrigin: true } } },

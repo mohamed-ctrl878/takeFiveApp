@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Asset } from '@tf/domain';
-import { ErrorBox, fmtAsset, useInterval, useRealtime } from '@tf/web-common';
+import { ArrowRight, Hourglass, Minus, Plus, ShoppingCart, Smartphone } from 'lucide-react';
+import { ErrorBox, fmtAsset, ic, Notice, useInterval, useRealtime } from '@tf/web-common';
 import { createOrder, offlinePurchase, type DriverCard } from '../lib/actions';
 import { db, type CachedItem } from '../lib/db';
 import { api } from '../lib/session';
@@ -56,10 +57,12 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
 
   if (order) {
     return (
-      <div className="card stack center">
+      <div className="card stack center" style={{ padding: '2rem 1.3rem' }}>
+        <div style={{ width: 72, height: 72, borderRadius: 22, margin: '0 auto', display: 'grid', placeItems: 'center', background: 'var(--navy-soft)', color: 'var(--navy)' }}><Smartphone {...ic} style={{ width: 34, height: 34 }} /></div>
         <h2>بانتظار تأكيد السائق</h2>
-        <div style={{ fontSize: '1.8rem', fontWeight: 800 }}>{fmtAsset(order.total, asset)}</div>
-        <p className="muted">اطلب من {card.name} تأكيد المبلغ على هاتفه. المتبقي {secs} ثانية.</p>
+        <div style={{ fontSize: '2.2rem', fontWeight: 800, color: 'var(--navy)' }}>{fmtAsset(order.total, asset)}</div>
+        <p className="muted">اطلب من {card.name} مراجعة المبلغ وتأكيده على هاتفه.</p>
+        <div className="row" style={{ justifyContent: 'center' }}><span className="spinner" style={{ padding: 0 }}><span className="dot" /></span><span className="chip"><Hourglass {...ic} />{secs} ثانية</span></div>
         <button className="btn ghost block" onClick={async () => { await api.post(`/v1/scanner/orders/${order.order_id}/cancel`).catch(() => undefined); onDone(null); }}>إلغاء الطلب</button>
       </div>
     );
@@ -68,33 +71,38 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
   return (
     <div className="stack">
       <div className="card">
-        <div className="row between">
-          <h2 style={{ margin: 0 }}>بيع لـ {card.name}</h2>
-          <div className="row">
-            <button className={`btn small ${asset === 'POINTS' ? '' : 'ghost'}`} onClick={() => setAsset('POINTS')}>نقاط</button>
-            <button className={`btn small ${asset === 'EGP' ? '' : 'ghost'}`} onClick={() => setAsset('EGP')}>نقدي</button>
+        <div className="card-head">
+          <h2><ShoppingCart {...ic} />بيع لـ {card.name}</h2>
+          <div className="seg">
+            <button className={asset === 'POINTS' ? 'on' : ''} onClick={() => { setAsset('POINTS'); setCart({}); }}>نقاط</button>
+            <button className={asset === 'EGP' ? 'on' : ''} onClick={() => { setAsset('EGP'); setCart({}); }}>نقدي</button>
           </div>
         </div>
-        <p className="muted small">الرصيد{card.offline ? ' (آخر معروف)' : ''}: {fmtAsset(balance, asset)}</p>
-        <ul className="list">
+        <p className="muted small" style={{ marginTop: 0 }}>الرصيد{card.offline ? ' (آخر معروف)' : ''}: <b>{fmtAsset(balance, asset)}</b></p>
+        <div>
           {items.map((i) => {
             const p = price(i);
+            const q = cart[i.id] ?? 0;
             return (
-              <li key={i.id} style={{ opacity: p == null ? 0.45 : 1 }}>
-                <div className="grow"><div>{i.name_ar}</div><div className="muted small">{p == null ? (asset === 'POINTS' ? 'لا يُباع بالنقاط' : 'لا يُباع نقداً') : fmtAsset(p, asset)}</div></div>
-                <button className="btn small ghost" disabled={p == null || !cart[i.id]} onClick={() => add(i.id, -1)}>−</button>
-                <b style={{ minWidth: 24, textAlign: 'center' }}>{cart[i.id] ?? 0}</b>
-                <button className="btn small" disabled={p == null} onClick={() => add(i.id, 1)}>+</button>
-              </li>
+              <div key={i.id} className={`item-row ${p == null ? 'off' : ''}`}>
+                <div className="grow"><div style={{ fontWeight: 700 }}>{i.name_ar}</div><div className="muted small">{p == null ? (asset === 'POINTS' ? 'لا يُباع بالنقاط' : 'لا يُباع نقداً') : fmtAsset(p, asset)}</div></div>
+                <div className="stepper">
+                  <button disabled={p == null || !q} onClick={() => add(i.id, -1)} aria-label="إنقاص"><Minus {...ic} /></button>
+                  <span className="q">{q}</span>
+                  <button disabled={p == null} onClick={() => add(i.id, 1)} aria-label="زيادة"><Plus {...ic} /></button>
+                </div>
+              </div>
             );
           })}
-        </ul>
+        </div>
       </div>
-      <div className="card row between"><span>الإجمالي</span><b style={{ fontSize: '1.3rem' }}>{fmtAsset(total, asset)}</b></div>
-      {total > balance && <div className="alert warn">الإجمالي أكبر من الرصيد.</div>}
+      {total > balance && <Notice kind="warn">الإجمالي أكبر من رصيد السائق.</Notice>}
       <ErrorBox error={error} />
-      <button className="btn huge" disabled={busy || !lines.length || lines.some((l) => price(items.find((i) => i.id === l.itemId)!) == null)} onClick={submit}>تحصيل</button>
-      <button className="btn ghost block" onClick={() => onDone(null)}>رجوع</button>
+      <div className="total-bar">
+        <div><div className="muted small">الإجمالي</div><div className="v">{fmtAsset(total, asset)}</div></div>
+        <button className="btn brand" style={{ minWidth: 150, minHeight: 56 }} disabled={busy || !lines.length || total > balance || lines.some((l) => price(items.find((i) => i.id === l.itemId)!) == null)} onClick={submit}>تحصيل</button>
+      </div>
+      <button className="btn ghost block" onClick={() => onDone(null)}><ArrowRight {...ic} />رجوع</button>
     </div>
   );
 }

@@ -1,6 +1,10 @@
-import { useSyncExternalStore } from 'react';
-import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { useInterval, useLoad } from '@tf/web-common';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import {
+  Activity as ActivityIcon, Banknote, Car, Flag, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
+  ShieldAlert, Smartphone, Users, UserCog,
+} from 'lucide-react';
+import { askConfirm, fmtNum, ic, Logo, UiHost, useInterval, useLoad } from '@tf/web-common';
 import { api, currentUser, isOwner } from './lib';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
@@ -10,36 +14,55 @@ import { Audit, Catalog, Settings, Staff, VehicleClasses } from './pages/Config'
 
 export function App() {
   const tokens = useSyncExternalStore(api.subscribe, () => api.tokens);
-  if (!tokens || !currentUser.get()) return <Login />;
-  return <Shell />;
+  if (!tokens || !currentUser.get()) return <><Login /><UiHost /></>;
+  return <><Shell /><UiHost /></>;
 }
 
 function Shell() {
   const summary = useLoad(() => api.get('/v1/admin/reports/summary'));
   useInterval(() => void summary.reload(), 60_000);
+  const [open, setOpen] = useState(false);
+  const loc = useLocation();
+  useEffect(() => { setOpen(false); void summary.reload(); }, [loc.pathname]);
   const p = summary.data?.pending ?? {};
-  const link = (to: string, label: string, count?: number) => (
-    <NavLink to={to} end={to === '/'}>{label}{count ? <span className="count">{count}</span> : null}</NavLink>
+  const user = currentUser.get();
+  const link = (to: string, label: string, Icon: typeof Users, count?: number) => (
+    <NavLink to={to} end={to === '/'}><Icon {...ic} /><span className="label">{label}</span>{count ? <span className="count">{fmtNum(count)}</span> : null}</NavLink>
   );
+  const logout = async () => {
+    if (await askConfirm('تسجيل الخروج؟', { confirmText: 'خروج' })) { await api.logout(); currentUser.clear(); }
+  };
   return (
     <div className="shell">
-      <nav className="side">
-        <div className="brand">إدارة الاستراحة</div>
-        {link('/', 'الرئيسية')}
-        {link('/drivers', 'السائقون', p.drivers)}
-        {link('/device-approvals', 'أجهزة السائقين', p.devices)}
-        {link('/withdrawals', 'طلبات السحب', p.withdrawals)}
-        {link('/flagged', 'أحداث للمراجعة', p.flagged)}
-        {link('/alerts', 'تنبيهات الاحتيال', p.alerts)}
-        {link('/activity', 'الزيارات والمبيعات')}
-        {link('/catalog', 'الأصناف والأسعار')}
-        {link('/vehicle-classes', 'فئات المركبات')}
-        {link('/staff', 'الموظفون والأجهزة')}
-        {link('/settings', 'الإعدادات')}
-        {link('/audit', 'سجل التدقيق')}
-        <a href="#" onClick={async (e) => { e.preventDefault(); await api.logout(); currentUser.clear(); }}>
-          خروج ({currentUser.get()?.name}{isOwner() ? '، المالك' : ''})
-        </a>
+      <div className="mobile-bar">
+        <Logo />
+        <button className="btn ghost small icon-only" aria-label="القائمة" onClick={() => setOpen(true)}><Menu {...ic} /></button>
+      </div>
+      <div className={`side-back ${open ? 'open' : ''}`} onClick={() => setOpen(false)} />
+      <nav className={`side ${open ? 'open' : ''}`}>
+        <div className="brand"><Logo className="" /><span>لوحة الإدارة</span></div>
+        {link('/', 'الرئيسية', LayoutDashboard)}
+        <div className="group">المهام</div>
+        {link('/drivers', 'السائقون', Users, p.drivers)}
+        {link('/device-approvals', 'أجهزة السائقين', Smartphone, p.devices)}
+        {link('/withdrawals', 'طلبات السحب', Banknote, p.withdrawals)}
+        {link('/flagged', 'أحداث للمراجعة', Flag, p.flagged)}
+        {link('/alerts', 'تنبيهات الاحتيال', ShieldAlert, p.alerts)}
+        <div className="group">السجلات</div>
+        {link('/activity', 'الزيارات والمبيعات', ActivityIcon)}
+        {link('/audit', 'سجل التدقيق', ScrollText)}
+        <div className="group">الإعداد</div>
+        {link('/catalog', 'الأصناف والأسعار', Package)}
+        {link('/vehicle-classes', 'فئات المركبات', Car)}
+        {link('/staff', 'الموظفون والأجهزة', UserCog)}
+        {link('/settings', 'الإعدادات', SettingsIcon)}
+        <div className="user">
+          <div className="who">
+            <span className="avatar">{user?.name?.trim()[0] ?? '؟'}</span>
+            <div><div className="name">{user?.name}</div><div className="role">{isOwner() ? 'المالك' : 'مدير'}</div></div>
+          </div>
+          <a href="#" onClick={(e) => { e.preventDefault(); void logout(); }}><LogOut {...ic} /><span className="label">تسجيل الخروج</span></a>
+        </div>
       </nav>
       <div className="content">
         <Routes>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ActionButton, Badge, Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, outcomeText, reasonText, Spinner, statusText, useLoad } from '@tf/web-common';
+import { ShieldCheck } from 'lucide-react';
+import { ActionButton, Badge, Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, ic, Notice, outcomeText, PageHead, reasonText, Spinner, statusText, toast, useLoad } from '@tf/web-common';
 import { api } from '../lib';
 
 export function DeviceApprovals() {
@@ -8,11 +9,10 @@ export function DeviceApprovals() {
   const rows = (list.data ?? []).filter((d: any) => d.verification_status === 'approved');
   return (
     <div>
-      <h1>أجهزة السائقين بانتظار الموافقة</h1>
-      <p className="muted">سائق مفعّل سجّل هاتفاً جديداً (بعد التحقق برمز). الموافقة تُلغي هاتفه القديم. تأكد من هوية السائق قبل الموافقة.</p>
+      <PageHead title="هواتف السائقين" sub="سائق مفعّل سجّل هاتفاً جديداً بعد التحقق برمز. الموافقة تُلغي هاتفه القديم، فتأكد من هويته أولاً." />
       <ErrorBox error={list.error} />
       {list.loading && !list.data ? <Spinner /> : !rows.length ? <Empty /> : (
-        <table>
+        <div className="table-wrap"><table>
           <thead><tr><th>السائق</th><th>معرّف الجهاز</th><th>تاريخ التسجيل</th><th /></tr></thead>
           <tbody>{rows.map((d: any) => (
             <tr key={d.id}>
@@ -23,7 +23,7 @@ export function DeviceApprovals() {
               </td>
             </tr>
           ))}</tbody>
-        </table>
+        </table></div>
       )}
     </div>
   );
@@ -39,10 +39,13 @@ export function Withdrawals() {
   const [ref, setRef] = useState('');
   const [reason, setReason] = useState('');
   const reveal = async (id: string) => { setOpen(await api.get(`/v1/admin/withdrawals/${id}`)); setRef(''); setReason(''); };
-  const act = async (path: string, body: object) => { await api.post(`/v1/admin/withdrawals/${open.id}/${path}`, body); setOpen(null); await list.reload(); };
+  const act = async (path: string, body: object) => {
+    await api.post(`/v1/admin/withdrawals/${open.id}/${path}`, body); setOpen(null); await list.reload();
+    toast(path === 'approve' ? 'تمت الموافقة على الطلب' : path === 'paid' ? 'تم تسجيل التحويل وإشعار السائق' : 'تم رفض الطلب وإرجاع المبلغ');
+  };
   return (
     <div>
-      <h1>طلبات السحب</h1>
+      <PageHead title="طلبات السحب" sub="وافق على الطلب، حوّل المبلغ خارج النظام، ثم سجّل رقم العملية" />
       <div className="toolbar">
         <Field label="الحالة"><select value={status} onChange={(e) => setStatus(e.target.value)}>
           {['pending', 'approved', 'paid', 'rejected', 'cancelled', 'all'].map((s) => <option key={s} value={s}>{s === 'all' ? 'الكل' : statusText(s)}</option>)}
@@ -50,7 +53,7 @@ export function Withdrawals() {
       </div>
       <ErrorBox error={list.error} />
       {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty /> : (
-        <table>
+        <div className="table-wrap"><table>
           <thead><tr><th>السائق</th><th className="num">المبلغ</th><th>الطريقة</th><th>الوجهة</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
           <tbody>{list.data.map((w: any) => (
             <tr key={w.id}>
@@ -60,7 +63,7 @@ export function Withdrawals() {
               <td>{(w.status === 'pending' || w.status === 'approved') && <button className="btn small" onClick={() => reveal(w.id)}>معالجة</button>}</td>
             </tr>
           ))}</tbody>
-        </table>
+        </table></div>
       )}
       {open && (
         <div className="modal-back" onClick={(e) => { if (e.target === e.currentTarget) setOpen(null); }}>
@@ -72,7 +75,7 @@ export function Withdrawals() {
               <dt>الوجهة</dt><dd className="ltr">{open.destination}</dd>
               <dt>الحالة</dt><dd><Badge status={open.status} /></dd>
             </dl>
-            {open.new_destination && <div className="alert warn">وجهة لم يُحوَّل إليها من قبل. لا يمكن الموافقة إلا بعد انتهاء فترة الأمان.</div>}
+            {open.new_destination && <Notice kind="warn">وجهة لم يُحوَّل إليها من قبل. لا يمكن الموافقة إلا بعد انتهاء فترة الأمان.</Notice>}
             {open.status === 'pending' && <ActionButton onClick={() => act('approve', {})}>موافقة</ActionButton>}
             {open.status === 'approved' && (
               <>
@@ -98,12 +101,11 @@ export function Flagged() {
   const [note, setNote] = useState<Record<string, string>>({});
   const resolve = (id: string, action: string) => async () => {
     await api.post(`/v1/admin/flagged-events/${id}/resolve`, { action, ...(note[id] ? { note: note[id] } : {}) });
-    await list.reload();
+    toast('تم حفظ القرار'); await list.reload();
   };
   return (
     <div>
-      <h1>أحداث للمراجعة</h1>
-      <p className="muted">عمليات تمت بدون إنترنت ورفضها الخادم عند المزامنة. الموافقة تنفّذها الآن (تتجاوز فترة الانتظار والحدود، لكن لا تسمح برصيد سالب).</p>
+      <PageHead title="أحداث للمراجعة" sub="عمليات تمت بدون إنترنت ورفضها النظام عند المزامنة. الموافقة تنفّذها الآن (تتجاوز فترة الانتظار والحدود، لكن لا تسمح برصيد سالب)." />
       <div className="toolbar">
         <Field label="الحالة"><select value={status} onChange={(e) => setStatus(e.target.value)}>
           {['open', 'approved', 'rejected', 'written_off'].map((s) => <option key={s} value={s}>{statusText(s)}</option>)}
@@ -146,15 +148,15 @@ export function Alerts() {
   const list = useLoad(() => api.get(`/v1/admin/alerts?status=${status}`), [status]);
   return (
     <div>
-      <h1>تنبيهات الاحتيال</h1>
+      <PageHead title="تنبيهات الاحتيال" sub="أنماط غير معتادة يرصدها النظام تلقائياً كل بضع دقائق" />
       <div className="toolbar">
         <Field label="الحالة"><select value={status} onChange={(e) => setStatus(e.target.value)}>
           {['open', 'acknowledged', 'dismissed'].map((s) => <option key={s} value={s}>{statusText(s)}</option>)}
         </select></Field>
       </div>
       <ErrorBox error={list.error} />
-      {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty>لا توجد تنبيهات</Empty> : (
-        <table>
+      {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty icon={<ShieldCheck {...ic} />}>لا توجد تنبيهات</Empty> : (
+        <div className="table-wrap"><table>
           <thead><tr><th>القاعدة</th><th>التفاصيل</th><th>التاريخ</th><th /></tr></thead>
           <tbody>{list.data.map((a: any) => (
             <tr key={a.id}>
@@ -166,14 +168,29 @@ export function Alerts() {
               </div>}</td>
             </tr>
           ))}</tbody>
-        </table>
+        </table></div>
       )}
     </div>
   );
 }
 
+const DETAIL_AR: Record<string, string> = {
+  last_hour: 'آخر ساعة', trailing_avg: 'المعتاد في الساعة', cash_grants: 'منها نقدي', rest_avg: 'متوسط الاستراحة', occurrences: 'عدد المرات',
+  lifetime_cash_minor: 'كل ما كسبه نقداً', accepted: 'المقبولة', count: 'العدد', grants: 'عدد المكافآت', window_minutes: 'خلال (دقيقة)', ratio: 'النسبة', baseline: 'المتوسط', scanner_name: 'الموظف',
+  device_name: 'الجهاز', hours: 'الساعات', minutes: 'الدقائق', amount_minor: 'المبلغ', asset: 'النوع', amount: 'القيمة', reason: 'السبب',
+  flagged: 'المرفوضة', total: 'الإجمالي', last_sync_at: 'آخر مزامنة', driver_name: 'السائق', violations: 'المخالفات', minutes_after_first: 'دقائق بعد أول مكافأة',
+};
+function fmtDetail(k: string, v: unknown): string {
+  if (v == null) return '—';
+  if (k.endsWith('_minor') && typeof v === 'number') return fmtMoney(v);
+  if ((k === 'ratio' || k === 'baseline' || k === 'rest_avg') && typeof v === 'number') return `${Math.round(v * 100)}%`;
+  if (k.endsWith('_at') && typeof v === 'string') return fmtDateTime(v);
+  if (typeof v === 'number' && !Number.isInteger(v)) return v.toFixed(1);
+  if (k === 'asset') return v === 'EGP' ? 'نقدي' : 'نقاط';
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+}
 function AlertDetails({ d }: { d: Record<string, any> }) {
-  return <>{Object.entries(d ?? {}).map(([k, v]) => <div key={k}><span className="muted">{k}:</span> <span className="ltr">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</span></div>)}</>;
+  return <>{Object.entries(d ?? {}).filter(([k]) => !k.endsWith('_id')).map(([k, v]) => <div key={k}><span className="muted">{DETAIL_AR[k] ?? k}:</span> <b>{fmtDetail(k, v)}</b></div>)}</>;
 }
 
 export function Activity() {

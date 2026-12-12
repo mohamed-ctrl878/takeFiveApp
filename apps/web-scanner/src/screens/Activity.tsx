@@ -1,4 +1,5 @@
-import { Empty, ErrorBox, fmtAsset, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, useLoad } from '@tf/web-common';
+import { Gift, ShoppingBag } from 'lucide-react';
+import { Empty, ErrorBox, ic, fmtAsset, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, useLoad } from '@tf/web-common';
 import { api } from '../lib/session';
 
 export function Activity() {
@@ -8,20 +9,20 @@ export function Activity() {
   return (
     <div className="stack">
       <div className="card">
-        <h2>زياراتي الأخيرة</h2>
+        <div className="card-head"><h2><Gift {...ic} />زياراتي الأخيرة</h2></div>
         {!a.data?.visits.length ? <Empty /> : (
           <ul className="list">{a.data.visits.map((v) => (
-            <li key={v.id}><div className="grow"><div>{v.driver_name} · {outcomeText(v.outcome)}</div><div className="muted small">{fmtDateTime(v.occurred_at)}{v.source === 'offline' ? ' · بدون إنترنت' : ''}</div></div>
-              <span>{fmtPoints(v.points)}{v.cash_minor ? ` + ${fmtMoney(v.cash_minor)}` : ''}</span></li>
+            <li key={v.id}><div className="grow"><div className="li-title">{v.driver_name}</div><div className="li-sub">{outcomeText(v.outcome)} · {fmtDateTime(v.occurred_at)}{v.source === 'offline' ? ' · بدون إنترنت' : ''}</div></div>
+              <span className="amount pos">{fmtPoints(v.points)}{v.cash_minor ? ` + ${fmtMoney(v.cash_minor)}` : ''}</span></li>
           ))}</ul>
         )}
       </div>
       <div className="card">
-        <h2>مبيعاتي الأخيرة</h2>
+        <div className="card-head"><h2><ShoppingBag {...ic} />مبيعاتي الأخيرة</h2></div>
         {!a.data?.orders.length ? <Empty /> : (
           <ul className="list">{a.data.orders.map((o) => (
-            <li key={o.id}><div className="grow"><div>{o.driver_name}</div><div className="muted small">{fmtDateTime(o.created_at)} · {statusText(o.status)}</div></div>
-              <span>{fmtAsset(o.total, o.pay_asset)}</span></li>
+            <li key={o.id}><div className="grow"><div className="li-title">{o.driver_name}</div><div className="li-sub">{fmtDateTime(o.created_at)} · {statusText(o.status)}</div></div>
+              <span className="amount">{fmtAsset(o.total, o.pay_asset)}</span></li>
           ))}</ul>
         )}
       </div>

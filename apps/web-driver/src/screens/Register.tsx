@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ErrorBox, Field, useLoad } from '@tf/web-common';
+import { Camera, IdCard, Send } from 'lucide-react';
+import { ErrorBox, Field, ic, Notice, useLoad } from '@tf/web-common';
 import { api, keystore, type Me } from '../lib';
 
 export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
@@ -35,9 +36,10 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
 
   return (
     <form className="card" onSubmit={submit}>
-      <h2>بيانات السائق</h2>
+      <div className="card-head"><h2><IdCard {...ic} />بيانات السائق</h2><span className="chip">خطوة واحدة</span></div>
+      <p className="muted small" style={{ marginTop: 0 }}>تراجع إدارة الاستراحة بياناتك مرة واحدة، ثم تبدأ في جمع النقاط من أول زيارة.</p>
       {me.verification_status === 'rejected' && (
-        <div className="alert error">تم رفض الطلب السابق: {me.reject_reason}. صحّح البيانات وأعد الإرسال.</div>
+        <Notice kind="error">تم رفض الطلب السابق: {me.reject_reason}. صحّح البيانات وأعد الإرسال.</Notice>
       )}
       <Field label="الاسم بالكامل"><input value={f.name} onChange={set('name')} required minLength={2} /></Field>
       <Field label="رقم رخصة القيادة"><input value={f.license_no} onChange={set('license_no')} required minLength={4} /></Field>
@@ -49,11 +51,17 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
           {classes.data?.map((c) => <option key={c.id} value={c.id}>{c.name_ar}</option>)}
         </select>
       </Field>
-      <Field label="صورة الرخصة" hint="صورة واضحة للرخصة (JPG أو PNG)">
-        <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
-      </Field>
+      <div className="field">
+        <span className="field-label">صورة الرخصة</span>
+        <label className="card center" style={{ display: 'block', cursor: 'pointer', borderStyle: 'dashed', borderWidth: 2, boxShadow: 'none', padding: photo ? '.6rem' : '1.4rem' }}>
+          {photo ? <img src={URL.createObjectURL(photo)} alt="صورة الرخصة" style={{ maxWidth: '100%', maxHeight: 200, borderRadius: 10 }} />
+            : <><Camera {...ic} style={{ width: 32, height: 32, color: 'var(--navy)' }} /><div style={{ fontWeight: 700 }}>اضغط لتصوير الرخصة</div><div className="muted small">صورة واضحة وكاملة (JPG أو PNG)</div></>}
+          <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" style={{ display: 'none' }} onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+        </label>
+        {photo && <span className="field-hint">اضغط على الصورة لتغييرها</span>}
+      </div>
       <ErrorBox error={error ?? classes.error} />
-      <button className="btn block" disabled={busy}>{busy ? 'جارٍ الإرسال…' : 'إرسال للمراجعة'}</button>
+      <button className="btn brand block" disabled={busy}><Send {...ic} />{busy ? 'جارٍ الإرسال…' : 'إرسال للمراجعة'}</button>
     </form>
   );
 }

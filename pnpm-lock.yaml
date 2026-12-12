@@ -78,9 +78,15 @@ importers:
 
   apps/web-admin:
     dependencies:
+      '@fontsource/cairo':
+        specifier: ^5.1.0
+        version: 5.3.1
       '@tf/web-common':
         specifier: workspace:*
         version: link:../../packages/web-common
+      lucide-react:
+        specifier: ^0.460.0
+        version: 0.460.0(react@18.3.1)
       qrcode:
         specifier: ^1.5.4
         version: 1.5.4
@@ -115,12 +121,18 @@ importers:
 
   apps/web-driver:
     dependencies:
+      '@fontsource/cairo':
+        specifier: ^5.1.0
+        version: 5.3.1
       '@tf/qr-protocol':
         specifier: workspace:*
         version: link:../../packages/qr-protocol
       '@tf/web-common':
         specifier: workspace:*
         version: link:../../packages/web-common
+      lucide-react:
+        specifier: ^0.460.0
+        version: 0.460.0(react@18.3.1)
       qrcode:
         specifier: ^1.5.4
         version: 1.5.4
@@ -155,6 +167,9 @@ importers:
 
   apps/web-scanner:
     dependencies:
+      '@fontsource/cairo':
+        specifier: ^5.1.0
+        version: 5.3.1
       '@tf/domain':
         specifier: workspace:*
         version: link:../../packages/domain
@@ -170,6 +185,9 @@ importers:
       jsqr:
         specifier: ^1.4.0
         version: 1.4.0
+      lucide-react:
+        specifier: ^0.460.0
+        version: 0.460.0(react@18.3.1)
       react:
         specifier: ^18.3.1
         version: 18.3.1
@@ -206,6 +224,12 @@ importers:
 
   packages/web-common:
     dependencies:
+      '@fontsource/cairo':
+        specifier: ^5.1.0
+        version: 5.3.1
+      lucide-react:
+        specifier: ^0.460.0
+        version: 0.460.0(react@18.3.1)
       react:
         specifier: ^18.3.1
         version: 18.3.1
@@ -1031,6 +1055,9 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@fontsource/cairo@5.3.1':
+    resolution: {integrity: sha512-cjV/QYOluvnLPCMma+gsMsHvNCnz++q9sEZrJlm0BMKT0JY+2MMr6AaaWOufVQxKxLQD4oXwvxEg/g2gGPilRg==}
 
   '@isaacs/cliui@9.0.0':
     resolution: {integrity: sha512-AokJm4tuBHillT+FpMtxQ60n8ObyXBatq7jD2/JA9dxbDDokKQm8KMht5ibGzLVU9IJDIKK4TPKgMHEYMn3lMg==}
@@ -2118,6 +2145,11 @@ packages:
 
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
+
+  lucide-react@0.460.0:
+    resolution: {integrity: sha512-BVtq/DykVeIvRTJvRAgCsOwaGL8Un3Bxh8MbDxMhEWlZay3T4IpEKDEpwt5KZ0KJMHzgm6jrltxlT5eXOWXDHg==}
+    peerDependencies:
+      react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0-rc
 
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
@@ -3804,6 +3836,8 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
+  '@fontsource/cairo@5.3.1': {}
+
   '@isaacs/cliui@9.0.0': {}
 
   '@jridgewell/gen-mapping@0.3.13':
@@ -5014,6 +5048,10 @@ snapshots:
   lru-cache@5.1.1:
     dependencies:
       yallist: 3.1.1
+
+  lucide-react@0.460.0(react@18.3.1):
+    dependencies:
+      react: 18.3.1
 
   magic-string@0.30.21:
     dependencies:

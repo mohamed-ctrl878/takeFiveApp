@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { useInterval, useOnline } from '@tf/web-common';
+import { Activity as ActivityIcon, CloudOff, CloudUpload, Lock, LogOut, RefreshCw, ScanLine } from 'lucide-react';
+import { askConfirm, ic, Logo, UiHost, useInterval, useOnline } from '@tf/web-common';
 import { getSnapshot, type Snapshot } from './lib/db';
 import { api, device, staff } from './lib/session';
 import { bootstrap, loadOffset, now, onSyncChange, pendingCount, syncNow } from './lib/sync';
@@ -41,22 +42,23 @@ function Main() {
 
   const locked = !online && snap && Date.parse(snap.offline_valid_until) < now();
   const logout = async () => {
-    if (pending > 0 && !window.confirm(`يوجد ${pending} عملية لم تُرفع بعد. تسجيل الخروج لا يحذفها لكن يجب الدخول مرة أخرى لرفعها. متابعة؟`)) return;
+    if (pending > 0 && !(await askConfirm('يوجد عمليات لم تُرفع بعد', { body: `يوجد ${pending} عملية محفوظة على الجهاز. تسجيل الخروج لا يحذفها، لكن يجب الدخول مرة أخرى لرفعها.`, confirmText: 'خروج على أي حال', danger: true }))) return;
     await api.logout(); staff.clear();
   };
 
   return (
     <div className="app">
       <header className="topbar">
-        <h1>{snap?.rest_name ?? 'ماسح الاستراحة'} · {staff.get()?.name}</h1>
-        <button onClick={logout}>خروج</button>
+        <Logo />
+        <h1>{staff.get()?.name}<span className="sub">{snap?.rest_name ?? 'الكاشير'}</span></h1>
+        <button onClick={logout} aria-label="خروج"><LogOut {...ic} />خروج</button>
       </header>
       {locked ? (
-        <div className="banner locked">انتهت مدة العمل بدون إنترنت. اتصل بالإنترنت للمزامنة.</div>
+        <div className="banner locked"><Lock {...ic} />انتهت مدة العمل بدون إنترنت. اتصل بالإنترنت للمزامنة.</div>
       ) : !online ? (
-        <div className="banner offline">بدون إنترنت · {pending} عملية بانتظار الرفع</div>
+        <div className="banner offline"><CloudOff {...ic} />بدون إنترنت · العمل مستمر · {pending} عملية محفوظة</div>
       ) : pending > 0 ? (
-        <div className="banner offline">جارٍ رفع {pending} عملية…</div>
+        <div className="banner syncing"><CloudUpload {...ic} />جارٍ رفع {pending} عملية…</div>
       ) : null}
       <main>
         <Routes>
@@ -67,10 +69,11 @@ function Main() {
         </Routes>
       </main>
       <nav className="tabs">
-        <NavLink to="/" end>مسح</NavLink>
-        <NavLink to="/queue">المزامنة{pending ? ` (${pending})` : ''}</NavLink>
-        <NavLink to="/activity">نشاطي</NavLink>
+        <NavLink to="/" end><ScanLine {...ic} />مسح</NavLink>
+        <NavLink to="/queue"><RefreshCw {...ic} />المزامنة{pending ? <span className="dot-count">{pending}</span> : null}</NavLink>
+        <NavLink to="/activity"><ActivityIcon {...ic} />نشاطي</NavLink>
       </nav>
+      <UiHost />
     </div>
   );
 }

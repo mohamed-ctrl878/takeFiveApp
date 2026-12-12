@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ErrorBox, Field } from '@tf/web-common';
+import { LogIn, MonitorSmartphone } from 'lucide-react';
+import { askConfirm, ErrorBox, Field, ic, Logo, UiHost } from '@tf/web-common';
 import { api, device, staff } from '../lib/session';
 
 export function Login({ onReset }: { onReset: () => void }) {
@@ -17,19 +18,20 @@ export function Login({ onReset }: { onReset: () => void }) {
     } catch (err) { setError(err); } finally { setBusy(false); }
   };
   return (
-    <div className="app">
-      <header className="topbar"><h1>ماسح الاستراحة</h1></header>
-      <main>
-        <form className="card" onSubmit={submit}>
-          <h2>دخول الموظف</h2>
-          <Field label="رقم الهاتف"><input type="tel" value={login} onChange={(e) => setLogin(e.target.value)} required /></Field>
-          <Field label="كلمة المرور"><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
-          <ErrorBox error={error} />
-          <button className="btn block" disabled={busy}>دخول</button>
-          <button type="button" className="btn ghost block" style={{ marginTop: '.6rem' }}
-            onClick={() => { if (window.confirm('إعادة إعداد الجهاز؟')) onReset(); }}>تغيير بيانات الجهاز</button>
-        </form>
-      </main>
+    <div className="auth">
+      <form className="card" onSubmit={submit}>
+        <Logo className="auth-logo" />
+        <h2>دخول الكاشير</h2>
+        <p className="lead">سجّل دخولك لبدء الوردية.</p>
+        <Field label="رقم الهاتف"><input type="tel" autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} required autoFocus /></Field>
+        <Field label="كلمة المرور"><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
+        <ErrorBox error={error} />
+        <button className="btn brand block" disabled={busy}><LogIn {...ic} />دخول</button>
+        <button type="button" className="btn ghost block" style={{ marginTop: '.6rem' }}
+          onClick={async () => { if (await askConfirm('إلغاء ربط هذا الجهاز؟', { body: 'ستحتاج إلى رمز ربط جديد من لوحة الإدارة.', confirmText: 'إلغاء الربط', danger: true })) onReset(); }}>
+          <MonitorSmartphone {...ic} />تغيير ربط الجهاز</button>
+      </form>
+      <UiHost />
     </div>
   );
 }

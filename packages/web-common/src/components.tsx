@@ -1,10 +1,22 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { AlertTriangle, CheckCircle2, Info, Inbox, XCircle } from 'lucide-react';
 import { errorText } from './errors-ar.js';
 import { statusText } from './format.js';
 
+export const ic = { className: 'i', 'aria-hidden': true } as const;
+
+export function Logo({ className = 'logo' }: { className?: string }) {
+  return <img src="/logo.webp" alt="Take 5" className={className} />;
+}
+
 export function ErrorBox({ error }: { error: unknown }) {
   if (!error) return null;
-  return <div className="alert error" role="alert">{errorText(error)}</div>;
+  return <div className="alert error" role="alert"><XCircle {...ic} /><span>{errorText(error)}</span></div>;
+}
+
+export function Notice({ kind = 'info', children }: { kind?: 'info' | 'ok' | 'warn' | 'error'; children: ReactNode }) {
+  const I = kind === 'ok' ? CheckCircle2 : kind === 'warn' ? AlertTriangle : kind === 'error' ? XCircle : Info;
+  return <div className={`alert ${kind}`} role={kind === 'error' ? 'alert' : 'status'}><I {...ic} /><div>{children}</div></div>;
 }
 
 export function Spinner({ label = 'جارٍ التحميل…' }: { label?: string }) {
@@ -25,24 +37,123 @@ export function Field({ label, children, hint }: { label: string; children: Reac
   );
 }
 
-/** Button that runs an async action, shows busy state and errors. */
-export function ActionButton({ onClick, children, className = 'btn', confirm, disabled }: {
-  onClick: () => Promise<unknown> | unknown; children: ReactNode; className?: string; confirm?: string; disabled?: boolean;
+export function PageHead({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="page-head">
+      <div><h1>{title}</h1>{sub && <p>{sub}</p>}</div>
+      {children && <div className="row">{children}</div>}
+    </div>
+  );
+}
+
+export function Empty({ children = 'لا توجد بيانات', icon }: { children?: ReactNode; icon?: ReactNode }) {
+  return <div className="empty">{icon ?? <Inbox {...ic} />}<span>{children}</span></div>;
+}
+
+// ───────── Dialogs and toasts (replace window.confirm / prompt / alert) ─────────
+
+interface DialogReq {
+  kind: 'confirm' | 'prompt';
+  title: string;
+  body?: ReactNode;
+  confirmText: string;
+  danger?: boolean;
+  inputLabel?: string;
+  inputType?: string;
+  minLength?: number;
+  resolve: (v: any) => void;
+}
+interface Toast { id: number; kind: 'ok' | 'error' | 'info'; text: string }
+
+let dialog: DialogReq | null = null;
+let toasts: Toast[] = [];
+const subs = new Set<() => void>();
+const emit = () => subs.forEach((f) => f());
+const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+
+/** In-app confirmation; resolves true/false. */
+export function askConfirm(title: string, opts: { body?: ReactNode; confirmText?: string; danger?: boolean } = {}): Promise<boolean> {
+  return new Promise((resolve) => {
+    dialog = { kind: 'confirm', title, body: opts.body, confirmText: opts.confirmText ?? 'تأكيد', danger: opts.danger, resolve };
+    emit();
+  });
+}
+
+/** In-app text input; resolves the value or null when cancelled. */
+export function askText(title: string, opts: { label?: string; type?: string; minLength?: number; confirmText?: string; body?: ReactNode } = {}): Promise<string | null> {
+  return new Promise((resolve) => {
+    dialog = { kind: 'prompt', title, body: opts.body, inputLabel: opts.label, inputType: opts.type ?? 'text', minLength: opts.minLength ?? 1, confirmText: opts.confirmText ?? 'حفظ', resolve };
+    emit();
+  });
+}
+
+let toastSeq = 0;
+export function toast(text: string, kind: Toast['kind'] = 'ok') {
+  const t = { id: ++toastSeq, kind, text };
+  toasts = [...toasts, t]; emit();
+  setTimeout(() => { toasts = toasts.filter((x) => x.id !== t.id); emit(); }, kind === 'error' ? 6000 : 3500);
+}
+
+/** Mount once per app. */
+export function UiHost() {
+  useSyncExternalStore(subscribe, () => dialog);
+  const list = useSyncExternalStore(subscribe, () => toasts);
+  return (
+    <>
+      {dialog && <DialogView key={dialog.title + dialog.kind} d={dialog} />}
+      <div className="toasts" aria-live="polite">
+        {list.map((t) => {
+          const I = t.kind === 'error' ? XCircle : t.kind === 'info' ? Info : CheckCircle2;
+          return <div key={t.id} className={`toast ${t.kind}`}><I {...ic} />{t.text}</div>;
+        })}
+      </div>
+    </>
+  );
+}
+
+function DialogView({ d }: { d: DialogReq }) {
+  const [value, setValue] = useState('');
+  const close = (v: unknown) => { dialog = null; emit(); d.resolve(v); };
+  const cancel = () => close(d.kind === 'confirm' ? false : null);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') cancel(); };
+    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
+  });
+  const valid = d.kind === 'confirm' || value.trim().length >= (d.minLength ?? 1);
+  return (
+    <div className="modal-back" onClick={(e) => { if (e.target === e.currentTarget) cancel(); }}>
+      <form className="modal" role="dialog" aria-modal="true" onSubmit={(e) => { e.preventDefault(); if (valid) close(d.kind === 'confirm' ? true : value); }}>
+        <h2>{d.danger ? <AlertTriangle {...ic} color="var(--danger)" /> : null}{d.title}</h2>
+        {d.body && <div className="muted">{d.body}</div>}
+        {d.kind === 'prompt' && (
+          <Field label={d.inputLabel ?? ''} hint={d.minLength && d.minLength > 1 ? `${d.minLength} أحرف على الأقل` : undefined}>
+            <input autoFocus type={d.inputType} value={value} onChange={(e) => setValue(e.target.value)} />
+          </Field>
+        )}
+        <div className="actions">
+          <button type="button" className="btn ghost" onClick={cancel}>إلغاء</button>
+          <button type="submit" autoFocus={d.kind === 'confirm'} className={`btn ${d.danger ? 'danger solid' : ''}`} disabled={!valid}>{d.confirmText}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/** Button that runs an async action, shows busy state, optional in-app confirmation, and success toast. */
+export function ActionButton({ onClick, children, className = 'btn', confirm, confirmBody, disabled, done }: {
+  onClick: () => Promise<unknown> | unknown; children: ReactNode; className?: string;
+  confirm?: string; confirmBody?: ReactNode; disabled?: boolean; done?: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<unknown>();
   return (
     <span className="action">
       <button type="button" className={className} disabled={busy || disabled} onClick={async () => {
-        if (confirm && !window.confirm(confirm)) return;
+        if (confirm && !(await askConfirm(confirm, { body: confirmBody, danger: className.includes('danger') }))) return;
         setBusy(true); setErr(undefined);
-        try { await onClick(); } catch (e) { setErr(e); } finally { setBusy(false); }
-      }}>{busy ? '…' : children}</button>
+        try { await onClick(); if (done) toast(done); } catch (e) { setErr(e); } finally { setBusy(false); }
+      }}>{busy ? <span className="spinner" style={{ padding: 0 }}><span className="dot" style={{ width: 16, height: 16 }} /></span> : children}</button>
       {err ? <span className="inline-error">{errorText(err)}</span> : null}
     </span>
   );
-}
-
-export function Empty({ children = 'لا توجد بيانات' }: { children?: ReactNode }) {
-  return <p className="empty">{children}</p>;
 }

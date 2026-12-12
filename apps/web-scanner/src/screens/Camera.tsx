@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 
 /** Continuous QR scanner: BarcodeDetector where available, jsQR otherwise. */
-export function Camera({ onCode, paused }: { onCode: (text: string) => void; paused: boolean }) {
+export function Camera({ onCode, paused, hint = 'وجّه الكاميرا إلى رمز السائق' }: { onCode: (text: string) => void; paused: boolean; hint?: string }) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
   const cb = useRef(onCode);
@@ -58,7 +58,7 @@ export function Camera({ onCode, paused }: { onCode: (text: string) => void; pau
 
   return (
     <div>
-      <div className="camera"><video ref={video} playsInline muted /><div className="frame" /></div>
+      <div className="camera"><video ref={video} playsInline muted /><div className="frame" />{!paused && !error && <div className="scanline" />}<div className="hint">{paused ? 'جارٍ التحقق…' : hint}</div></div>
       {error && <div className="alert warn">{error}</div>}
     </div>
   );

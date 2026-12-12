@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { ErrorBox, Spinner, useLoad } from '@tf/web-common';
+import { Bell, Clock, Hourglass, LogOut, QrCode, ShieldAlert, Smartphone, Wallet } from 'lucide-react';
+import { ErrorBox, ic, Logo, Spinner, UiHost, useLoad } from '@tf/web-common';
 import { api, keystore, syncClock, type DeviceKey, type Me } from './lib';
 import { Login } from './screens/Login';
 import { Register } from './screens/Register';
@@ -25,18 +26,20 @@ function Authed() {
   const shell = (body: React.ReactNode, tabs = false) => (
     <div className="app">
       <header className="topbar">
-        <h1>{me.data?.rest_name ?? 'محفظة السائق'}</h1>
-        <button onClick={logout}>خروج</button>
+        <Logo />
+        <h1>{me.data?.rest_name ?? 'محفظة السائق'}<span className="sub">محفظة السائق</span></h1>
+        <button onClick={logout} aria-label="خروج"><LogOut {...ic} />خروج</button>
       </header>
       <main>{body}</main>
       {tabs && (
         <nav className="tabs">
-          <NavLink to="/" end>رمز QR</NavLink>
-          <NavLink to="/history">السجل</NavLink>
-          <NavLink to="/withdraw">السحب</NavLink>
-          <NavLink to="/notifications">الإشعارات</NavLink>
+          <NavLink to="/" end><QrCode {...ic} />رمزي</NavLink>
+          <NavLink to="/history"><Clock {...ic} />السجل</NavLink>
+          <NavLink to="/withdraw"><Wallet {...ic} />السحب</NavLink>
+          <NavLink to="/notifications"><Bell {...ic} />الإشعارات</NavLink>
         </nav>
       )}
+      <UiHost />
     </div>
   );
 
@@ -50,15 +53,13 @@ function Authed() {
   }
   if (m.verification_status === 'pending') {
     return shell(
-      <div className="card stack center">
-        <h2>طلبك قيد المراجعة</h2>
-        <p className="muted">ستراجع إدارة الاستراحة بياناتك وصورة الرخصة. سيصلك إشعار عند التفعيل.</p>
-        <button className="btn secondary" onClick={me.reload}>تحديث الحالة</button>
-      </div>,
+      <StateCard icon={<Hourglass {...ic} />} title="طلبك قيد المراجعة" onRefresh={me.reload}
+        text="تراجع إدارة الاستراحة بياناتك وصورة الرخصة، وعادة لا يستغرق ذلك طويلاً. سيصلك إشعار فور التفعيل." />,
     );
   }
   if (m.verification_status === 'suspended') {
-    return shell(<div className="alert error">حسابك موقوف حالياً. يمكنك التواصل مع إدارة الاستراحة.</div>);
+    return shell(<StateCard icon={<ShieldAlert {...ic} />} red title="حسابك موقوف" onRefresh={me.reload}
+      text="تم إيقاف حسابك مؤقتاً. رصيدك محفوظ. تواصل مع إدارة الاستراحة لمعرفة السبب." />);
   }
 
   const device = key && key.userId === m.id ? m.devices.find((d) => d.kid === key.kid) : undefined;
@@ -67,11 +68,8 @@ function Authed() {
   }
   if (device.status === 'pending') {
     return shell(
-      <div className="card stack center">
-        <h2>جهازك الجديد بانتظار الموافقة</h2>
-        <p className="muted">يجب أن توافق إدارة الاستراحة على هذا الهاتف قبل استخدام رمز QR.</p>
-        <button className="btn secondary" onClick={me.reload}>تحديث الحالة</button>
-      </div>,
+      <StateCard icon={<Smartphone {...ic} />} title="هاتفك الجديد بانتظار الموافقة" onRefresh={me.reload}
+        text="لحماية رصيدك، يجب أن توافق إدارة الاستراحة على هذا الهاتف قبل استخدام رمز QR. أخبر الموظف عند وصولك." />,
     );
   }
 
@@ -84,5 +82,17 @@ function Authed() {
       <Route path="*" element={<Navigate to="/" />} />
     </Routes>,
     true,
+  );
+}
+
+function StateCard({ icon, title, text, onRefresh, red }: { icon: React.ReactNode; title: string; text: string; onRefresh: () => void; red?: boolean }) {
+  return (
+    <div className="card center" style={{ padding: '2rem 1.4rem', marginTop: '1rem' }}>
+      <div style={{ width: 72, height: 72, borderRadius: 22, margin: '0 auto 1rem', display: 'grid', placeItems: 'center', fontSize: 34,
+        background: red ? 'var(--red-soft)' : 'var(--navy-soft)', color: red ? 'var(--red)' : 'var(--navy)' }}>{icon}</div>
+      <h2>{title}</h2>
+      <p className="muted" style={{ marginTop: 0 }}>{text}</p>
+      <button className="btn secondary block" onClick={onRefresh}>تحديث الحالة</button>
+    </div>
   );
 }

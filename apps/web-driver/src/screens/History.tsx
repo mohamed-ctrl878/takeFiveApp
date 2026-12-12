@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Empty, ErrorBox, fmtAsset, fmtDateTime, kindText, Spinner, useLoad } from '@tf/web-common';
+import { ArrowDownLeft, ArrowUpRight, Clock } from 'lucide-react';
+import { Empty, ErrorBox, fmtAsset, fmtDateTime, ic, kindText, Spinner, useLoad } from '@tf/web-common';
 import { api } from '../lib';
 
 interface Entry { id: number; asset: 'POINTS' | 'EGP'; amount: number; kind: string; occurred_at: string }
@@ -18,13 +19,14 @@ export function History() {
   if (first.loading && !items.length) return <Spinner />;
   return (
     <div className="card">
-      <h2>سجل العمليات</h2>
+      <div className="card-head"><h2><Clock {...ic} />سجل العمليات</h2></div>
       <ErrorBox error={first.error} />
       {!items.length ? <Empty>لا توجد عمليات بعد</Empty> : (
         <ul className="list">
           {items.map((e) => (
             <li key={e.id}>
-              <div className="grow"><div>{kindText(e.kind)}</div><div className="muted small">{fmtDateTime(e.occurred_at)}</div></div>
+              <span className={`li-ic ${e.amount > 0 ? 'pos' : 'neg'}`}>{e.amount > 0 ? <ArrowDownLeft {...ic} /> : <ArrowUpRight {...ic} />}</span>
+              <div className="grow"><div className="li-title">{kindText(e.kind)}</div><div className="li-sub">{fmtDateTime(e.occurred_at)}</div></div>
               <span className={`amount ${e.amount > 0 ? 'pos' : 'neg'}`}>{e.amount > 0 ? '+' : '−'}{fmtAsset(Math.abs(e.amount), e.asset)}</span>
             </li>
           ))}

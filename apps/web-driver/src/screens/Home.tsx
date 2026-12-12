@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { ErrorBox, fmtAsset, fmtMoney, fmtPoints, useInterval, useLoad, useRealtime } from '@tf/web-common';
+import { Car, CheckCircle2, ShoppingBag, X } from 'lucide-react';
+import { ErrorBox, fmtAsset, fmtMoney, fmtPoints, ic, toast, useInterval, useLoad, useRealtime } from '@tf/web-common';
 import { api, makeQr, nowSec, signText, type DeviceKey, type Me } from '../lib';
 
 const ROTATE_SEC = 30;
@@ -16,12 +17,11 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
   const [left, setLeft] = useState(ROTATE_SEC);
   const [qrError, setQrError] = useState<unknown>();
   const [order, setOrder] = useState<Order | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
 
   const render = useCallback(async () => {
     try {
       const text = await makeQr(deviceKey);
-      if (canvas.current) await QRCode.toCanvas(canvas.current, text, { errorCorrectionLevel: 'M', margin: 2, scale: 8 });
+      if (canvas.current) await QRCode.toCanvas(canvas.current, text, { errorCorrectionLevel: 'M', margin: 1, scale: 8, color: { dark: '#141b5e', light: '#ffffff' } });
       setQrError(undefined);
     } catch (e) { setQrError(e); }
   }, [deviceKey]);
@@ -56,22 +56,29 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
     'order.cancelled': (o: Order) => setOrder((cur) => (cur?.order_id === o.order_id ? null : cur)),
   });
 
-  const flash = (t: string) => { setToast(t); setTimeout(() => setToast(null), 4000); void wallet.reload(); };
+  const flash = (t: string) => { toast(t); void wallet.reload(); };
 
   return (
     <div className="stack">
-      {toast && <div className="alert ok center">{toast}</div>}
+      <div className="hero">
+        <div className="hero-grid">
+          <div><div className="k">النقاط</div><div className="v">{wallet.data ? fmtPoints(wallet.data.points) : '—'}</div></div>
+          <div><div className="k">الرصيد النقدي</div><div className="v">{wallet.data ? fmtMoney(wallet.data.cash_minor) : '—'}</div></div>
+        </div>
+      </div>
       <div className="qr-box">
-        <canvas ref={canvas} aria-label="رمز QR الخاص بك" />
+        <div className="qr-frame"><canvas ref={canvas} aria-label="رمز QR الخاص بك" /></div>
         <div className="qr-timer" aria-hidden><div style={{ width: `${(left / ROTATE_SEC) * 100}%` }} /></div>
-        <p className="muted small" style={{ margin: '.4rem 0 0' }}>يتجدد الرمز تلقائياً كل {ROTATE_SEC} ثانية. اعرضه على موظف الاستراحة.</p>
+        <div className="row between" style={{ width: '100%', marginTop: '.5rem' }}>
+          <span className="muted small">اعرض الرمز على موظف الاستراحة</span>
+          <span className="chip">يتجدد خلال {left} ث</span>
+        </div>
         <ErrorBox error={qrError} />
       </div>
-      <div className="stats">
-        <div className="card stat"><span className="k">النقاط</span><span className="v">{wallet.data ? fmtPoints(wallet.data.points) : '—'}</span></div>
-        <div className="card stat"><span className="k">الرصيد النقدي</span><span className="v">{wallet.data ? fmtMoney(wallet.data.cash_minor) : '—'}</span></div>
+      <div className="card tight row">
+        <span className="li-ic" style={{ width: 38, height: 38, borderRadius: 11, display: 'grid', placeItems: 'center', background: 'var(--navy-soft)', color: 'var(--navy)' }}><Car {...ic} /></span>
+        <div className="grow"><b>{me.name}</b><div className="muted small"><span className="ltr">{me.plate}</span> · {me.vehicle_class_name}</div></div>
       </div>
-      <p className="muted small center">{me.name} · <span className="ltr">{me.plate}</span> · {me.vehicle_class_name}</p>
       {order && <ConfirmOrder order={order} deviceKey={deviceKey} onClose={(paid) => { setOrder(null); if (paid) flash('تم الدفع بنجاح'); }} />}
     </div>
   );
@@ -100,17 +107,18 @@ function ConfirmOrder({ order, deviceKey, onClose }: { order: Order; deviceKey: 
   return (
     <div className="modal-back" role="dialog" aria-modal="true">
       <div className="modal stack">
-        <h2>تأكيد الدفع</h2>
+        <h2><ShoppingBag {...ic} color="var(--red)" />طلب دفع من الاستراحة</h2>
         <ul className="list">
           {order.items.map((i, n) => (
-            <li key={n}><span className="grow">{i.name_snapshot} × {i.qty}</span><span>{fmtAsset(i.line_total, order.pay_asset)}</span></li>
+            <li key={n}><span className="grow">{i.name_snapshot} <span className="muted">× {i.qty}</span></span><span className="amount">{fmtAsset(i.line_total, order.pay_asset)}</span></li>
           ))}
         </ul>
-        <div className="card center"><div className="muted">الإجمالي</div><div style={{ fontSize: '1.8rem', fontWeight: 800 }}>{fmtAsset(order.total, order.pay_asset)}</div></div>
-        <p className="muted small center">تأكد أن المبلغ صحيح قبل التأكيد. ينتهي الطلب خلال {secs} ثانية.</p>
+        <div className="hero center"><div className="k" style={{ position: 'relative', zIndex: 1 }}>الإجمالي{order.pay_asset === 'POINTS' ? ' (يُخصم من النقاط)' : ' (يُخصم من الرصيد النقدي)'}</div>
+          <div className="v" style={{ position: 'relative', zIndex: 1 }}>{fmtAsset(order.total, order.pay_asset)}</div></div>
+        <p className="muted small center">راجع الأصناف والمبلغ قبل التأكيد · ينتهي الطلب خلال <b className="nums">{secs}</b> ثانية</p>
         <ErrorBox error={error} />
-        <button className="btn huge" disabled={busy || secs === 0} onClick={() => act(true)}>تأكيد الدفع</button>
-        <button className="btn ghost block" disabled={busy} onClick={() => act(false)}>رفض</button>
+        <button className="btn brand huge" disabled={busy || secs === 0} onClick={() => act(true)}><CheckCircle2 {...ic} />تأكيد الدفع</button>
+        <button className="btn ghost block" disabled={busy} onClick={() => act(false)}><X {...ic} />رفض الطلب</button>
       </div>
     </div>
   );
