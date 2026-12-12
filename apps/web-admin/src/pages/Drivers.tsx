@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  ActionButton, Badge, Empty, ErrorBox, Field, ic, PageHead, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, toast, toMinor, useLoad, uuidv7,
+  ActionButton, askConfirm, askText, Badge, Empty, ErrorBox, Field, ic, PageHead, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, toast, toMinor, useLoad, uuidv7,
+  errorText,
 } from '@tf/web-common';
-import { ArrowRight, Car, IdCard, Image as ImageIcon, Scale, Smartphone, UserPlus } from 'lucide-react';
+import { ArrowRight, Car, Check, Eye, IdCard, Image as ImageIcon, Scale, Smartphone, UserPlus, X } from 'lucide-react';
 import { api, isOwner } from '../lib';
 
 export function Drivers() {
@@ -11,6 +12,21 @@ export function Drivers() {
   const status = params.get('status') ?? 'pending';
   const [q, setQ] = useState('');
   const [adding, setAdding] = useState(false);
+  const decide = async (d: any, action: 'approve' | 'reject') => {
+    try {
+      if (action === 'approve') {
+        if (!(await askConfirm(`قبول ${d.name}؟`, { body: 'يُفضّل مراجعة صورة الرخصة أولاً من «مراجعة». بعد القبول يستطيع السائق استخدام رمز QR.', confirmText: 'قبول' }))) return;
+        await api.post(`/v1/admin/drivers/${d.id}/approve`, {});
+        toast('تم قبول السائق');
+      } else {
+        const reason = await askText(`رفض طلب ${d.name}`, { label: 'سبب الرفض (يظهر للسائق)', minLength: 3, confirmText: 'رفض الطلب' });
+        if (!reason) return;
+        await api.post(`/v1/admin/drivers/${d.id}/reject`, { reason });
+        toast('تم رفض الطلب');
+      }
+      await list.reload();
+    } catch (err) { toast(errorText(err), 'error'); }
+  };
   const list = useLoad(() => api.get(`/v1/admin/drivers?${new URLSearchParams({ ...(status !== 'all' ? { status } : {}), ...(q ? { q } : {}) })}`), [status, q]);
   return (
     <div>
@@ -30,12 +46,21 @@ export function Drivers() {
       {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty /> : (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>الاسم</th><th>اللوحة</th><th>الفئة</th><th>الهاتف</th><th>الحالة</th><th>تاريخ التسجيل</th></tr></thead>
+            <thead><tr><th>الاسم</th><th>اللوحة</th><th>الفئة</th><th>الهاتف</th><th>الحالة</th><th>تاريخ التسجيل</th><th>إجراء</th></tr></thead>
             <tbody>
               {list.data.map((d: any) => (
                 <tr key={d.id}>
                   <td><Link to={`/drivers/${d.id}`}>{d.name}</Link></td><td className="ltr">{d.plate}</td><td>{d.vehicle_class}</td>
                   <td className="ltr">{d.phone}</td><td><Badge status={d.verification_status} /></td><td>{fmtDateTime(d.created_at)}</td>
+                  <td>
+                    <div className="row" style={{ gap: '.35rem', flexWrap: 'nowrap' }}>
+                      <Link to={`/drivers/${d.id}`} className="btn small secondary"><Eye {...ic} />{d.verification_status === 'pending' ? 'مراجعة' : 'عرض'}</Link>
+                      {d.verification_status === 'pending' && <>
+                        <button className="btn small" onClick={() => decide(d, 'approve')}><Check {...ic} />قبول</button>
+                        <button className="btn small danger" onClick={() => decide(d, 'reject')}><X {...ic} />رفض</button>
+                      </>}
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -132,11 +157,16 @@ export function DriverDetail() {
       </div>
       <div className="card stack">
         <div className="card-head"><h2><Scale {...ic} />القرار</h2></div>
-        <Field label="السبب" hint="مطلوب للرفض والإيقاف، ويظهر للسائق عند الرفض"><input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        <Field label="السبب (اختياري هنا)" hint="مطلوب للرفض والإيقاف، ويظهر للسائق عند الرفض. إن تركته فارغاً سيُطلب عند الرفض"><input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
         <div className="row">
           {x.verification_status === 'pending' && <>
-            <ActionButton done="تم اعتماد السائق" onClick={act('approve')}>اعتماد السائق</ActionButton>
-            <ActionButton className="btn danger" disabled={!reason} done="تم رفض الطلب" confirm="رفض طلب التسجيل؟" confirmBody="سيظهر السبب للسائق ويمكنه تصحيح بياناته وإعادة الإرسال." onClick={act('reject')}>رفض</ActionButton>
+            <ActionButton className="btn brand" done="تم اعتماد السائق" confirm="قبول السائق؟" confirmBody="بعد القبول يستطيع السائق استخدام رمز QR في الاستراحة." onClick={act('approve')}>قبول السائق</ActionButton>
+            <button className="btn danger" onClick={async () => {
+              const r = reason.trim() || await askText('رفض طلب التسجيل', { label: 'سبب الرفض (يظهر للسائق ويمكنه تصحيح بياناته)', minLength: 3, confirmText: 'رفض الطلب' });
+              if (!r) return;
+              try { await api.post(`/v1/admin/drivers/${id}/reject`, { reason: r }); setReason(''); toast('تم رفض الطلب'); await d.reload(); }
+              catch (err) { toast(errorText(err), 'error'); }
+            }}>رفض</button>
           </>}
           {x.verification_status === 'approved' && <ActionButton className="btn danger" disabled={!reason} confirm="إيقاف السائق؟" confirmBody="لن يتمكن من استخدام رمز QR حتى إعادة التفعيل. رصيده يبقى محفوظاً." done="تم إيقاف السائق" onClick={act('suspend')}>إيقاف</ActionButton>}
           {x.verification_status === 'suspended' && <ActionButton done="تمت إعادة التفعيل" onClick={act('reinstate')}>إعادة التفعيل</ActionButton>}

@@ -1,12 +1,26 @@
 import { useState } from 'react';
-import { Camera, IdCard, Send } from 'lucide-react';
-import { ErrorBox, Field, ic, Notice, useLoad } from '@tf/web-common';
+import { Camera, IdCard, Image as ImageIcon, Send } from 'lucide-react';
+import { ApiError, compressImage, ErrorBox, Field, ic, Notice, useLoad } from '@tf/web-common';
 import { api, keystore, type Me } from '../lib';
 
 export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
   const classes = useLoad(() => api.get<{ id: string; name_ar: string }[]>('/v1/driver/vehicle-classes'));
   const [f, setF] = useState({ name: me.name ?? '', license_no: '', national_id: '', plate: me.plate ?? '', vehicle_class_id: '' });
-  const [photo, setPhoto] = useState<File | null>(null);
+  const [photo, setPhoto] = useState<Blob | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const pick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // allow choosing the same file again
+    if (!file) return;
+    setPreparing(true); setError(undefined);
+    try {
+      const img = await compressImage(file);
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(img.type)) throw new ApiError('UNSUPPORTED_IMAGE', 0, {});
+      setPhoto(img);
+      setPreview((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(img); });
+    } catch (err) { setError(err); } finally { setPreparing(false); }
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
@@ -53,15 +67,24 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
       </Field>
       <div className="field">
         <span className="field-label">صورة الرخصة</span>
-        <label className="card center" style={{ display: 'block', cursor: 'pointer', borderStyle: 'dashed', borderWidth: 2, boxShadow: 'none', padding: photo ? '.6rem' : '1.4rem' }}>
-          {photo ? <img src={URL.createObjectURL(photo)} alt="صورة الرخصة" style={{ maxWidth: '100%', maxHeight: 200, borderRadius: 10 }} />
-            : <><Camera {...ic} style={{ width: 32, height: 32, color: 'var(--navy)' }} /><div style={{ fontWeight: 700 }}>اضغط لتصوير الرخصة</div><div className="muted small">صورة واضحة وكاملة (JPG أو PNG)</div></>}
-          <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" style={{ display: 'none' }} onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
-        </label>
-        {photo && <span className="field-hint">اضغط على الصورة لتغييرها</span>}
+        <div className="card center" style={{ borderStyle: 'dashed', borderWidth: 2, boxShadow: 'none', padding: preview ? '.6rem' : '1.2rem' }}>
+          {preparing ? <div className="muted">جارٍ تجهيز الصورة…</div>
+            : preview ? <img src={preview} alt="صورة الرخصة" style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 10 }} />
+            : <div className="muted small">صورة واضحة للرخصة كاملة، بدون انعكاس ضوء</div>}
+        </div>
+        <div className="row" style={{ marginTop: '.5rem' }}>
+          <label className="btn secondary grow" style={{ flex: 1 }}>
+            <Camera {...ic} />{preview ? 'إعادة التصوير' : 'تصوير الرخصة'}
+            <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={pick} />
+          </label>
+          <label className="btn secondary grow" style={{ flex: 1 }}>
+            <ImageIcon {...ic} />من المعرض
+            <input type="file" accept="image/*" style={{ display: 'none' }} onChange={pick} />
+          </label>
+        </div>
       </div>
       <ErrorBox error={error ?? classes.error} />
-      <button className="btn brand block" disabled={busy}><Send {...ic} />{busy ? 'جارٍ الإرسال…' : 'إرسال للمراجعة'}</button>
+      <button className="btn brand block" disabled={busy || preparing}><Send {...ic} />{busy ? 'جارٍ الإرسال…' : 'إرسال للمراجعة'}</button>
     </form>
   );
 }

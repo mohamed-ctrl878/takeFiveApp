@@ -7,7 +7,7 @@ export const filesRouter = Router();
 
 const MAGIC: [string, number[]][] = [['jpg', [0xff, 0xd8, 0xff]], ['png', [0x89, 0x50, 0x4e, 0x47]], ['webp', [0x52, 0x49, 0x46, 0x46]]];
 
-filesRouter.put('/upload', express.raw({ type: () => true, limit: '5mb' }), h(async (req, res) => {
+filesRouter.put('/upload', express.raw({ type: () => true, limit: '10mb' }), h(async (req, res) => {
   const { key, exp, sig } = req.query as Record<string, string>;
   checkSignature('put', key!, exp!, sig!);
   const body = req.body as Buffer;
