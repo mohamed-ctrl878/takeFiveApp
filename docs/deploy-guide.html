@@ -137,8 +137,8 @@
   </ol>
 
   <div class="step"><span class="n">2</span><h3>تجهيز ملف النظام على الكمبيوتر</h3></div>
-  <p>افتح PowerShell داخل مجلد المشروع واكتب (ضع عنوان سيرفرك):</p>
-<pre>powershell -File deploy/pack.ps1 -Server 164.90.1.2</pre>
+  <p>افتح الطرفية (Terminal) داخل مجلد المشروع واكتب (ضع عنوان سيرفرك):</p>
+<pre>pnpm pack:deploy 164.90.1.2</pre>
   <p>ينشئ ملفاً واحداً <span class="ltr">deploy/takefive-deploy.tar.gz</span> من آخر نسخة محفوظة (commit)، بدون أي كلمات سر أو ملفات خاصة بجهازك، ثم يطبع أمر الرفع.</p>
 
   <div class="step"><span class="n">3</span><h3>رفع الملف إلى السيرفر</h3></div>
@@ -222,7 +222,7 @@ bash /opt/takefive/app/deploy/setup.sh</pre>
 
   <h3>تحديث النظام بعد أي تعديل</h3>
 <pre><span class="c"># على الكمبيوتر (بعد حفظ التعديلات بـ commit)</span>
-powershell -File deploy/pack.ps1 -Server 164.90.1.2
+pnpm pack:deploy 164.90.1.2
 scp deploy/takefive-deploy.tar.gz root@164.90.1.2:/root/
 <span class="c"># على السيرفر</span>
 tf update /root/takefive-deploy.tar.gz</pre>

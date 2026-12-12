@@ -102,7 +102,7 @@ One Ubuntu server (DigitalOcean, 2 GB) runs everything with Docker Compose: Post
 three PWAs, automatic HTTPS) and nightly backups. With no domain, hosts are `app.|cashier.|admin.<ip-dashed>.sslip.io`.
 
 ```powershell
-powershell -File deploy/pack.ps1 -Server <ip>       # on the PC: archive of the last commit
+pnpm pack:deploy <ip>                    # on the PC: archive of the last commit
 scp deploy/takefive-deploy.tar.gz root@<ip>:/root/
 ```
 ```bash

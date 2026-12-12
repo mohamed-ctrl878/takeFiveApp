@@ -19,7 +19,8 @@
     "dev:apps": "pnpm --parallel --filter @tf/web-driver --filter @tf/web-scanner --filter @tf/web-admin dev",
     "reset-login": "pnpm --filter @tf/api reset-login",
     "create-owner": "pnpm --filter @tf/api create-owner",
-    "gen-icons": "node scripts/gen-icons.mjs"
+    "gen-icons": "node scripts/gen-icons.mjs",
+    "pack:deploy": "node scripts/pack-deploy.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",
