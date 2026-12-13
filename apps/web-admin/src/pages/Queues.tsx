@@ -37,7 +37,8 @@ export function Withdrawals() {
   const list = useLoad(() => api.get(`/v1/admin/withdrawals${status !== 'all' ? `?status=${status}` : ''}`), [status]);
   const [open, setOpen] = useState<any>(null);
   const [reason, setReason] = useState('');
-  const reveal = async (id: string) => { setOpen(await api.get(`/v1/admin/withdrawals/${id}`)); setReason(''); };
+  const [bankRef, setBankRef] = useState('');
+  const reveal = async (id: string) => { setOpen(await api.get(`/v1/admin/withdrawals/${id}`)); setReason(''); setBankRef(''); };
   const act = async (path: string, body: object) => {
     await api.post(`/v1/admin/withdrawals/${open.id}/${path}`, body); setOpen(null); await list.reload();
     toast(path === 'approve' ? 'تمت الموافقة على الطلب' : path === 'paid' ? `تم تسجيل التحويل برقم ${open.reference} وإشعار السائق` : 'تم رفض الطلب وإرجاع المبلغ');
@@ -56,7 +57,7 @@ export function Withdrawals() {
           <thead><tr><th>المرجع</th><th>السائق</th><th className="num">المبلغ</th><th>الطريقة</th><th>الوجهة</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
           <tbody>{list.data.map((w: any) => (
             <tr key={w.id}>
-              <td className="ltr"><b>{w.reference}</b></td>
+              <td className="ltr"><b>{w.reference}</b>{w.bank_reference && <div className="muted small">{w.bank_reference}</div>}</td>
               <td><Link to={`/drivers/${w.driver_id}`}>{w.driver_name}</Link></td><td className="num">{fmtMoney(w.amount_minor)}</td><td>{METHODS[w.method] ?? w.method}</td>
               <td className="ltr">{w.destination}{w.new_destination && <span className="badge s-pending" style={{ marginInlineStart: 6 }}>وجهة جديدة</span>}</td>
               <td><Badge status={w.status} /></td><td>{fmtDateTime(w.created_at)}</td>
@@ -81,7 +82,8 @@ export function Withdrawals() {
             {open.status === 'approved' && (
               <>
                 <p className="muted small">حوّل المبلغ خارج النظام أولاً، ثم أكّد هنا. رقم المرجع تلقائي ولا يتكرر.</p>
-                <ActionButton confirm={`تأكيد تحويل ${fmtMoney(open.amount_minor)} إلى ${open.driver_name}؟`} confirmBody={`المرجع: ${open.reference}. أكّد فقط بعد أن يتم التحويل فعلاً، فلا يمكن التراجع.`} onClick={() => act('paid', {})}>تم التحويل</ActionButton>
+                <Field label="رقم عملية البنك أو إنستاباي (اختياري)" hint="يُحفظ كإثبات ويظهر للسائق، ولا يمكن تعديله بعد التأكيد"><input className="ltr" maxLength={100} value={bankRef} onChange={(e) => setBankRef(e.target.value)} /></Field>
+                <ActionButton confirm={`تأكيد تحويل ${fmtMoney(open.amount_minor)} إلى ${open.driver_name}؟`} confirmBody={`المرجع: ${open.reference}.${bankRef.trim() ? ` رقم عملية التحويل: ${bankRef.trim()}.` : ''} أكّد فقط بعد أن يتم التحويل فعلاً، فلا يمكن التراجع.`} onClick={() => act('paid', bankRef.trim() ? { bank_reference: bankRef.trim() } : {})}>تم التحويل</ActionButton>
               </>
             )}
             <Field label="سبب الرفض"><input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
@@ -115,7 +117,7 @@ export function Flagged() {
       {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty /> : list.data.map((f: any) => (
         <div className="card" key={f.id}>
           <div className="row between">
-            <b>{f.type === 'REWARD' ? `مكافأة: ${outcomeText(f.payload?.outcome ?? 'POINTS')}` : `بيع (${f.payload?.pay_asset === 'EGP' ? 'نقدي' : 'نقاط'})`}</b>
+            <b>{f.type === 'REWARD' ? `مكافأة: ${[outcomeText(f.payload?.outcome ?? 'POINTS'), f.vehicle, f.nationality].filter(Boolean).join(' · ')}` : `بيع (${f.payload?.pay_asset === 'EGP' ? 'نقدي' : 'نقاط'})`}</b>
             <span className="badge s-flagged">{reasonText(f.reason_code)}</span>
           </div>
           <p className="muted small">
@@ -202,10 +204,11 @@ export function Activity() {
         <h2>آخر الزيارات</h2>
         <ErrorBox error={visits.error} />
         <div className="table-wrap"><table>
-          <thead><tr><th>الوقت</th><th>السائق</th><th>الموظف</th><th>النتيجة</th><th>المصدر</th></tr></thead>
+          <thead><tr><th>الوقت</th><th>السائق</th><th>الموظف</th><th>النتيجة</th><th>المركبة والجنسية</th><th>المصدر</th></tr></thead>
           <tbody>{visits.data?.map((v: any) => (
             <tr key={v.id}><td>{fmtDateTime(v.occurred_at)}</td><td>{v.driver_name}</td><td>{v.scanner_name}</td>
               <td>{outcomeText(v.outcome)}{v.cash_minor ? ` (${fmtMoney(v.cash_minor)})` : ''}{v.has_evidence ? ' 📷' : ''}</td>
+              <td>{[v.vehicle, v.nationality].filter(Boolean).join(' · ') || '—'}</td>
               <td>{v.source === 'offline' ? 'بدون إنترنت' : v.source === 'admin' ? 'إداري' : 'مباشر'}</td></tr>
           ))}</tbody>
         </table></div>

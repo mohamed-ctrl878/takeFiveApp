@@ -24,6 +24,7 @@ const AR: Record<string, string> = {
   ORDER_NOT_PENDING: 'الطلب لم يعد بانتظار التأكيد',
   ITEM_NOT_PRICED_IN_ASSET: 'هذا الصنف لا يُدفع بالنقاط',
   ITEM_UNAVAILABLE: 'الصنف غير متاح',
+  RATE_NOT_SET: 'لم تحدد الإدارة سعراً لهذه المركبة مع جنسية الركاب',
   OVERRIDE_OUT_OF_BOUNDS: 'القيمة خارج الحدود المسموحة',
   AMOUNT_BELOW_MINIMUM: 'المبلغ أقل من الحد الأدنى',
   INVALID_STATE: 'لا يمكن تنفيذ هذا الإجراء في الحالة الحالية',
@@ -38,6 +39,12 @@ const AR: Record<string, string> = {
 
 const FIELD_AR: Record<string, string> = { license_no: 'رقم الرخصة', plate: 'رقم اللوحة', national_id: 'الرقم القومي', phone: 'رقم الهاتف' };
 
+const CONSTRAINT_AR: Record<string, string> = {
+  nationalities_name_unique: 'هذه الجنسية مضافة من قبل',
+  vehicle_nationality_rates_pair_unique: 'يوجد سعر لهذه المركبة مع هذه الجنسية، عدّله من الجدول',
+  vehicle_classes_code_key: 'رمز المركبة مستخدم من قبل',
+};
+
 const LOGIN_AR: Record<string, string> = {
   credentials: 'البريد/الهاتف أو كلمة المرور غير صحيحة',
   totp_required: 'أدخل رمز تطبيق المصادقة (6 أرقام) من تطبيق Google Authenticator',
@@ -48,9 +55,11 @@ const LOGIN_AR: Record<string, string> = {
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
     let msg = AR[e.code] ?? e.message ?? e.code;
-    if (e.code === 'UNAUTHENTICATED' && e.body.reason && LOGIN_AR[e.body.reason]) msg = LOGIN_AR[e.body.reason];
+    if (e.code === 'UNAUTHENTICATED' && e.body.reason && LOGIN_AR[e.body.reason]) msg = LOGIN_AR[e.body.reason]!;
     if (e.code === 'RATE_LIMITED' && /locked/i.test(e.body.detail ?? '')) msg = 'تم إيقاف الدخول مؤقتاً بعد عدة محاولات خاطئة. حاول بعد قليل.';
     if (e.code === 'DUPLICATE' && e.body.field) msg = `${FIELD_AR[e.body.field] ?? e.body.field} مسجّل من قبل`;
+    if (e.code === 'DUPLICATE' && CONSTRAINT_AR[e.body.constraint]) msg = CONSTRAINT_AR[e.body.constraint]!;
+    if (e.code === 'VALIDATION_FAILED' && e.body.field === 'vehicle_class_id') msg = 'المركبة غير متاحة، اختر مركبة أخرى';
     if (e.code === 'AMOUNT_BELOW_MINIMUM' && e.body.min_minor) msg += ` (${(e.body.min_minor / 100).toFixed(2)} ج.م)`;
     if (e.body.approvable_at) {
       msg = `وجهة سحب جديدة في فترة الأمان. يمكن الموافقة بعد ${new Date(e.body.approvable_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}`;
@@ -58,7 +67,7 @@ export function errorText(e: unknown): string {
     return msg;
   }
   if (e instanceof Error && /webcrypto is not available/i.test(e.message)) return 'افتح التطبيق عبر رابط يبدأ بـ https، فالمتصفح لا يسمح بإنشاء مفتاح الأمان على رابط http.';
-  if (e && typeof e === 'object' && 'code' in e && typeof (e as any).code === 'string' && AR[(e as any).code]) return AR[(e as any).code];
+  if (e && typeof e === 'object' && 'code' in e && typeof (e as any).code === 'string' && AR[(e as any).code]) return AR[(e as any).code]!;
   return e instanceof Error ? e.message : String(e);
 }
 

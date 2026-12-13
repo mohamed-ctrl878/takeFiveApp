@@ -1,13 +1,24 @@
 import { computeReward, priceOrder, type Asset, type CatalogItemPrice, type RewardOutcome } from '@tf/domain';
 import { parseQr, verifyQr } from '@tf/qr-protocol';
-import { ApiError, uuidv7, type MemberType } from '@tf/web-common';
-import { db, getSnapshot, type CachedDriver } from './db';
+import { ApiError, isCompanion, uuidv7, type MemberType } from '@tf/web-common';
+import { db, getSnapshot, type CachedDriver, type CachedNationality, type CachedRate } from './db';
 import { api, device, staff } from './session';
 import { now, syncNow } from './sync';
 
+export interface RewardOptions {
+  vehicles: { id: string; name_ar: string; reward_points: number }[];
+  nationalities: CachedNationality[];
+  rates: CachedRate[];
+}
+/** The cashier's choice for a driver. Nationality only when there are passengers. */
+export interface Trip { vehicleId?: string; nationalityId?: string }
+
 export interface DriverCard {
   driver_id: string; name: string; member_type: MemberType; plate: string | null;
-  vehicle_class: { id: string; name_ar: string; reward_points: number; reward_cash_minor: number };
+  /** Companions: fixed points per visit. */
+  companion_points: number | null;
+  /** Drivers: what the cashier picks from on this visit. */
+  options: RewardOptions | null;
   cooldown: { active: boolean; next_eligible_at: string | null };
   balance: { points: number; cash_minor: number };
   /** true when built from the local cache (balances are "last known") */
@@ -68,12 +79,18 @@ async function localBalance(driverId: string) {
 
 async function cardFromCache(qr: string, d: CachedDriver): Promise<DriverCard> {
   const s = await offlineSnapshot();
-  const vc = await db.vehicleClasses.get(d.vehicle_class_id);
+  const companion = isCompanion(d.member_type);
+  const fixed = companion && d.vehicle_class_id ? await db.vehicleClasses.get(d.vehicle_class_id) : undefined;
+  const byName = (a: { name_ar: string }, b: { name_ar: string }) => a.name_ar.localeCompare(b.name_ar, 'ar');
   const last = await localLastReward(d.driver_id);
   const next = last ? last + s.settings.cooldownMinutes * 60_000 : null;
   return {
     driver_id: d.driver_id, name: d.name, member_type: d.member_type ?? 'driver', plate: d.plate,
-    vehicle_class: { id: d.vehicle_class_id, name_ar: vc?.name_ar ?? '', reward_points: vc?.reward_points ?? 0, reward_cash_minor: vc?.reward_cash_minor ?? 0 },
+    companion_points: companion ? fixed?.reward_points ?? 0 : null,
+    options: companion ? null : {
+      vehicles: (await db.vehicleClasses.filter((v) => v.active && v.member_type === 'driver').toArray()).sort(byName),
+      nationalities: (await db.nationalities.toArray()).sort(byName), rates: await db.rates.toArray(),
+    },
     cooldown: { active: next !== null && next > now(), next_eligible_at: next && next > now() ? new Date(next).toISOString() : null },
     balance: await localBalance(d.driver_id), offline: true, qr,
   };
@@ -102,19 +119,25 @@ function baseEvent(type: 'REWARD' | 'PURCHASE', qr: string, s: { rules_version: 
 export interface RewardResult { granted: { points: number; cash_minor: number }; queued: boolean }
 
 /** Grant online; on network failure (or when offline) apply local rules and queue (doc 06 §2). */
-export async function reward(card: DriverCard, outcome: RewardOutcome, evidenceKey?: string): Promise<RewardResult> {
+export async function reward(card: DriverCard, outcome: RewardOutcome, trip: Trip = {}, evidenceKey?: string): Promise<RewardResult> {
   const clientEventId = uuidv7();
+  const picked = { ...(trip.vehicleId ? { vehicle_class_id: trip.vehicleId } : {}), ...(trip.nationalityId ? { nationality_id: trip.nationalityId } : {}) };
   if (navigator.onLine && !card.offline) {
     try {
-      const r = await api.post('/v1/scanner/rewards', { client_event_id: clientEventId, qr: card.qr, outcome, ...(evidenceKey ? { evidence_key: evidenceKey } : {}) });
+      const r = await api.post('/v1/scanner/rewards', { client_event_id: clientEventId, qr: card.qr, outcome, ...picked, ...(evidenceKey ? { evidence_key: evidenceKey } : {}) });
       return { granted: r.granted, queued: false };
     } catch (e) { if (!isNetwork(e)) throw e; }
   }
   const { payload, snapshot: s } = await verifyLocal(card.qr, { purpose: 'REWARD' });
   const d = (await db.drivers.get(payload.mid))!;
-  const vc = await db.vehicleClasses.get(d.vehicle_class_id);
-  if (!vc) throw new LocalError('NOT_FOUND', 'Vehicle class missing from cache');
-  const amounts = computeReward(outcome, { id: vc.id, rewardPoints: vc.reward_points, rewardCashMinor: vc.reward_cash_minor, active: vc.active });
+  const classId = isCompanion(d.member_type) ? d.vehicle_class_id : trip.vehicleId;
+  const vc = classId ? await db.vehicleClasses.get(classId) : undefined;
+  if (!vc && outcome !== 'NONE') throw new LocalError('NOT_FOUND', 'Vehicle missing from cache');
+  const rate = outcome === 'POINTS_AND_CASH'
+    ? (await db.rates.toArray()).find((r) => r.vehicle_class_id === trip.vehicleId && r.nationality_id === trip.nationalityId) : undefined;
+  if (outcome === 'POINTS_AND_CASH' && !rate) throw new LocalError('RATE_NOT_SET');
+  const amounts = !vc ? { points: 0, cashMinor: 0 }
+    : computeReward(outcome, { id: vc.id, rewardPoints: vc.reward_points, rewardCashMinor: rate?.cash_minor ?? 0, active: vc.active });
   if (amounts.points + amounts.cashMinor > 0) {
     const last = await localLastReward(d.driver_id);
     if (last && last + s.settings.cooldownMinutes * 60_000 > now()) throw new LocalError('COOLDOWN_ACTIVE');
@@ -123,7 +146,7 @@ export async function reward(card: DriverCard, outcome: RewardOutcome, evidenceK
     const cash = pending.reduce((a, e) => a + e.cash_minor, 0);
     if (cash + amounts.cashMinor > s.settings.offline.maxCashPerDeviceMinor) throw new LocalError('CAP_EXCEEDED');
   }
-  const body = { ...baseEvent('REWARD', card.qr, s), client_event_id: clientEventId, payload: { outcome, vehicle_class_id: vc.id, ...(evidenceKey ? { evidence_key: evidenceKey } : {}) } };
+  const body = { ...baseEvent('REWARD', card.qr, s), client_event_id: clientEventId, payload: { outcome, ...picked, ...(evidenceKey ? { evidence_key: evidenceKey } : {}) } };
   await db.events.put({
     client_event_id: clientEventId, type: 'REWARD', status: 'queued', driver_id: d.driver_id, driver_name: d.name,
     created_at: Date.now(), body, points: amounts.points, cash_minor: amounts.cashMinor,

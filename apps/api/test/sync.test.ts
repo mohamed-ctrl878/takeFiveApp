@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { api, bearer, makeAdmin, makeDriver, makeItem, makeScanner, makeVehicleClass, owner, resetDb, uuid } from './helpers.js';
+import { api, bearer, makeAdmin, makeDriver, makeItem, makeScanner, makeVehicleClass, owner, resetDb, trip, uuid } from './helpers.js';
 
 type Scanner = Awaited<ReturnType<typeof makeScanner>>;
 type Driver = Awaited<ReturnType<typeof makeDriver>>;
@@ -9,7 +9,7 @@ const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
 async function rewardEvent(s: Scanner, d: Driver, at: Date, outcome = 'POINTS_AND_CASH', id = uuid()) {
   return {
     client_event_id: id, type: 'REWARD', device_id: s.deviceId, scanner_member_id: s.id, occurred_at: at.toISOString(),
-    rules_version: 1, driver_proof: { qr: await d.qr(at.getTime() / 1000) }, payload: { outcome },
+    rules_version: 1, driver_proof: { qr: await d.qr(at.getTime() / 1000) }, payload: { outcome, ...trip() },
   };
 }
 async function purchaseEvent(s: Scanner, d: Driver, at: Date, itemId: string, qty: number, payAsset = 'POINTS') {

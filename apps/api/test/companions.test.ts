@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { generateDeviceKeyPair, createQr, signBytes } from '@tf/qr-protocol';
-import { api, bearer, makeAdmin, makeDriver, makeItem, makeScanner, makeVehicleClass, otp, owner, resetDb, uuid } from './helpers.js';
+import { api, bearer, makeAdmin, makeDriver, makeItem, makeNationality, makeScanner, makeVehicleClass, otp, owner, resetDb, uuid } from './helpers.js';
 
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 let seq = 0;
@@ -51,7 +51,7 @@ describe('driver companions', () => {
     const m = await makeCompanion(admin.token, type);
 
     const card = await api().post('/v1/scanner/scan').set(bearer(s.token)).send({ qr: await m.qr() });
-    expect(card.body).toMatchObject({ member_type: type, plate: null, vehicle_class: { reward_points: 15, reward_cash_minor: 0 } });
+    expect(card.body).toMatchObject({ member_type: type, plate: null, companion_points: 15, options: null });
 
     expect((await grant(s.token, await m.qr(), 'POINTS_AND_CASH')).status).toBe(400);
     const ok = await grant(s.token, await m.qr(), 'POINTS');
@@ -153,17 +153,20 @@ describe('driver companions', () => {
     expect((await list('driver')).body).toHaveLength(0);
   });
 
-  it('companion reward rows are fixed and hidden from the driver form', async () => {
+  it('companion reward rows are fixed and never treated as vehicles', async () => {
     const admin = await makeAdmin();
     const rows = (await api().get('/v1/admin/vehicle-classes').set(bearer(admin.token))).body;
     const id = rows.find((r: any) => r.member_type === 'security').id;
-    for (const b of [{ reward_cash_minor: 100 }, { code: 'X' }, { active: false }]) {
+    for (const b of [{ name_ar: 'س' }, { code: 'X' }, { active: false }]) {
       expect((await api().patch(`/v1/admin/vehicle-classes/${id}`).set(bearer(admin.token)).send(b)).status).toBe(400);
     }
-    expect((await api().get('/v1/driver/vehicle-classes')).body).toHaveLength(0);
-    const u = await signIn();
-    const r = await api().post('/v1/driver/register').set(bearer(u.token)).send({ name: 'متحايل', license_no: 'LIC-1', plate: 'أ 1', vehicle_class_id: id });
-    expect(r.status).toBe(400);
+    // nor can it be priced or offered to the cashier as a vehicle
+    const nat = await makeNationality(admin.token, 'روسي');
+    expect((await api().post('/v1/admin/vehicle-rates').set(bearer(admin.token)).send({ vehicle_class_id: id, nationality_id: nat, cash_minor: 100 })).status).toBe(400);
+    const s = await makeScanner(admin.token);
+    const d = await makeDriver(admin.token);
+    const bad = await api().post('/v1/scanner/rewards').set(bearer(s.token)).send({ client_event_id: uuid(), qr: await d.qr(), outcome: 'POINTS', vehicle_class_id: id });
+    expect(bad.status).toBe(400);
   });
 });
 

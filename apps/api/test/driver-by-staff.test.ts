@@ -9,12 +9,12 @@ describe('driver registered by staff', () => {
     const admin = await makeAdmin();
     const vc = await makeVehicleClass(admin.token);
     const r = await api().post('/v1/admin/drivers').set(bearer(admin.token))
-      .send({ phone: '01012345678', name: 'سائق من الكاونتر', license_no: 'LIC-9001', plate: 'ن ص 123', vehicle_class_id: vc });
+      .send({ phone: '01012345678', name: 'سائق من الكاونتر', license_no: 'LIC-9001', plate: 'ن ص 123' });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(r.body.phone).toBe('+201012345678');
 
     const dup = await api().post('/v1/admin/drivers').set(bearer(admin.token))
-      .send({ phone: '+201012345678', name: 'مكرر', license_no: 'LIC-9002', plate: 'ن ص 999', vehicle_class_id: vc });
+      .send({ phone: '+201012345678', name: 'مكرر', license_no: 'LIC-9002', plate: 'ن ص 999' });
     expect(dup.status).toBe(409);
 
     // driver logs in on their own phone
@@ -43,7 +43,7 @@ describe('driver registered by staff', () => {
     const admin = await makeAdmin();
     const vc = await makeVehicleClass(admin.token);
     const r = await api().post('/v1/admin/drivers').set(bearer(admin.token))
-      .send({ phone: '01099999999', name: 'سائق للمراجعة', license_no: 'LIC-7001', plate: 'ع ب 77', vehicle_class_id: vc, approve: false });
+      .send({ phone: '01099999999', name: 'سائق للمراجعة', license_no: 'LIC-7001', plate: 'ع ب 77', approve: false });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     const p = await owner.query(`SELECT verification_status FROM driver_profiles WHERE user_id = $1`, [r.body.id]);
     expect(p.rows[0].verification_status).toBe('pending');

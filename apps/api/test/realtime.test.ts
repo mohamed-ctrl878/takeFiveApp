@@ -40,7 +40,7 @@ describe('realtime', () => {
     const ss = await open(scanner.token);
 
     const walletUpdate = next<{ balance: { points: number } }>(ds, 'wallet.updated');
-    await api().post('/v1/scanner/rewards').set(bearer(scanner.token)).send({ client_event_id: uuid(), qr: await driver.qr(), outcome: 'POINTS' });
+    await api().post('/v1/scanner/rewards').set(bearer(scanner.token)).send({ client_event_id: uuid(), qr: await driver.qr(), outcome: 'POINTS', vehicle_class_id: vc });
     expect((await walletUpdate).balance.points).toBe(50);
 
     const request = next<{ order_id: string; total: number; confirm_message: string }>(ds, 'order.confirmation_requested');

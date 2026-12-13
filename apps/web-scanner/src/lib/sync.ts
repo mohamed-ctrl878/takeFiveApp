@@ -18,10 +18,12 @@ export async function bootstrap(full = false) {
   const b = await api.get<any>(`/v1/sync/bootstrap${!full && snap?.cursor ? `?cursor=${encodeURIComponent(snap.cursor)}` : ''}`);
   const t1 = Date.now();
   offsetMs = Date.parse(b.server_time) - (t0 + t1) / 2;
-  await db.transaction('rw', [db.meta, db.drivers, db.vehicleClasses, db.catalog, db.balances, db.recent], async () => {
+  await db.transaction('rw', [db.meta, db.drivers, db.vehicleClasses, db.nationalities, db.rates, db.catalog, db.balances, db.recent], async () => {
     if (b.full) await db.drivers.clear();
     await db.drivers.bulkPut(b.drivers);
     await db.vehicleClasses.clear(); await db.vehicleClasses.bulkPut(b.vehicle_classes);
+    await db.nationalities.clear(); await db.nationalities.bulkPut(b.nationalities);
+    await db.rates.clear(); await db.rates.bulkPut(b.vehicle_rates);
     await db.catalog.clear(); await db.catalog.bulkPut(b.catalog);
     await db.balances.clear(); await db.balances.bulkPut(b.balances);
     await db.recent.clear(); await db.recent.bulkPut(b.recent_rewards);

@@ -36,6 +36,7 @@ scannerRouter.post('/rewards', h(async (req, res) => {
     qr: z.string().max(1024),
     outcome: z.enum(['NONE', 'POINTS', 'POINTS_AND_CASH']),
     vehicle_class_id: z.string().uuid().optional(),
+    nationality_id: z.string().uuid().optional(),
     override: z.object({ points: z.number().int().nonnegative().optional(), cash_minor: z.number().int().nonnegative().optional() }).optional(),
     evidence_key: z.string().max(200).optional(),
   }).parse(req.body);
@@ -44,7 +45,7 @@ scannerRouter.post('/rewards', h(async (req, res) => {
     const p = await verifyDriverQr(c, b.qr);
     await consumeNonce(c, p, 'REWARD', b.client_event_id);
     return grantReward(c, {
-      driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, outcome: b.outcome, vehicleClassId: b.vehicle_class_id,
+      driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, outcome: b.outcome, vehicleClassId: b.vehicle_class_id, nationalityId: b.nationality_id,
       override: b.override ? { points: b.override.points, cashMinor: b.override.cash_minor } : undefined,
       occurredAt: new Date(), clientEventId: b.client_event_id, source: 'online', evidenceKey: b.evidence_key, actor: actorOf(req),
     });
@@ -97,8 +98,9 @@ scannerRouter.post('/orders/:id/cancel', h(async (req, res) => {
 scannerRouter.get('/activity', h(async (req, res) => {
   const a = auth(req);
   const visits = await many(pool,
-    `SELECT v.id, v.occurred_at, v.outcome, v.points, v.cash_minor, v.source, u.name AS driver_name
-     FROM visits v JOIN users u ON u.id = v.driver_id WHERE v.scanner_id = $1 ORDER BY v.occurred_at DESC LIMIT 50`, [a.userId]);
+    `SELECT v.id, v.occurred_at, v.outcome, v.points, v.cash_minor, v.source, u.name AS driver_name, vc.name_ar AS vehicle, n.name_ar AS nationality
+     FROM visits v JOIN users u ON u.id = v.driver_id LEFT JOIN vehicle_classes vc ON vc.id = v.vehicle_class_id AND vc.member_type = 'driver'
+     LEFT JOIN nationalities n ON n.id = v.nationality_id WHERE v.scanner_id = $1 ORDER BY v.occurred_at DESC LIMIT 50`, [a.userId]);
   const orders = await many(pool,
     `SELECT o.id, o.created_at, o.status, o.pay_asset, o.total, o.source, u.name AS driver_name
      FROM orders o JOIN users u ON u.id = o.driver_id WHERE o.scanner_id = $1 ORDER BY o.created_at DESC LIMIT 50`, [a.userId]);

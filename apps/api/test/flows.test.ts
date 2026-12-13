@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { api, bearer, makeAdmin, makeDriver, makeItem, makeScanner, makeVehicleClass, otp, owner, resetDb, setSettings, uuid } from './helpers.js';
+import { api, bearer, makeAdmin, makeDriver, makeItem, makeScanner, makeVehicleClass, otp, owner, resetDb, setSettings, trip, uuid } from './helpers.js';
 
 async function world(settings: Record<string, unknown> = {}) {
   await resetDb(settings);
@@ -11,7 +11,7 @@ async function world(settings: Record<string, unknown> = {}) {
 }
 
 const reward = async (scannerToken: string, qr: string, outcome = 'POINTS_AND_CASH', id = uuid()) =>
-  api().post('/v1/scanner/rewards').set(bearer(scannerToken)).send({ client_event_id: id, qr, outcome });
+  api().post('/v1/scanner/rewards').set(bearer(scannerToken)).send({ client_event_id: id, qr, outcome, ...trip() });
 
 describe('driver onboarding and verification', () => {
   beforeEach(() => resetDb());
@@ -31,13 +31,13 @@ describe('driver onboarding and verification', () => {
     expect(me.body.reject_reason).toBe('صورة الرخصة غير واضحة');
     // resubmit, approve
     const re = await api().post('/v1/driver/register').set(bearer(d.token)).send({
-      name: 'سائق', license_no: `LIC-${d.phone}`, plate: `ب ج ${Date.now() % 100000}`, vehicle_class_id: vc,
+      name: 'سائق', license_no: `LIC-${d.phone}`, plate: `ب ج ${Date.now() % 100000}`,
     });
     expect(re.status).toBe(201);
     await api().post(`/v1/admin/drivers/${d.id}/approve`).set(bearer(admin.token)).send({});
     const s2 = await api().post('/v1/scanner/scan').set(bearer(scanner.token)).send({ qr: await d.qr() });
     expect(s2.status).toBe(200);
-    expect(s2.body.vehicle_class.reward_points).toBe(30);
+    expect(s2.body.options.vehicles).toEqual([{ id: vc, name_ar: 'ميكروباص', reward_points: 30 }]);
   });
 
   it('T4: duplicate license or plate is refused', async () => {
@@ -48,7 +48,7 @@ describe('driver onboarding and verification', () => {
     const o = await api().post('/v1/auth/otp/request').send({ phone });
     const v = await api().post('/v1/auth/otp/verify').send({ phone, code: o.body.dev_code });
     const r = await api().post('/v1/driver/register').set(bearer(v.body.access_token)).send({
-      name: 'مكرر', license_no: ` lic-${d1.phone} `, plate: 'أ ب 1', vehicle_class_id: vc,
+      name: 'مكرر', license_no: ` lic-${d1.phone} `, plate: 'أ ب 1',
     });
     expect(r.status).toBe(409);
     expect(r.body.field).toBe('license_no');
@@ -223,12 +223,13 @@ describe('withdrawals', () => {
     expect(early.body.approvable_at).toBeTruthy();
     await owner.query(`UPDATE withdrawals SET created_at = now() - interval '25 hours' WHERE id = $1`, [w.body.id]);
     expect((await api().post(`/v1/admin/withdrawals/${w.body.id}/approve`).set(bearer(admin.token)).send({})).body.status).toBe('approved');
-    const paid = await api().post(`/v1/admin/withdrawals/${w.body.id}/paid`).set(bearer(admin.token)).send({ reference: 'TRX-123' }); // typed references are ignored
+    const paid = await api().post(`/v1/admin/withdrawals/${w.body.id}/paid`).set(bearer(admin.token)).send({ bank_reference: ' TRX-123 ' });
     expect(paid.body.status).toBe('paid');
     expect(w.body.reference).toMatch(/^WD-\d{6,}$/);
-    expect(paid.body).toMatchObject({ reference: w.body.reference, paid_reference: w.body.reference });
+    expect(paid.body).toMatchObject({ reference: w.body.reference, paid_reference: w.body.reference, bank_reference: 'TRX-123' });
+    expect((await api().get('/v1/driver/withdrawals').set(bearer(driver.token))).body[0].bank_reference).toBe('TRX-123');
     const log = (await api().get('/v1/admin/audit-logs?entity_type=withdrawal').set(bearer(admin.token))).body.items;
-    expect(log[0]).toMatchObject({ action: 'withdrawal.pay', target: { id: driver.id }, about: { asset: 'EGP', amount: 5000, method: 'instapay', reference: w.body.reference } });
+    expect(log[0]).toMatchObject({ action: 'withdrawal.pay', target: { id: driver.id }, about: { asset: 'EGP', amount: 5000, method: 'instapay', reference: w.body.reference, bank_reference: 'TRX-123' } });
     const full = await api().get(`/v1/admin/withdrawals/${w.body.id}`).set(bearer(admin.token));
     expect(full.body.destination).toBe('driver@instapay');
 

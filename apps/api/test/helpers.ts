@@ -17,7 +17,7 @@ const TABLES = [
   'qr_nonce_uses', 'flagged_events', 'order_items', 'orders', 'withdrawals', 'visits', 'ledger_entries', 'ledger_transactions',
   'wallets', 'driver_profiles', 'driver_devices', 'staff_device_bindings', 'scanner_devices', 'refresh_tokens', 'otp_codes',
   'notifications', 'push_subscriptions', 'anomaly_alerts', 'audit_logs', 'outbox_events', 'user_status_events', 'rules_versions',
-  'catalog_items', 'vehicle_classes', 'users', 'daily_summary', 'reconciliation_runs',
+  'catalog_items', 'vehicle_nationality_rates', 'nationalities', 'vehicle_classes', 'users', 'daily_summary', 'reconciliation_runs',
 ];
 
 export async function resetDb(settings: Record<string, unknown> = {}) {
@@ -52,10 +52,32 @@ export async function makeAdmin(role: 'owner' | 'admin' = 'owner') {
   return { id: r.rows[0].id as string, token: res.body.access_token as string, email, secret };
 }
 
+let lastTrip: { vehicle_class_id: string; nationality_id?: string };
+/** What the cashier picks: the last vehicle made by makeVehicleClass, and the nationality it is priced for. */
+export const trip = () => lastTrip;
+
+export async function makeNationality(adminToken: string, name: string) {
+  const r = await api().post('/v1/admin/nationalities').set(bearer(adminToken)).send({ name_ar: name });
+  if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  return r.body.id as string;
+}
+export async function makeRate(adminToken: string, vehicle: string, nationality: string, cash: number) {
+  const r = await api().post('/v1/admin/vehicle-rates').set(bearer(adminToken)).send({ vehicle_class_id: vehicle, nationality_id: nationality, cash_minor: cash });
+  if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  return r.body.id as string;
+}
+
+/** A vehicle, plus (when cash > 0) a trip price for it with one nationality. */
 export async function makeVehicleClass(adminToken: string, points = 30, cash = 8000, code = 'MINIBUS') {
   const r = await api().post('/v1/admin/vehicle-classes').set(bearer(adminToken))
-    .send({ code, name_ar: 'ميكروباص', reward_points: points, reward_cash_minor: cash });
+    .send({ code, name_ar: 'ميكروباص', reward_points: points });
   if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  lastTrip = { vehicle_class_id: r.body.id };
+  if (cash) {
+    const nationality = await makeNationality(adminToken, `جنسية ${code}`);
+    await makeRate(adminToken, r.body.id, nationality, cash);
+    lastTrip.nationality_id = nationality;
+  }
   return r.body.id as string;
 }
 
@@ -78,7 +100,7 @@ export async function makeScanner(adminToken: string, name = 'ماسح 1') {
 
 let phoneSeq = 0;
 /** Driver who signed up by OTP, registered, registered a device key, and (optionally) was approved. */
-export async function makeDriver(adminToken: string, vehicleClassId: string, approve = true) {
+export async function makeDriver(adminToken: string, _vehicleClassId?: string, approve = true) {
   phoneSeq++;
   const phone = `+20111${String(Date.now()).slice(-5)}${String(phoneSeq).padStart(3, '0')}`;
   const o = await api().post('/v1/auth/otp/request').send({ phone });
@@ -87,7 +109,7 @@ export async function makeDriver(adminToken: string, vehicleClassId: string, app
   const token = v.body.access_token as string;
   const driverId = v.body.user.id as string;
   const reg = await api().post('/v1/driver/register').set(bearer(token)).send({
-    name: `سائق ${phoneSeq}`, license_no: `LIC-${phone}`, plate: `ق ر ${phoneSeq}${Date.now() % 10000}`, vehicle_class_id: vehicleClassId,
+    name: `سائق ${phoneSeq}`, license_no: `LIC-${phone}`, plate: `ق ر ${phoneSeq}${Date.now() % 10000}`,
   });
   if (reg.status !== 201) throw new Error(JSON.stringify(reg.body));
   const keys = await generateDeviceKeyPair();

@@ -30,3 +30,11 @@ Everything else in docs 01–06 is implemented as specified.
   `DEVICE_REVOKED`, earlier ones are processed normally.
 - **Offline rewards cannot use overrides**; amounts always come from the server's current table, and a
   difference from the scanner's `rules_version` is recorded in the transaction `meta`.
+
+## Trip cash by vehicle and nationality (migration 004)
+
+- The cashier picks the vehicle on every driver visit; drivers no longer choose one when registering.
+- Alone: the vehicle's `reward_points`. With passengers: the same points plus the cash in `vehicle_nationality_rates` for the vehicle + nationality. The amount is per trip and one nationality is chosen per trip.
+- A pair without an active price is refused (`RATE_NOT_SET`). Clients never send amounts.
+- `vehicle_classes.reward_cash_minor` is frozen. It is used only when an admin approves an offline event recorded before nationalities existed.
+- `withdrawals.bank_reference` stores an optional bank/InstaPay operation number; the `WD-` reference stays automatic.

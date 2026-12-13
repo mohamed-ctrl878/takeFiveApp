@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  Car, CheckCircle2, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users,
+  CheckCircle2, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users,
 } from 'lucide-react';
-import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, fmtPoints, ic, Notice, PageHead, Spinner, toast, toMinor, useLoad } from '@tf/web-common';
+import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLoad } from '@tf/web-common';
 import { api, isOwner } from '../lib';
 
 const pounds = (minor: number | null | undefined) => (minor == null ? '' : String(minor / 100));
@@ -54,80 +54,6 @@ export function Catalog() {
           ))}</tbody>
         </table></div>
       )}
-    </div>
-  );
-}
-
-// ───────── Vehicle classes (BR-4) ─────────
-/** One fixed row per companion type: food points per visit, never cash. */
-function CompanionPoints({ rows, onSaved }: { rows: any[]; onSaved: () => Promise<unknown> }) {
-  const [edit, setEdit] = useState<Record<string, string>>({});
-  const value = (r: any) => edit[r.id] ?? String(r.reward_points);
-  return (
-    <div className="card">
-      <div className="card-head"><h2><Users {...ic} />نقاط المرافقين</h2><span className="chip">نقاط فقط، بدون نقدي</span></div>
-      <p className="muted small">النقاط التي يحصل عليها كل مرافق في كل زيارة عند مسح رمزه، بنفس فترة الانتظار المطبقة على السائق.</p>
-      {rows.some((r) => !r.reward_points) && <Notice kind="warn">الأنواع التي قيمتها صفر لن تحصل على نقاط حتى تحددها.</Notice>}
-      <div className="toolbar">
-        {rows.map((r) => (
-          <div key={r.id} className="row" style={{ alignItems: 'flex-end', gap: '.4rem' }}>
-            <Field label={r.name_ar}><input inputMode="numeric" value={value(r)} style={{ width: 110 }}
-              onChange={(e) => setEdit({ ...edit, [r.id]: e.target.value.replace(/\D/g, '') })} /></Field>
-            <ActionButton disabled={value(r) === '' || Number(value(r)) === r.reward_points} done="تم حفظ النقاط" onClick={async () => {
-              await api.patch(`/v1/admin/vehicle-classes/${r.id}`, { reward_points: Number(value(r)) });
-              await onSaved();
-            }}>حفظ</ActionButton>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function VehicleClasses() {
-  const list = useLoad(() => api.get('/v1/admin/vehicle-classes'));
-  const vehicles = (list.data ?? []).filter((v: any) => v.member_type === 'driver');
-  const companions = (list.data ?? []).filter((v: any) => v.member_type !== 'driver');
-  const empty = { id: '', code: '', name_ar: '', reward_points: '', reward_cash: '', active: true };
-  const [f, setF] = useState(empty);
-  const [error, setError] = useState<unknown>();
-  const save = async () => {
-    setError(undefined);
-    const body = { code: f.code, name_ar: f.name_ar, reward_points: Number(f.reward_points), reward_cash_minor: toMinor(f.reward_cash || 0), active: f.active };
-    try {
-      if (f.id) await api.patch(`/v1/admin/vehicle-classes/${f.id}`, body); else await api.post('/v1/admin/vehicle-classes', body);
-      toast(f.id ? 'تم حفظ الفئة' : 'تمت إضافة الفئة'); setF(empty); await list.reload();
-    } catch (e) { setError(e); }
-  };
-  return (
-    <div className="stack">
-      <PageHead title="الفئات والنقاط" sub="قيمة المكافأة حسب نوع المركبة أو نوع المرافق. التغيير يسري على الزيارات الجديدة فقط." />
-      <div className="card">
-        <div className="card-head"><h2>{f.id ? <><Pencil {...ic} />تعديل فئة</> : <><Plus {...ic} />فئة جديدة</>}</h2></div>
-        <p className="muted small">النقاط تُمنح عند حضور السائق. النقدي يُضاف فقط إذا كانت المركبة تحمل ركاباً.</p>
-        <div className="toolbar">
-          <Field label="الرمز"><input className="ltr" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} placeholder="MINIBUS" /></Field>
-          <Field label="الاسم"><input value={f.name_ar} onChange={(e) => setF({ ...f, name_ar: e.target.value })} placeholder="ميكروباص" /></Field>
-          <Field label="نقاط الحضور"><input inputMode="numeric" value={f.reward_points} onChange={(e) => setF({ ...f, reward_points: e.target.value })} /></Field>
-          <Field label="النقدي مع الركاب (ج.م)"><input inputMode="decimal" value={f.reward_cash} onChange={(e) => setF({ ...f, reward_cash: e.target.value })} /></Field>
-          <label className="check"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> مفعّلة</label>
-          <ActionButton disabled={!f.code || !f.name_ar || f.reward_points === ''} onClick={save}>{f.id ? 'حفظ' : 'إضافة'}</ActionButton>
-          {f.id && <button className="btn ghost" onClick={() => setF(empty)}>إلغاء</button>}
-        </div>
-        <ErrorBox error={error} />
-      </div>
-      {list.loading && !list.data ? <Spinner /> : !vehicles.length ? <Empty icon={<Car {...ic} />}>أضف فئة واحدة على الأقل قبل تسجيل السائقين</Empty> : (
-        <div className="table-wrap"><table>
-          <thead><tr><th>الرمز</th><th>الاسم</th><th>نقاط الحضور</th><th>النقدي مع الركاب</th><th>الحالة</th><th /></tr></thead>
-          <tbody>{vehicles.map((v: any) => (
-            <tr key={v.id} style={{ opacity: v.active ? 1 : 0.5 }}>
-              <td className="ltr">{v.code}</td><td>{v.name_ar}</td><td>{fmtPoints(v.reward_points)}</td><td>{fmtMoney(v.reward_cash_minor)}</td><td><span className={`badge ${v.active ? 's-active' : 's-suspended'}`}>{v.active ? 'مفعّلة' : 'موقوفة'}</span></td>
-              <td><button className="btn small ghost" onClick={() => { setF({ id: v.id, code: v.code, name_ar: v.name_ar, reward_points: String(v.reward_points), reward_cash: pounds(v.reward_cash_minor), active: v.active }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil {...ic} />تعديل</button></td>
-            </tr>
-          ))}</tbody>
-        </table></div>
-      )}
-      {companions.length > 0 && <CompanionPoints rows={companions} onSaved={list.reload} />}
     </div>
   );
 }

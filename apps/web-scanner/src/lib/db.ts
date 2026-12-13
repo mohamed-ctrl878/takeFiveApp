@@ -3,10 +3,13 @@ import type { RestSettings } from '@tf/domain';
 import type { MemberType } from '@tf/web-common';
 
 export interface CachedDriver {
-  driver_id: string; name: string; member_type?: MemberType; plate: string | null; vehicle_class_id: string; status: string;
+  driver_id: string; name: string; member_type?: MemberType; plate: string | null; vehicle_class_id: string | null; status: string;
   keys: { kid: string; public_jwk: JsonWebKey; revoked: boolean }[];
 }
-export interface CachedVehicleClass { id: string; code: string; name_ar: string; reward_points: number; reward_cash_minor: number; active: boolean }
+export interface CachedVehicleClass { id: string; code: string; name_ar: string; reward_points: number; active: boolean; member_type: MemberType }
+export interface CachedNationality { id: string; name_ar: string }
+/** Cash of one trip for a vehicle + nationality (only active prices are cached). */
+export interface CachedRate { id: string; vehicle_class_id: string; nationality_id: string; cash_minor: number }
 export interface CachedItem { id: string; name_ar: string; category: string; price_points: number | null; price_cash_minor: number | null; active: boolean }
 export interface CachedBalance { driver_id: string; points: number; cash_minor: number }
 export interface RecentReward { driver_id: string; last_reward_at: string }
@@ -36,6 +39,8 @@ class ScannerDb extends Dexie {
   meta!: Table<Meta, string>;
   drivers!: Table<CachedDriver, string>;
   vehicleClasses!: Table<CachedVehicleClass, string>;
+  nationalities!: Table<CachedNationality, string>;
+  rates!: Table<CachedRate, string>;
   catalog!: Table<CachedItem, string>;
   balances!: Table<CachedBalance, string>;
   recent!: Table<RecentReward, string>;
@@ -47,6 +52,7 @@ class ScannerDb extends Dexie {
       meta: 'key', drivers: 'driver_id', vehicleClasses: 'id', catalog: 'id', balances: 'driver_id', recent: 'driver_id',
       events: 'client_event_id, status, created_at, driver_id', nonces: 'key, at',
     });
+    this.version(2).stores({ nationalities: 'id', rates: 'id' }); // the other tables, and any queued events, are kept
   }
 }
 export const db = new ScannerDb();

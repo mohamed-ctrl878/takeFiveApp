@@ -7,6 +7,7 @@ import { consumeNonce, directoryEntryAsOf } from './drivers.js';
 import type { RealtimeEvent } from './notify.js';
 import { postOfflinePurchase } from './orders.js';
 import { grantReward } from './rewards.js';
+import { rewardOptions, tripRate } from './reward-table.js';
 import { getRest } from './settings.js';
 
 export interface SyncEvent {
@@ -20,6 +21,7 @@ export interface SyncEvent {
   payload: {
     outcome?: RewardOutcome;
     vehicle_class_id?: string;
+    nationality_id?: string;
     items?: { item_id: string; qty: number }[];
     pay_asset?: 'POINTS' | 'EGP';
     evidence_key?: string;
@@ -49,7 +51,8 @@ export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
     ? await many(c, `SELECT user_id, kid, public_jwk, status FROM driver_devices WHERE user_id = ANY($1::uuid[]) AND status <> 'pending'`,
         [drivers.map((d) => d.id)])
     : [];
-  const vcs = await many(c, `SELECT id, code, name_ar, name_en, reward_points, reward_cash_minor, active, member_type FROM vehicle_classes ORDER BY code`);
+  const vcs = await many(c, `SELECT id, code, name_ar, name_en, reward_points, active, member_type FROM vehicle_classes ORDER BY code`);
+  const options = await rewardOptions(c);
   const rv = await one(c, `SELECT max(version) AS v FROM rules_versions`);
   const catalog = await many(c, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor, active FROM catalog_items ORDER BY category, name_ar`);
   const recent = await many(c,
@@ -68,6 +71,8 @@ export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
     offline_valid_until: offlineValidUntil.toISOString(),
     rules_version: rv?.v ?? 0,
     vehicle_classes: vcs,
+    nationalities: options.nationalities,
+    vehicle_rates: options.rates,
     catalog,
     drivers: drivers.map((d) => ({
       driver_id: d.id, name: d.name, member_type: d.member_type, plate: d.plate, vehicle_class_id: d.vehicle_class_id,
@@ -141,16 +146,14 @@ export async function processEvents(
             const caps = await one(c,
               `SELECT count(*)::int AS n, COALESCE(SUM(cash_minor),0)::bigint AS cash FROM visits
                WHERE device_id = $1 AND source = 'offline' AND txn_id IS NOT NULL AND occurred_at >= $2`, [ctx.deviceId, windowStart]);
-            const vc = await one(c,
-              `SELECT vc.reward_cash_minor FROM driver_profiles p JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id WHERE p.user_id = $1`,
-              [payload.mid]);
-            const cash = outcome === 'POINTS_AND_CASH' ? vc?.reward_cash_minor ?? 0 : 0;
+            const { vehicle_class_id: vehicle, nationality_id: nationality } = ev.payload;
+            const cash = outcome === 'POINTS_AND_CASH' && vehicle && nationality ? (await tripRate(c, vehicle, nationality))?.cash_minor ?? 0 : 0;
             if (caps.n + 1 > settings.offline.maxGrantsPerDevice) throw new DomainError('CAP_EXCEEDED', 'Offline grants per device exceeded');
             if (caps.cash + cash > settings.offline.maxCashPerDeviceMinor) throw new DomainError('CAP_EXCEEDED', 'Offline cash per device exceeded');
           }
           const g = await grantReward(c, {
             driverId: payload.mid, scannerId: ctx.userId, deviceId: ctx.deviceId, outcome,
-            vehicleClassId: ev.payload.vehicle_class_id, occurredAt, clientEventId: id, source: 'offline',
+            vehicleClassId: ev.payload.vehicle_class_id, nationalityId: ev.payload.nationality_id, occurredAt, clientEventId: id, source: 'offline',
             rulesVersion: ev.rules_version, evidenceKey: ev.payload.evidence_key, actor: ctx.actor,
             extraMeta: { proof_qr: ev.driver_proof.qr },
           });
@@ -206,6 +209,7 @@ export async function resolveFlagged(c: Db, a: { id: string; action: FlagResolut
     if (f.type === 'REWARD') {
       const g = await grantReward(c, {
         driverId: f.driver_id, scannerId: f.scanner_id, deviceId: f.device_id, outcome: ev.payload.outcome ?? 'POINTS',
+        vehicleClassId: ev.payload.vehicle_class_id, nationalityId: ev.payload.nationality_id, evidenceKey: ev.payload.evidence_key,
         occurredAt: new Date(f.occurred_at), clientEventId: approvedEventId, source: 'admin', skipChecks: true,
         actor: a.actor, extraMeta: meta,
       });

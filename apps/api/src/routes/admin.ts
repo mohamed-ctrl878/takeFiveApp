@@ -25,6 +25,10 @@ const withClient = async <T>(fn: (c: Db) => Promise<T>) => {
   try { return await fn(c); } finally { c.release(); }
 };
 
+/** Vehicle and nationality of a visit `v` (a companion's reward row is not a vehicle). */
+const VISIT_NAMES = `vc.name_ar AS vehicle, n.name_ar AS nationality FROM visits v
+     LEFT JOIN vehicle_classes vc ON vc.id = v.vehicle_class_id AND vc.member_type = 'driver' LEFT JOIN nationalities n ON n.id = v.nationality_id`;
+
 // ───────── Drivers (FR-3) ─────────
 /**
  * Staff registers a driver at the counter (documents checked in person). The driver then signs in on their
@@ -39,7 +43,6 @@ adminRouter.post('/drivers', h(async (req, res) => {
       license_no: z.string().trim().min(4).max(40),
       national_id: z.string().trim().min(6).max(30).optional(),
       plate: z.string().trim().min(2).max(20),
-      vehicle_class_id: z.string().uuid(),
     }),
     z.object({ ...common, member_type: z.enum(COMPANION_TYPES), id_image_key: z.string().max(200) }),
   ]).parse(req.body);
@@ -51,7 +54,7 @@ adminRouter.post('/drivers', h(async (req, res) => {
     const u = await one(c, `INSERT INTO users (role, phone, name, status) VALUES ('driver',$1,$2,'pending') RETURNING id`, [phone, b.name]);
     await c.query(`INSERT INTO user_status_events (user_id, status, by_user_id) VALUES ($1,'pending',$2)`, [u.id, actor.userId ?? null]);
     await registerDriver(c, u.id, b.member_type === 'driver' ? {
-      memberType: 'driver', name: b.name, licenseNo: b.license_no, nationalId: b.national_id, plate: b.plate, vehicleClassId: b.vehicle_class_id,
+      memberType: 'driver', name: b.name, licenseNo: b.license_no, nationalId: b.national_id, plate: b.plate,
     } : { memberType: b.member_type, name: b.name, idImageKey: b.id_image_key }, actor, { byStaff: true });
     if (b.approve) await changeDriverStatus(c, u.id, 'approve', actor);
     return u.id as string;
@@ -72,8 +75,8 @@ adminRouter.get('/drivers', h(async (req, res) => {
     q: z.string().max(50).optional(),
   }).parse(req.query);
   res.json(await many(pool,
-    `SELECT u.id, u.name, u.phone, u.status, p.member_type, p.plate, p.verification_status, p.created_at, p.verified_at, vc.name_ar AS vehicle_class
-     FROM users u JOIN driver_profiles p ON p.user_id = u.id JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id
+    `SELECT u.id, u.name, u.phone, u.status, p.member_type, p.plate, p.verification_status, p.created_at, p.verified_at
+     FROM users u JOIN driver_profiles p ON p.user_id = u.id
      WHERE ($1::text IS NULL OR p.verification_status = $1)
        AND ($2::text IS NULL OR u.name ILIKE '%' || $2 || '%' OR p.plate ILIKE '%' || $2 || '%' OR u.phone LIKE '%' || $2 || '%')
        AND ($3::text IS NULL OR p.member_type = $3)
@@ -85,18 +88,17 @@ adminRouter.get('/drivers/:id', h(async (req, res) => {
   const id = uuidParam(req);
   const out = await tx(async (c) => {
     const d = await one(c,
-      `SELECT u.id, u.name, u.phone, u.status, u.created_at, p.*, vc.name_ar AS vehicle_class
-       FROM users u JOIN driver_profiles p ON p.user_id = u.id JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id
+      `SELECT u.id, u.name, u.phone, u.status, u.created_at, p.*
+       FROM users u JOIN driver_profiles p ON p.user_id = u.id
        WHERE u.id = $1`, [id]);
     if (!d) throw new DomainError('NOT_FOUND', 'Driver not found');
     await audit(c, actorOf(req), 'driver.pii_read', 'driver', id);
     const devices = await many(c,
       `SELECT id, kid, status, registered_at, approved_at, revoked_at FROM driver_devices WHERE user_id = $1 ORDER BY registered_at DESC`, [id]);
     const visits = await many(c,
-      `SELECT id, occurred_at, outcome, points, cash_minor, source FROM visits WHERE driver_id = $1 ORDER BY occurred_at DESC LIMIT 20`, [id]);
+      `SELECT v.id, v.occurred_at, v.outcome, v.points, v.cash_minor, v.source, ${VISIT_NAMES} WHERE v.driver_id = $1 ORDER BY v.occurred_at DESC LIMIT 20`, [id]);
     return {
       id: d.id, name: d.name, phone: d.phone, status: d.status, member_type: d.member_type, plate: d.plate,
-      vehicle_class_id: d.vehicle_class_id, vehicle_class: d.vehicle_class,
       verification_status: d.verification_status, reject_reason: d.reject_reason, verified_at: d.verified_at, created_at: d.created_at,
       license_no: d.license_no_enc ? decryptField(d.license_no_enc) : null,
       national_id: d.national_id_enc ? decryptField(d.national_id_enc) : null,
@@ -134,8 +136,12 @@ adminRouter.post('/driver-devices/:id/revoke', h(async (req, res) => {
 
 // ───────── Vehicle classes (BR-4) ─────────
 async function snapshotRules(c: Db, by: string | undefined) {
-  const rows = await many(c, `SELECT id, reward_points, reward_cash_minor, active FROM vehicle_classes`);
-  const snap = Object.fromEntries(rows.map((r) => [r.id, { reward_points: r.reward_points, reward_cash_minor: r.reward_cash_minor, active: r.active }]));
+  const rows = await many(c, `SELECT id, reward_points, active FROM vehicle_classes`);
+  const rates = await many(c, `SELECT vehicle_class_id, nationality_id, cash_minor, active FROM vehicle_nationality_rates`);
+  const snap = {
+    ...Object.fromEntries(rows.map((r) => [r.id, { reward_points: r.reward_points, active: r.active }])),
+    rates: Object.fromEntries(rates.map((r) => [`${r.vehicle_class_id}:${r.nationality_id}`, { cash_minor: r.cash_minor, active: r.active }])),
+  };
   await c.query(`INSERT INTO rules_versions (snapshot, created_by) VALUES ($1, $2)`, [JSON.stringify(snap), by ?? null]);
 }
 const vcSchema = z.object({
@@ -143,19 +149,18 @@ const vcSchema = z.object({
   name_ar: z.string().trim().min(1).max(60),
   name_en: z.string().trim().max(60).optional(),
   reward_points: z.number().int().min(0).max(1_000_000),
-  reward_cash_minor: z.number().int().min(0).max(100_000_000),
   active: z.boolean().default(true),
 });
 adminRouter.get('/vehicle-classes', h(async (_req, res) => {
-  res.json(await many(pool, `SELECT * FROM vehicle_classes ORDER BY member_type = 'driver' DESC, code`));
+  res.json(await many(pool, `SELECT id, code, name_ar, name_en, reward_points, active, member_type FROM vehicle_classes ORDER BY member_type = 'driver' DESC, code`));
 }));
 adminRouter.post('/vehicle-classes', h(async (req, res) => {
   const b = vcSchema.parse(req.body);
   const row = await tx(async (c) => {
     const r = await one(c,
-      `INSERT INTO vehicle_classes (code, name_ar, name_en, reward_points, reward_cash_minor, active)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [b.code, b.name_ar, b.name_en ?? null, b.reward_points, b.reward_cash_minor, b.active]);
+      `INSERT INTO vehicle_classes (code, name_ar, name_en, reward_points, active)
+       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+      [b.code, b.name_ar, b.name_en ?? null, b.reward_points, b.active]);
     await snapshotRules(c, auth(req).userId);
     await audit(c, actorOf(req), 'vehicle_class.create', 'vehicle_class', r.id, b);
     return r;
@@ -174,14 +179,78 @@ adminRouter.patch('/vehicle-classes/:id', h(async (req, res) => {
     }
     const r = await one(c,
       `UPDATE vehicle_classes SET code = COALESCE($2, code), name_ar = COALESCE($3, name_ar), name_en = COALESCE($4, name_en),
-         reward_points = COALESCE($5, reward_points), reward_cash_minor = COALESCE($6, reward_cash_minor), active = COALESCE($7, active)
+         reward_points = COALESCE($5, reward_points), active = COALESCE($6, active)
        WHERE id = $1 RETURNING *`,
-      [id, b.code ?? null, b.name_ar ?? null, b.name_en ?? null, b.reward_points ?? null, b.reward_cash_minor ?? null, b.active ?? null]);
+      [id, b.code ?? null, b.name_ar ?? null, b.name_en ?? null, b.reward_points ?? null, b.active ?? null]);
     await snapshotRules(c, auth(req).userId);
     await audit(c, actorOf(req), 'vehicle_class.update', 'vehicle_class', id, { before, after: r });
     return r;
   });
   res.json(row);
+}));
+
+// ───────── Nationalities, and trip cash per vehicle + nationality ─────────
+const natSchema = z.object({ name_ar: z.string().trim().min(2).max(60), active: z.boolean().default(true) });
+adminRouter.get('/nationalities', h(async (_req, res) => {
+  res.json(await many(pool, `SELECT id, name_ar, active FROM nationalities ORDER BY name_ar`));
+}));
+adminRouter.post('/nationalities', h(async (req, res) => {
+  const b = natSchema.parse(req.body);
+  res.status(201).json(await tx(async (c) => {
+    const r = await one(c, `INSERT INTO nationalities (name_ar, active) VALUES ($1,$2) RETURNING id, name_ar, active`, [b.name_ar, b.active]);
+    await audit(c, actorOf(req), 'nationality.create', 'nationality', r.id, b);
+    return r;
+  }));
+}));
+adminRouter.patch('/nationalities/:id', h(async (req, res) => {
+  const b = natSchema.partial().parse(req.body);
+  const id = uuidParam(req);
+  res.json(await tx(async (c) => {
+    const before = await one(c, `SELECT id, name_ar, active FROM nationalities WHERE id = $1 FOR UPDATE`, [id]);
+    if (!before) throw new DomainError('NOT_FOUND');
+    const r = await one(c, `UPDATE nationalities SET name_ar = COALESCE($2, name_ar), active = COALESCE($3, active) WHERE id = $1 RETURNING id, name_ar, active`,
+      [id, b.name_ar ?? null, b.active ?? null]);
+    await audit(c, actorOf(req), 'nationality.update', 'nationality', id, { before, after: r });
+    return r;
+  }));
+}));
+
+const cashMinor = z.number().int().positive().max(100_000_000);
+adminRouter.get('/vehicle-rates', h(async (_req, res) => {
+  res.json(await many(pool,
+    `SELECT r.id, r.vehicle_class_id, r.nationality_id, r.cash_minor, r.active, vc.name_ar AS vehicle, vc.active AS vehicle_active,
+       vc.reward_points, n.name_ar AS nationality, n.active AS nationality_active
+     FROM vehicle_nationality_rates r JOIN vehicle_classes vc ON vc.id = r.vehicle_class_id JOIN nationalities n ON n.id = r.nationality_id
+     ORDER BY vc.name_ar, n.name_ar`));
+}));
+adminRouter.post('/vehicle-rates', h(async (req, res) => {
+  const b = z.object({ vehicle_class_id: z.string().uuid(), nationality_id: z.string().uuid(), cash_minor: cashMinor, active: z.boolean().default(true) }).parse(req.body);
+  res.status(201).json(await tx(async (c) => {
+    const vc = await one(c, `SELECT 1 FROM vehicle_classes WHERE id = $1 AND member_type = 'driver'`, [b.vehicle_class_id]);
+    const nat = await one(c, `SELECT 1 FROM nationalities WHERE id = $1`, [b.nationality_id]);
+    if (!vc || !nat) throw new DomainError('VALIDATION_FAILED', 'Unknown vehicle or nationality');
+    const r = await one(c,
+      `INSERT INTO vehicle_nationality_rates (vehicle_class_id, nationality_id, cash_minor, active) VALUES ($1,$2,$3,$4)
+       RETURNING id, vehicle_class_id, nationality_id, cash_minor, active`, [b.vehicle_class_id, b.nationality_id, b.cash_minor, b.active]);
+    await snapshotRules(c, auth(req).userId);
+    await audit(c, actorOf(req), 'vehicle_rate.create', 'vehicle_rate', r.id, b);
+    return r;
+  }));
+}));
+/** The pair itself is fixed; only its amount and whether it is offered can change. */
+adminRouter.patch('/vehicle-rates/:id', h(async (req, res) => {
+  const b = z.object({ cash_minor: cashMinor.optional(), active: z.boolean().optional() }).strict().parse(req.body);
+  const id = uuidParam(req);
+  res.json(await tx(async (c) => {
+    const before = await one(c, `SELECT id, cash_minor, active FROM vehicle_nationality_rates WHERE id = $1 FOR UPDATE`, [id]);
+    if (!before) throw new DomainError('NOT_FOUND');
+    const r = await one(c,
+      `UPDATE vehicle_nationality_rates SET cash_minor = COALESCE($2, cash_minor), active = COALESCE($3, active) WHERE id = $1 RETURNING id, cash_minor, active`,
+      [id, b.cash_minor ?? null, b.active ?? null]);
+    await snapshotRules(c, auth(req).userId);
+    await audit(c, actorOf(req), 'vehicle_rate.update', 'vehicle_rate', id, { before, after: r });
+    return r;
+  }));
 }));
 
 // ───────── Catalog (FR-12, BR-6) ─────────
@@ -356,9 +425,10 @@ for (const [path, action] of [['approve', 'approve'], ['paid', 'pay'], ['reject'
   adminRouter.post(`/withdrawals/:id/${path}`, h(async (req, res) => {
     const b = z.object({
       reason: z.string().trim().max(500).optional(),
+      bank_reference: z.string().trim().max(100).optional(),
     }).parse(req.body ?? {});
     const r = await tx((c) => transitionWithdrawal(c, {
-      id: uuidParam(req), action, actor: actorOf(req), reason: b.reason,
+      id: uuidParam(req), action, actor: actorOf(req), reason: b.reason, bankReference: b.bank_reference,
     }));
     emitRealtime(r.realtime);
     res.json(r.withdrawal);
@@ -371,9 +441,11 @@ adminRouter.get('/flagged-events', h(async (req, res) => {
   res.json(await many(pool,
     `SELECT f.id, f.client_event_id, f.type, f.reason_code, f.reason_detail, f.occurred_at, f.status, f.resolution_note,
        f.resolved_at, f.created_at, f.payload->'payload' AS payload, s.name AS scanner_name, d.name AS device_name,
-       dr.name AS driver_name, f.driver_id
+       dr.name AS driver_name, f.driver_id, vc.name_ar AS vehicle, n.name_ar AS nationality
      FROM flagged_events f LEFT JOIN users s ON s.id = f.scanner_id LEFT JOIN scanner_devices d ON d.id = f.device_id
-     LEFT JOIN users dr ON dr.id = f.driver_id WHERE f.status = $1 ORDER BY f.created_at DESC LIMIT 200`, [q.status]));
+     LEFT JOIN users dr ON dr.id = f.driver_id
+     LEFT JOIN vehicle_classes vc ON vc.id::text = f.payload->'payload'->>'vehicle_class_id' AND vc.member_type = 'driver'
+     LEFT JOIN nationalities n ON n.id::text = f.payload->'payload'->>'nationality_id' WHERE f.status = $1 ORDER BY f.created_at DESC LIMIT 200`, [q.status]));
 }));
 adminRouter.post('/flagged-events/:id/resolve', h(async (req, res) => {
   const b = z.object({
@@ -445,8 +517,7 @@ adminRouter.get('/visits', h(async (req, res) => {
   }).parse(req.query);
   res.json(await many(pool,
     `SELECT v.id, v.occurred_at, v.outcome, v.points, v.cash_minor, v.source, v.evidence_key IS NOT NULL AS has_evidence,
-       d.name AS driver_name, s.name AS scanner_name, sd.name AS device_name
-     FROM visits v JOIN users d ON d.id = v.driver_id JOIN users s ON s.id = v.scanner_id
+       d.name AS driver_name, s.name AS scanner_name, sd.name AS device_name, ${VISIT_NAMES} JOIN users d ON d.id = v.driver_id JOIN users s ON s.id = v.scanner_id
      LEFT JOIN scanner_devices sd ON sd.id = v.device_id
      WHERE ($1::uuid IS NULL OR v.driver_id = $1) AND ($2::uuid IS NULL OR v.scanner_id = $2)
      ORDER BY v.occurred_at DESC LIMIT $3`, [q.driver_id ?? null, q.scanner_id ?? null, q.limit]));

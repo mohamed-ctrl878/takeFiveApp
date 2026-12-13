@@ -5,7 +5,7 @@ import {
   errorText, fmtAsset, ApiError, compressImage, isCompanion, MEMBER_TYPE_AR, MEMBER_TYPES, type MemberType,
 } from '@tf/web-common';
 import { ArrowRight, Car, Check, Eye, Gift, IdCard, Image as ImageIcon, Scale, Smartphone, UserPlus, X } from 'lucide-react';
-import { api, isOwner } from '../lib';
+import { api, isOwner, latinNumber } from '../lib';
 
 export function Drivers() {
   const [params, setParams] = useSearchParams();
@@ -54,11 +54,11 @@ export function Drivers() {
       {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty /> : (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>الاسم</th><th>النوع</th><th>اللوحة</th><th>الفئة</th><th>الهاتف</th><th>الحالة</th><th>تاريخ التسجيل</th><th>إجراء</th></tr></thead>
+            <thead><tr><th>الاسم</th><th>النوع</th><th>اللوحة</th><th>الهاتف</th><th>الحالة</th><th>تاريخ التسجيل</th><th>إجراء</th></tr></thead>
             <tbody>
               {list.data.map((d: any) => (
                 <tr key={d.id}>
-                  <td><Link to={`/drivers/${d.id}`}>{d.name}</Link></td><td>{MEMBER_TYPE_AR[d.member_type as MemberType]}</td><td className="ltr">{d.plate ?? '—'}</td><td>{isCompanion(d.member_type) ? '—' : d.vehicle_class}</td>
+                  <td><Link to={`/drivers/${d.id}`}>{d.name}</Link></td><td>{MEMBER_TYPE_AR[d.member_type as MemberType]}</td><td className="ltr">{d.plate ?? '—'}</td>
                   <td className="ltr">{d.phone}</td><td><Badge status={d.verification_status} /></td><td>{fmtDateTime(d.created_at)}</td>
                   <td>
                     <div className="row" style={{ gap: '.35rem', flexWrap: 'nowrap' }}>
@@ -82,8 +82,7 @@ export function Drivers() {
 /** Register a driver or companion at the counter (documents checked in person). They then sign in with this phone number. */
 function NewDriver({ onClose }: { onClose: () => void }) {
   const nav = useNavigate();
-  const classes = useLoad(() => api.get('/v1/admin/vehicle-classes'));
-  const [f, setF] = useState({ phone: '', name: '', license_no: '', national_id: '', plate: '', vehicle_class_id: '', approve: true });
+  const [f, setF] = useState({ phone: '', name: '', license_no: '', national_id: '', plate: '', approve: true });
   const [type, setType] = useState<MemberType>('driver');
   const companion = isCompanion(type);
   const [photo, setPhoto] = useState<Blob | null>(null);
@@ -103,7 +102,6 @@ function NewDriver({ onClose }: { onClose: () => void }) {
     } catch (err) { setError(err); } finally { setBusy(false); }
   };
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
-  const active = (classes.data ?? []).filter((c: any) => c.active && c.member_type === 'driver');
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setError(undefined);
     try {
@@ -144,13 +142,6 @@ function NewDriver({ onClose }: { onClose: () => void }) {
         <Field label="رقم الرخصة"><input value={f.license_no} onChange={set('license_no')} required minLength={4} /></Field>
         <Field label="الرقم القومي (اختياري)"><input className="ltr" inputMode="numeric" value={f.national_id} onChange={set('national_id')} minLength={6} /></Field>
         <Field label="رقم اللوحة"><input value={f.plate} onChange={set('plate')} required minLength={2} /></Field>
-        <Field label="فئة المركبة">
-          <select value={f.vehicle_class_id} onChange={set('vehicle_class_id')} required>
-            <option value="">اختر الفئة</option>
-            {active.map((c: any) => <option key={c.id} value={c.id}>{c.name_ar}</option>)}
-          </select>
-        </Field>
-        {classes.data && !active.length && <p className="muted">لا توجد فئات مركبات بعد. أضفها أولاً من «الفئات والنقاط».</p>}
         </>}
         <label className="row" style={{ gap: '.5rem', marginTop: '.4rem' }}>
           <input type="checkbox" checked={f.approve} onChange={(e) => setF({ ...f, approve: e.target.checked })} style={{ width: 'auto' }} />
@@ -159,7 +150,7 @@ function NewDriver({ onClose }: { onClose: () => void }) {
         <ErrorBox error={error} />
         <div className="actions">
           <button type="button" className="btn secondary" onClick={onClose}>إلغاء</button>
-          <button className="btn brand" disabled={busy || (companion ? !photo : !f.vehicle_class_id)}>حفظ</button>
+          <button className="btn brand" disabled={busy || (companion && !photo)}>حفظ</button>
         </div>
       </form>
     </div>
@@ -193,7 +184,6 @@ export function DriverDetail() {
             <dt>رقم الرخصة</dt><dd className="ltr">{x.license_no}</dd>
             <dt>الرقم القومي</dt><dd className="ltr">{x.national_id ?? '—'}</dd>
             <dt>اللوحة</dt><dd className="ltr">{x.plate}</dd>
-            <dt>فئة المركبة</dt><dd>{x.vehicle_class}</dd>
             </>}
             <dt>تاريخ التسجيل</dt><dd>{fmtDateTime(x.created_at)}</dd>
             {x.reject_reason && <><dt>سبب الرفض</dt><dd>{x.reject_reason}</dd></>}
@@ -240,7 +230,7 @@ export function DriverDetail() {
         <div className="card-head"><h2><Car {...ic} />آخر الزيارات</h2></div>
         {!x.recent_visits.length ? <Empty /> : (
           <ul className="list">{x.recent_visits.map((v: any) => (
-            <li key={v.id}><span className="grow">{fmtDateTime(v.occurred_at)} · {outcomeText(v.outcome)}{v.source !== 'online' ? ` · ${v.source === 'offline' ? 'بدون إنترنت' : 'إداري'}` : ''}</span>
+            <li key={v.id}><span className="grow">{fmtDateTime(v.occurred_at)} · {outcomeText(v.outcome)}{v.vehicle ? ` · ${v.vehicle}` : ''}{v.nationality ? ` · ${v.nationality}` : ''}{v.source !== 'online' ? ` · ${v.source === 'offline' ? 'بدون إنترنت' : 'إداري'}` : ''}</span>
               <span>{fmtPoints(v.points)}{v.cash_minor ? ` + ${fmtMoney(v.cash_minor)}` : ''}</span></li>
           ))}</ul>
         )}
@@ -249,9 +239,6 @@ export function DriverDetail() {
     </div>
   );
 }
-
-/** Arabic keyboards type ٠-٩ and ٫ */
-const latinNumber = (s: string) => s.trim().replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace('٫', '.');
 
 /** Owner and admins: give points (or cash, drivers only). Add-only; audited as giver, recipient, asset and amount. */
 function Grant({ id, name, typeAr, pointsOnly, onDone }: { id: string; name: string; typeAr: string; pointsOnly: boolean; onDone: () => void }) {

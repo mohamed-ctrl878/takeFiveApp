@@ -26,6 +26,7 @@ const eventSchema = z.object({
   payload: z.object({
     outcome: z.enum(['NONE', 'POINTS', 'POINTS_AND_CASH']).optional(),
     vehicle_class_id: z.string().uuid().optional(),
+    nationality_id: z.string().uuid().optional(),
     items: z.array(z.object({ item_id: z.string().uuid(), qty: z.number().int().min(1).max(100) })).max(50).optional(),
     pay_asset: z.enum(['POINTS', 'EGP']).optional(),
     evidence_key: z.string().max(200).optional(),

@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { ArrowRight, Camera, Car, Flag, IdCard, Image as ImageIcon, Send, ShieldCheck } from 'lucide-react';
-import { ApiError, compressImage, ErrorBox, Field, ic, isCompanion, MEMBER_TYPE_AR, MEMBER_TYPES, Notice, useLoad, type MemberType } from '@tf/web-common';
+import { ApiError, compressImage, ErrorBox, Field, ic, isCompanion, MEMBER_TYPE_AR, MEMBER_TYPES, Notice, type MemberType } from '@tf/web-common';
 import { api, keystore, type Me } from '../lib';
 
 const TYPE_UI: Record<MemberType, { icon: typeof Car; hint: string }> = {
-  driver: { icon: Car, hint: 'بيانات الرخصة والمركبة' },
+  driver: { icon: Car, hint: 'بيانات الرخصة ورقم اللوحة' },
   photographer: { icon: Camera, hint: 'الاسم وصورة البطاقة فقط' },
   security: { icon: ShieldCheck, hint: 'الاسم وصورة البطاقة فقط' },
   trip_leader: { icon: Flag, hint: 'الاسم وصورة البطاقة فقط' },
@@ -14,8 +14,7 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
   const [type, setType] = useState<MemberType | null>(null);
   const companion = isCompanion(type);
   const doc = companion ? 'البطاقة' : 'الرخصة';
-  const classes = useLoad(() => api.get<{ id: string; name_ar: string }[]>('/v1/driver/vehicle-classes'));
-  const [f, setF] = useState({ name: me.name ?? '', license_no: '', national_id: '', plate: me.plate ?? '', vehicle_class_id: '' });
+  const [f, setF] = useState({ name: me.name ?? '', license_no: '', national_id: '', plate: me.plate ?? '' });
   const [photo, setPhoto] = useState<Blob | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -33,7 +32,7 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
   };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
 
   // The photo belongs to one document (license or ID card): changing the type starts it over.
   const choose = (t: MemberType | null) => {
@@ -56,7 +55,7 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
         imageKey = u.key;
       }
       await api.post('/v1/driver/register', companion ? { member_type: type, name: f.name, id_image_key: imageKey } : {
-        member_type: 'driver', name: f.name, license_no: f.license_no, plate: f.plate, vehicle_class_id: f.vehicle_class_id,
+        member_type: 'driver', name: f.name, license_no: f.license_no, plate: f.plate,
         ...(f.national_id ? { national_id: f.national_id } : {}), ...(imageKey ? { license_image_key: imageKey } : {}),
       });
       // The phone's public key is registered with the profile and activated on approval.
@@ -104,12 +103,6 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
       <Field label="رقم رخصة القيادة"><input value={f.license_no} onChange={set('license_no')} required minLength={4} /></Field>
       <Field label="الرقم القومي" hint="اختياري"><input inputMode="numeric" value={f.national_id} onChange={set('national_id')} /></Field>
       <Field label="رقم لوحة المركبة"><input value={f.plate} onChange={set('plate')} required /></Field>
-      <Field label="فئة المركبة">
-        <select value={f.vehicle_class_id} onChange={set('vehicle_class_id')} required>
-          <option value="">اختر…</option>
-          {classes.data?.map((c) => <option key={c.id} value={c.id}>{c.name_ar}</option>)}
-        </select>
-      </Field>
       </>}
       <div className="field">
         <span className="field-label">صورة {doc}{companion ? ' (مطلوبة)' : ''}</span>
@@ -129,7 +122,7 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
           </label>
         </div>
       </div>
-      <ErrorBox error={error ?? (companion ? undefined : classes.error)} />
+      <ErrorBox error={error} />
       <button className="btn brand block" disabled={busy || preparing || (companion && !photo)}><Send {...ic} />{busy ? 'جارٍ الإرسال…' : 'إرسال للمراجعة'}</button>
     </form>
   );

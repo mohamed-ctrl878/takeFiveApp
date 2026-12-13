@@ -6,6 +6,7 @@ import { objectExists } from '../lib/storage.js';
 import { ensureDriverWallets } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser } from './notify.js';
+import { rewardOptions } from './reward-table.js';
 import { getRest } from './settings.js';
 
 export interface DriverInput {
@@ -14,7 +15,6 @@ export interface DriverInput {
   licenseNo: string;
   nationalId?: string;
   plate: string;
-  vehicleClassId: string;
   licenseImageKey?: string;
 }
 /** Companions need only a name and an ID-card photo (the phone is verified by OTP). */
@@ -37,12 +37,10 @@ export async function registerDriver(c: Db, userId: string, input: RegisterInput
   }
   let vals: unknown[];
   if (input.memberType === 'driver') {
-    const vc = await one(c, `SELECT id FROM vehicle_classes WHERE id = $1 AND active AND member_type = 'driver'`, [input.vehicleClassId]);
-    if (!vc) throw new DomainError('VALIDATION_FAILED', 'Unknown vehicle class');
     vals = [
       userId, encryptField(input.licenseNo), lookupHash(input.licenseNo),
       input.nationalId ? encryptField(input.nationalId) : null, input.nationalId ? lookupHash(input.nationalId) : null,
-      input.licenseImageKey ?? null, normPlate(input.plate), input.vehicleClassId, 'driver', null,
+      input.licenseImageKey ?? null, normPlate(input.plate), null, 'driver', null, // the cashier picks the vehicle on each visit
     ];
   } else {
     if (!/^id-card\/[0-9-]+\/[A-Za-z0-9_-]+\.(jpg|png|webp)$/.test(input.idImageKey) || !(await objectExists(input.idImageKey))) {
@@ -227,9 +225,9 @@ export async function consumeNonce(c: Db, p: QrPayload, purpose: 'REWARD' | 'PUR
 export async function driverCard(c: Db, driverId: string) {
   const { settings } = await getRest(c);
   const d = await one(c,
-    `SELECT u.id, u.name, p.member_type, p.plate, p.vehicle_class_id, vc.code AS vc_code, vc.name_ar AS vc_name_ar,
-            vc.reward_points, vc.reward_cash_minor
-     FROM users u JOIN driver_profiles p ON p.user_id = u.id JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id
+    `SELECT u.id, u.name, p.member_type, p.plate, vc.reward_points
+     FROM users u JOIN driver_profiles p ON p.user_id = u.id
+     LEFT JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id AND p.member_type <> 'driver'
      WHERE u.id = $1`, [driverId]);
   if (!d) throw new DomainError('NOT_FOUND', 'Driver not found');
   const last = await one(c,
@@ -241,7 +239,9 @@ export async function driverCard(c: Db, driverId: string) {
     name: d.name,
     member_type: d.member_type as MemberType,
     plate: d.plate,
-    vehicle_class: { id: d.vehicle_class_id, code: d.vc_code, name_ar: d.vc_name_ar, reward_points: d.reward_points, reward_cash_minor: d.reward_cash_minor },
+    /** Companions: their fixed points. Drivers: the vehicles, nationalities and prices the cashier picks from. */
+    companion_points: (d.reward_points ?? null) as number | null,
+    options: d.member_type === 'driver' ? await rewardOptions(c) : null,
     cooldown: { active: nextEligible !== null && nextEligible > new Date(), next_eligible_at: nextEligible && nextEligible > new Date() ? nextEligible.toISOString() : null },
     balance: {
       points: bal.find((b) => b.code === 'POINTS')?.balance ?? 0,

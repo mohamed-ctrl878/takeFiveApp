@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { tx } from '../src/db.js';
 import { runAnomalyDetection } from '../src/worker/anomaly.js';
 import { cleanup, expireOrders, processOutbox, rebuildDailySummary, runReconciliation, setPushSender } from '../src/worker/jobs.js';
-import { api, bearer, makeAdmin, makeDriver, makeItem, makeScanner, makeVehicleClass, otp, owner, resetDb, uuid } from './helpers.js';
+import { api, bearer, makeAdmin, makeDriver, makeItem, makeScanner, makeVehicleClass, otp, owner, resetDb, trip, uuid } from './helpers.js';
 
 describe('worker jobs', () => {
   beforeEach(() => resetDb({ cooldownMinutes: 0, minWithdrawalMinor: 100 }));
@@ -30,7 +30,7 @@ describe('worker jobs', () => {
     const s = await makeScanner(admin.token);
     const d = await makeDriver(admin.token, vc);
     const item = await makeItem(admin.token, 5, null);
-    await api().post('/v1/scanner/rewards').set(bearer(s.token)).send({ client_event_id: uuid(), qr: await d.qr(), outcome: 'POINTS' });
+    await api().post('/v1/scanner/rewards').set(bearer(s.token)).send({ client_event_id: uuid(), qr: await d.qr(), outcome: 'POINTS', ...trip() });
     const o = await api().post('/v1/scanner/orders').set(bearer(s.token))
       .send({ client_event_id: uuid(), qr: await d.qr(), pay_asset: 'POINTS', items: [{ item_id: item, qty: 1 }] });
     await owner.query(`UPDATE orders SET expires_at = now() - interval '1 second'`);
@@ -46,8 +46,8 @@ describe('worker jobs', () => {
     const drivers = await Promise.all(Array.from({ length: 4 }, () => makeDriver(admin.token, vc)));
     for (let i = 0; i < 20; i++) {
       const d = drivers[i % 4]!;
-      await api().post('/v1/scanner/rewards').set(bearer(honest.token)).send({ client_event_id: uuid(), qr: await d.qr(), outcome: 'POINTS' });
-      await api().post('/v1/scanner/rewards').set(bearer(shady.token)).send({ client_event_id: uuid(), qr: await d.qr(), outcome: 'POINTS_AND_CASH' });
+      await api().post('/v1/scanner/rewards').set(bearer(honest.token)).send({ client_event_id: uuid(), qr: await d.qr(), outcome: 'POINTS', ...trip() });
+      await api().post('/v1/scanner/rewards').set(bearer(shady.token)).send({ client_event_id: uuid(), qr: await d.qr(), outcome: 'POINTS_AND_CASH', ...trip() });
     }
     // cooldown-edge pattern for driver 0 (cooldown is 0 here, so any short gap qualifies)
     const w = await api().post('/v1/driver/withdrawals').set(bearer(drivers[0]!.token)).set('Idempotency-Key', uuid())
@@ -70,7 +70,7 @@ describe('worker jobs', () => {
     const vc = await makeVehicleClass(admin.token, 30, 8000);
     const s = await makeScanner(admin.token);
     const d = await makeDriver(admin.token, vc);
-    await api().post('/v1/scanner/rewards').set(bearer(s.token)).send({ client_event_id: uuid(), qr: await d.qr(), outcome: 'POINTS_AND_CASH' });
+    await api().post('/v1/scanner/rewards').set(bearer(s.token)).send({ client_event_id: uuid(), qr: await d.qr(), outcome: 'POINTS_AND_CASH', ...trip() });
     expect(await tx((c) => runReconciliation(c))).toEqual([]);
     await tx((c) => rebuildDailySummary(c));
     const sum = (await owner.query(`SELECT issued_points, issued_cash_minor, visits FROM daily_summary ORDER BY day DESC LIMIT 1`)).rows[0];

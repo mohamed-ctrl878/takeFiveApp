@@ -19,11 +19,6 @@ export const driverRouter = Router();
 const onboarding = requireAuth(['driver'], { allowPendingDriver: true });
 const active = requireAuth(['driver']);
 
-/** Public: vehicle classes for the registration form. */
-driverRouter.get('/vehicle-classes', h(async (_req, res) => {
-  res.json(await many(pool, `SELECT id, code, name_ar, name_en FROM vehicle_classes WHERE active AND member_type = 'driver' ORDER BY code`));
-}));
-
 driverRouter.get('/server-time', (_req, res) => { res.json({ server_time: new Date().toISOString() }); });
 
 /** Apps installed before companions existed send no member_type: they register drivers. */
@@ -36,7 +31,6 @@ const registerBody = z.preprocess(
       license_no: z.string().trim().min(4).max(40),
       national_id: z.string().trim().min(6).max(30).optional(),
       plate: z.string().trim().min(2).max(20),
-      vehicle_class_id: z.string().uuid(),
       license_image_key: z.string().max(200).optional(),
     }),
     z.object({
@@ -50,7 +44,7 @@ driverRouter.post('/register', onboarding, h(async (req, res) => {
   const b = registerBody.parse(req.body);
   await tx((c) => registerDriver(c, auth(req).userId, b.member_type === 'driver' ? {
     memberType: 'driver', name: b.name, licenseNo: b.license_no, nationalId: b.national_id, plate: b.plate,
-    vehicleClassId: b.vehicle_class_id, licenseImageKey: b.license_image_key,
+    licenseImageKey: b.license_image_key,
   } : { memberType: b.member_type, name: b.name, idImageKey: b.id_image_key }, actorOf(req)));
   res.status(201).json({ verification_status: 'pending' });
 }));
@@ -89,9 +83,8 @@ driverRouter.post('/devices', onboarding, h(async (req, res) => {
 driverRouter.get('/me', onboarding, h(async (req, res) => {
   const a = auth(req);
   const me = await one(pool,
-    `SELECT u.id, u.name, u.phone, u.status, p.member_type, p.plate, p.verification_status, p.reject_reason, p.vehicle_class_id,
-            vc.name_ar AS vehicle_class_name
-     FROM users u LEFT JOIN driver_profiles p ON p.user_id = u.id LEFT JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id
+    `SELECT u.id, u.name, u.phone, u.status, p.member_type, p.plate, p.verification_status, p.reject_reason
+     FROM users u LEFT JOIN driver_profiles p ON p.user_id = u.id
      WHERE u.id = $1`, [a.userId]);
   const devices = await many(pool, `SELECT id, kid, status, registered_at FROM driver_devices WHERE user_id = $1 ORDER BY registered_at DESC`, [a.userId]);
   const { name } = await tx((c) => getRest(c));

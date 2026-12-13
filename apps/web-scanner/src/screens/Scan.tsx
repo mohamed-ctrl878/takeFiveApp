@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Car, CircleSlash, CloudOff, IdCard, ShoppingCart, User, Users, X } from 'lucide-react';
+import { Car, CircleSlash, CloudOff, IdCard, ShoppingCart, User, X } from 'lucide-react';
 import { ErrorBox, errorText, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
-import { reward, scan, type DriverCard } from '../lib/actions';
+import { reward, scan, type DriverCard, type Trip } from '../lib/actions';
 import { getSnapshot } from '../lib/db';
 import { api } from '../lib/session';
 import { Camera } from './Camera';
 import { Sell } from './Sell';
+import { TripReward } from './TripReward';
 
 type Result = { kind: 'ok' | 'queued'; text: string } | null;
 
@@ -27,7 +28,7 @@ export function ScanScreen({ locked }: { locked: boolean }) {
     try { setCard(await scan(qr)); } catch (e) { setError(e); } finally { setBusy(false); }
   };
 
-  const doReward = async (outcome: 'NONE' | 'POINTS' | 'POINTS_AND_CASH') => {
+  const doReward = async (outcome: 'NONE' | 'POINTS' | 'POINTS_AND_CASH', trip: Trip = {}) => {
     if (!card) return;
     setBusy(true); setError(undefined);
     try {
@@ -40,7 +41,7 @@ export function ScanScreen({ locked }: { locked: boolean }) {
           evidenceKey = u.key;
         }
       }
-      const r = await reward(card, outcome, evidenceKey);
+      const r = await reward(card, outcome, trip, evidenceKey);
       const what = outcome === 'NONE' ? 'تم تسجيل الزيارة بدون مكافأة'
         : `تم منح ${fmtPoints(r.granted.points)}${r.granted.cash_minor ? ` + ${fmtMoney(r.granted.cash_minor)}` : ''}`;
       setResult({ kind: r.queued ? 'queued' : 'ok', text: r.queued ? `${what} (محفوظة، ستُرفع عند عودة الإنترنت)` : what });
@@ -49,7 +50,7 @@ export function ScanScreen({ locked }: { locked: boolean }) {
   };
 
   const companion = isCompanion(card?.member_type);
-  const noPoints = companion && !card?.vehicle_class.reward_points;
+  const noPoints = companion && !card?.companion_points;
 
   if (selling && card) return <Sell card={card} onDone={(text, queued) => { setSelling(false); setCard(null); if (text) setResult({ kind: queued ? 'queued' : 'ok', text }); }} />;
 
@@ -77,7 +78,7 @@ export function ScanScreen({ locked }: { locked: boolean }) {
               <div className="row">
                 <span style={{ width: 44, height: 44, borderRadius: 14, background: 'rgba(255,255,255,.15)', display: 'grid', placeItems: 'center' }}>{companion ? <IdCard {...ic} /> : <Car {...ic} />}</span>
                 <div><div style={{ fontWeight: 800, fontSize: '1.15rem' }}>{card.name}</div>
-                  <div className="k">{companion ? MEMBER_TYPE_AR[card.member_type] : <><span className="ltr">{card.plate}</span> · {card.vehicle_class.name_ar}</>}</div></div>
+                  <div className="k">{companion ? MEMBER_TYPE_AR[card.member_type] : <span className="ltr">{card.plate}</span>}</div></div>
               </div>
               {card.offline && <span className="chip red"><CloudOff {...ic} />بدون إنترنت</span>}
             </div>
@@ -90,19 +91,14 @@ export function ScanScreen({ locked }: { locked: boolean }) {
             <Notice kind="warn">حصل على مكافأة مؤخراً. متاح مرة أخرى الساعة <b>{fmtTime(card.cooldown.next_eligible_at!)}</b></Notice>
           ) : (
             <>
-              <div className="muted small" style={{ fontWeight: 700 }}>المكافأة</div>
-              {noPoints ? <Notice kind="warn">لم تحدد الإدارة نقاط «{MEMBER_TYPE_AR[card.member_type]}» بعد.</Notice> : <button className="btn huge" disabled={busy} onClick={() => doReward('POINTS')}>
-                <User {...ic} />{companion ? 'منح نقاط الطعام' : 'السائق وحده'} ({fmtPoints(card.vehicle_class.reward_points)})
+              {card.options ? (
+                <TripReward options={card.options} busy={busy} onGive={doReward} photo={needPhoto && (
+                  <label className="field"><span className="field-label">صورة لوحة المركبة (مطلوبة للنقدي)</span>
+                    <input type="file" accept="image/*" capture="environment" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} /></label>
+                )} />
+              ) : noPoints ? <Notice kind="warn">لم تحدد الإدارة نقاط «{MEMBER_TYPE_AR[card.member_type]}» بعد.</Notice> : <button className="btn huge" disabled={busy} onClick={() => doReward('POINTS')}>
+                <User {...ic} />منح نقاط الطعام ({fmtPoints(card.companion_points ?? 0)})
               </button>}
-              {needPhoto && !companion && (
-                <label className="field"><span className="field-label">صورة لوحة المركبة (مطلوبة للنقدي)</span>
-                  <input type="file" accept="image/*" capture="environment" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} /></label>
-              )}
-              {!companion && card.vehicle_class.reward_cash_minor > 0 && (
-                <button className="btn huge brand" disabled={busy} onClick={() => doReward('POINTS_AND_CASH')}>
-                  <Users {...ic} />معه ركاب ({fmtPoints(card.vehicle_class.reward_points)} + {fmtMoney(card.vehicle_class.reward_cash_minor)})
-                </button>
-              )}
               <button className="btn ghost block" disabled={busy} onClick={() => doReward('NONE')}><CircleSlash {...ic} />تسجيل زيارة بدون مكافأة</button>
             </>
           )}

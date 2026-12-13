@@ -78,7 +78,7 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
       </div>
       <div className="card tight row">
         <span className="li-ic" style={{ width: 38, height: 38, borderRadius: 11, display: 'grid', placeItems: 'center', background: 'var(--navy-soft)', color: 'var(--navy)' }}>{companion ? <IdCard {...ic} /> : <Car {...ic} />}</span>
-        <div className="grow"><b>{me.name}</b><div className="muted small">{companion ? MEMBER_TYPE_AR[me.member_type!] : <><span className="ltr">{me.plate}</span> · {me.vehicle_class_name}</>}</div></div>
+        <div className="grow"><b>{me.name}</b><div className="muted small">{companion ? MEMBER_TYPE_AR[me.member_type!] : <span className="ltr">{me.plate}</span>}</div></div>
       </div>
       {order && <ConfirmOrder order={order} deviceKey={deviceKey} onClose={(paid) => { setOrder(null); if (paid) flash('تم الدفع بنجاح'); }} />}
     </div>

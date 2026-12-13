@@ -14,7 +14,7 @@ interface Entry {
   actor_name: string | null; actor_role: string | null; diff: Record<string, any>;
   target: { id: string; name: string | null; role: string; type: MemberType | null } | null;
   about: {
-    cashier?: string; device?: string; kid?: string; item?: string; vehicle_class?: string; staff?: string[];
+    cashier?: string; device?: string; kid?: string; item?: string; vehicle_class?: string; nationality?: string; bank_reference?: string; staff?: string[];
     asset?: Asset; amount?: number; method?: string; reference?: string; items?: { name: string; qty: number }[];
     rule?: string; flag_type?: string; flag_reason?: string; flag_outcome?: string; flag_asset?: string;
   };
@@ -24,7 +24,8 @@ type Row = [label: string, value: ReactNode] | false | '' | 0 | null | undefined
 const ACTION_AR: Record<string, string> = {
   'auth.mfa_enabled': 'فعّل المصادقة الثنائية', 'auth.otp_login': 'دخل التطبيق برمز تحقق', 'auth.staff_login': 'سجّل الدخول',
   'setup.owner_created': 'أنشأ حساب المالك', 'auth.reset_login': 'أعاد ضبط الدخول لحساب',
-  'catalog_item.create': 'أضاف صنفاً', 'catalog_item.update': 'عدّل صنفاً', 'vehicle_class.create': 'أضاف فئة', 'vehicle_class.update': 'عدّل فئة',
+  'catalog_item.create': 'أضاف صنفاً', 'catalog_item.update': 'عدّل صنفاً', 'vehicle_class.create': 'أضاف مركبة', 'vehicle_class.update': 'عدّل نقاط أو بيانات',
+  'nationality.create': 'أضاف جنسية', 'nationality.update': 'عدّل جنسية', 'vehicle_rate.create': 'حدّد سعر رحلة', 'vehicle_rate.update': 'عدّل سعر رحلة',
   'driver.pii_read': 'اطّلع على بيانات', 'driver.register': 'أرسل طلب تسجيل', 'driver.register_by_staff': 'سجّل من الإدارة', 'driver.resubmit': 'أعاد إرسال بيانات التسجيل',
   'driver.approve': 'قبل حساب', 'driver.reject': 'رفض حساب', 'driver.suspend': 'أوقف حساب', 'driver.reinstate': 'أعاد تفعيل حساب',
   'driver_device.register': 'سجّل هاتفاً جديداً', 'driver_device.first_activate': 'فعّل أول هاتف له', 'driver_device.approve': 'وافق على هاتف', 'driver_device.revoke': 'ألغى هاتف',
@@ -39,12 +40,12 @@ const ACTION_AR: Record<string, string> = {
 };
 const ENTITY_AR: Record<string, string> = {
   visit: 'الزيارات', order: 'المبيعات', withdrawal: 'السحوبات', driver: 'السائقون والمرافقون', driver_device: 'الهواتف', user: 'الموظفون والدخول',
-  scanner_device: 'أجهزة الكاشير', catalog_item: 'الأصناف', vehicle_class: 'الفئات والنقاط', flagged_event: 'العمليات المُحالة', rest_settings: 'الإعدادات', anomaly_alert: 'التنبيهات',
+  scanner_device: 'أجهزة الكاشير', catalog_item: 'الأصناف', vehicle_class: 'المركبات والنقاط', nationality: 'الجنسيات', vehicle_rate: 'أسعار الرحلات', flagged_event: 'العمليات المُحالة', rest_settings: 'الإعدادات', anomaly_alert: 'التنبيهات',
 };
 const SOURCE_AR: Record<string, string> = { online: 'مباشر', offline: 'بدون إنترنت', admin: 'إداري' };
 const FIELD_AR: Record<string, string> = {
   name_ar: 'الاسم', name_en: 'الاسم بالإنجليزية', code: 'الرمز', category: 'القسم', price_points: 'السعر بالنقاط', price_cash_minor: 'السعر نقداً',
-  reward_points: 'نقاط الحضور', reward_cash_minor: 'النقدي مع الركاب', active: 'متاح',
+  reward_points: 'نقاط الحضور', reward_cash_minor: 'النقدي مع الركاب', cash_minor: 'المبلغ للرحلة', active: 'متاح',
 };
 
 /** A single value as text. Never prints raw objects. */
@@ -100,6 +101,8 @@ function rowsFor(e: Entry): Row[] {
   const amount: Row = b.amount != null && b.asset && [b.asset === 'EGP' ? 'المبلغ' : 'النقاط', fmtAsset(b.amount, b.asset)];
   const method: Row = b.method && ['الطريقة', METHODS[b.method] ?? b.method];
   const reference: Row = b.reference && ['المرجع', ltr(b.reference)];
+  const bankReference: Row = b.bank_reference && ['رقم عملية التحويل', ltr(b.bank_reference)];
+  const trip: Row[] = [b.vehicle_class && ['المركبة', b.vehicle_class], b.nationality && ['جنسية الركاب', b.nationality]];
   const transfer = (asset: Asset, n: number): Row[] => [['النوع', asset === 'EGP' ? 'رصيد مالي' : 'نقاط'], ['المقدار', fmtAsset(n, asset)]];
 
   switch (e.action) {
@@ -110,11 +113,11 @@ function rowsFor(e: Entry): Row[] {
     case 'withdrawal.request': case 'withdrawal.cancel':
       return [['من', target], ['إلى', 'الإدارة'], amount, method, reference, 'new_destination' in d && ['وجهة جديدة', d.new_destination ? 'نعم' : 'لا'], status];
     case 'withdrawal.approve': case 'withdrawal.pay': case 'withdrawal.reject':
-      return [['من', actor], ['إلى', target], amount, method, reference, status, reason];
+      return [['من', actor], ['إلى', target], amount, method, reference, e.action === 'withdrawal.pay' && bankReference, status, reason];
     case 'withdrawal.pii_read': return [['من اطّلع', actor], ['صاحب الطلب', target], amount, reference];
 
     case 'visit.record':
-      return [['من', cashier], ['إلى', target], ['النتيجة', outcomeText(d.outcome)], d.points > 0 && ['النقاط', fmtPoints(d.points)], d.cash_minor > 0 && ['النقدي', fmtMoney(d.cash_minor)],
+      return [['من', cashier], ['إلى', target], ['النتيجة', outcomeText(d.outcome)], ...trip, d.points > 0 && ['النقاط', fmtPoints(d.points)], d.cash_minor > 0 && ['النقدي', fmtMoney(d.cash_minor)],
         ['المصدر', SOURCE_AR[d.source] ?? '—'], d.skip_checks && ['اعتمدها', actor], device];
 
     case 'order.create': case 'order.cancel': case 'order.confirm': case 'order.offline': case 'order.decline': {
@@ -145,14 +148,18 @@ function rowsFor(e: Entry): Row[] {
 
     case 'catalog_item.create': case 'vehicle_class.create':
       return Object.keys(FIELD_AR).filter((k) => d[k] != null).map((k): Row => [FIELD_AR[k]!, text(k, d[k])]);
+    case 'nationality.create': return [['الجنسية', d.name_ar]];
+    case 'nationality.update': return [['الجنسية', b.nationality ?? '—'], ...changed(d)];
+    case 'vehicle_rate.create': return [...trip, ['المبلغ للرحلة', fmtMoney(d.cash_minor)]];
+    case 'vehicle_rate.update': return [...trip, ...changed(d)];
     case 'catalog_item.update': return [['الصنف', b.item ?? '—'], ...changed(d)];
-    case 'vehicle_class.update': return [['الفئة', b.vehicle_class ?? '—'], ...changed(d)];
+    case 'vehicle_class.update': return [['المركبة أو المرافق', b.vehicle_class ?? '—'], ...changed(d)];
     case 'settings.update': return changedSettings(d);
 
     case 'sync.flagged': case 'flagged.approve': case 'flagged.reject': case 'flagged.write_off':
       return [e.action !== 'sync.flagged' && ['من', actor], ['صاحب العملية', target], ['الكاشير', b.cashier ?? '—'],
         ['العملية', b.flag_type === 'PURCHASE' ? `شراء (${b.flag_asset === 'EGP' ? 'نقدي' : 'نقاط'})` : `مكافأة (${outcomeText(b.flag_outcome ?? 'POINTS')})`],
-        b.flag_reason && ['سبب الإحالة', reasonText(b.flag_reason)], d.note && ['ملاحظة', d.note], device];
+        ...trip, b.flag_reason && ['سبب الإحالة', reasonText(b.flag_reason)], d.note && ['ملاحظة', d.note], device];
     case 'alert.ack': case 'alert.dismiss': return [['من', actor], ['التنبيه', RULES[b.rule ?? ''] ?? b.rule ?? '—'], t && ['يخص', target], amount];
     default:
       return Object.entries(d).filter(([k, v]) => !k.endsWith('_id') && typeof v !== 'object').map(([k, v]): Row => [FIELD_AR[k] ?? k, text(k, v)]);

@@ -12,7 +12,7 @@ export function Activity() {
         <div className="card-head"><h2><Gift {...ic} />زياراتي الأخيرة</h2></div>
         {!a.data?.visits.length ? <Empty /> : (
           <ul className="list">{a.data.visits.map((v) => (
-            <li key={v.id}><div className="grow"><div className="li-title">{v.driver_name}</div><div className="li-sub">{outcomeText(v.outcome)} · {fmtDateTime(v.occurred_at)}{v.source === 'offline' ? ' · بدون إنترنت' : ''}</div></div>
+            <li key={v.id}><div className="grow"><div className="li-title">{v.driver_name}</div><div className="li-sub">{outcomeText(v.outcome)}{v.vehicle ? ` · ${v.vehicle}` : ''}{v.nationality ? ` · ${v.nationality}` : ''} · {fmtDateTime(v.occurred_at)}{v.source === 'offline' ? ' · بدون إنترنت' : ''}</div></div>
               <span className="amount pos">{fmtPoints(v.points)}{v.cash_minor ? ` + ${fmtMoney(v.cash_minor)}` : ''}</span></li>
           ))}</ul>
         )}

@@ -11,7 +11,8 @@ import { Dashboard } from './pages/Dashboard';
 import { Drivers, DriverDetail } from './pages/Drivers';
 import { Activity, Alerts, DeviceApprovals, Flagged, Withdrawals } from './pages/Queues';
 import { Audit } from './pages/Audit';
-import { Catalog, Settings, Staff, VehicleClasses } from './pages/Config';
+import { Catalog, Settings, Staff } from './pages/Config';
+import { Vehicles } from './pages/Vehicles';
 
 export function App() {
   const tokens = useSyncExternalStore(api.subscribe, () => api.tokens);
@@ -54,7 +55,7 @@ function Shell() {
         {link('/audit', 'سجل التدقيق', ScrollText)}
         <div className="group">الإعداد</div>
         {link('/catalog', 'الأصناف والأسعار', Package)}
-        {link('/vehicle-classes', 'الفئات والنقاط', Car)}
+        {link('/vehicle-classes', 'المركبات والجنسيات', Car)}
         {link('/staff', 'الموظفون والأجهزة', UserCog)}
         {link('/settings', 'الإعدادات', SettingsIcon)}
         <div className="user">
@@ -76,7 +77,7 @@ function Shell() {
           <Route path="/alerts" element={<Alerts />} />
           <Route path="/activity" element={<Activity />} />
           <Route path="/catalog" element={<Catalog />} />
-          <Route path="/vehicle-classes" element={<VehicleClasses />} />
+          <Route path="/vehicle-classes" element={<Vehicles />} />
           <Route path="/staff" element={<Staff />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/audit" element={<Audit />} />

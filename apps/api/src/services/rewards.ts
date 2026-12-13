@@ -3,6 +3,7 @@ import { one, type Db } from '../db.js';
 import { balances, lockDriverWallets, post } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
+import { tripRate } from './reward-table.js';
 import { getRest } from './settings.js';
 
 export interface GrantInput {
@@ -10,7 +11,10 @@ export interface GrantInput {
   scannerId: string;
   deviceId: string | null;
   outcome: RewardOutcome;
+  /** The vehicle the cashier picked (required for a driver's reward; companions use their fixed row). */
   vehicleClassId?: string;
+  /** The passengers' nationality: with the vehicle it decides the cash. */
+  nationalityId?: string;
   override?: Partial<RewardAmounts>;
   occurredAt: Date;
   clientEventId: string;
@@ -52,23 +56,36 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
 
   const { settings, timezone } = await getRest(c);
   const prof = await one(c,
-    `SELECT p.member_type, p.vehicle_class_id, vc.reward_points, vc.reward_cash_minor, vc.active
-     FROM driver_profiles p JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id WHERE p.user_id = $1`, [input.driverId]);
+    `SELECT member_type, vehicle_class_id FROM driver_profiles WHERE user_id = $1`, [input.driverId]);
   if (!prof) throw new DomainError('DRIVER_NOT_ACTIVE', 'Driver has no verified profile');
-  if (isCompanion(prof.member_type) && (input.outcome === 'POINTS_AND_CASH' || input.override?.cashMinor)) {
+  const companion = isCompanion(prof.member_type);
+  if (companion && (input.outcome === 'POINTS_AND_CASH' || input.override?.cashMinor)) {
     throw new DomainError('VALIDATION_FAILED', 'Companions earn points only', { field: 'outcome' });
   }
-  if (input.vehicleClassId && input.vehicleClassId !== prof.vehicle_class_id) {
-    throw new DomainError('VALIDATION_FAILED', 'Vehicle class does not match the verified driver profile');
+  const withCash = input.outcome === 'POINTS_AND_CASH';
+  const classId: string | null = companion ? prof.vehicle_class_id : input.vehicleClassId ?? null;
+  if (!classId && input.outcome !== 'NONE') throw new DomainError('VALIDATION_FAILED', 'Choose the vehicle', { field: 'vehicle_class_id' });
+  const vc = classId && await one(c,
+    `SELECT id, reward_points, reward_cash_minor, active FROM vehicle_classes WHERE id = $1 AND member_type = $2`, [classId, prof.member_type]);
+  if (classId && !vc) throw new DomainError('VALIDATION_FAILED', 'Unknown vehicle', { field: 'vehicle_class_id' });
+
+  let cash = 0;
+  if (withCash) {
+    const rate = input.nationalityId ? await tripRate(c, vc.id, input.nationalityId) : undefined;
+    if (rate && (rate.active || input.skipChecks)) cash = rate.cash_minor;
+    // Recorded offline before nationalities existed: only an admin can approve it, at the vehicle's old amount.
+    else if (!input.nationalityId && input.skipChecks && vc.reward_cash_minor > 0) cash = vc.reward_cash_minor;
+    else throw new DomainError('RATE_NOT_SET', 'No cash amount is set for this vehicle and nationality', { field: 'nationality_id' });
   }
+  const nationalityId = withCash ? input.nationalityId ?? null : null;
 
   await lockDriverWallets(c, [input.driverId]);
   const again = await existingVisit(c, input.clientEventId); // a concurrent retry may have won the lock
   if (again) return again;
 
-  const amounts = computeReward(
+  const amounts = !vc ? { points: 0, cashMinor: 0 } : computeReward(
     input.outcome,
-    { id: prof.vehicle_class_id, rewardPoints: prof.reward_points, rewardCashMinor: prof.reward_cash_minor, active: prof.active },
+    { id: vc.id, rewardPoints: vc.reward_points, rewardCashMinor: cash, active: vc.active || !!input.skipChecks },
     { override: input.override, overrideMaxPct: settings.rewardOverrideMaxPct },
   );
   const rewarding = amounts.points > 0 || amounts.cashMinor > 0;
@@ -101,21 +118,22 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
   }
 
   // Offline: note if the scanner applied an older reward table (doc 06 §7: server amounts win).
-  if (input.rulesVersion !== undefined) {
+  if (input.rulesVersion !== undefined && vc) {
     const rv = await one(c, `SELECT snapshot FROM rules_versions WHERE version = $1`, [input.rulesVersion]);
-    const old = rv?.snapshot?.[prof.vehicle_class_id];
-    if (old && (old.reward_points !== prof.reward_points || old.reward_cash_minor !== prof.reward_cash_minor)) {
-      meta.rules_version_mismatch = { scanner_version: input.rulesVersion, scanner_amounts: old };
+    const points = rv?.snapshot?.[vc.id]?.reward_points;
+    const oldCash = nationalityId ? rv?.snapshot?.rates?.[`${vc.id}:${nationalityId}`]?.cash_minor : undefined;
+    if ((points !== undefined && points !== vc.reward_points) || (oldCash !== undefined && oldCash !== cash)) {
+      meta.rules_version_mismatch = { scanner_version: input.rulesVersion, scanner_amounts: { reward_points: points, cash_minor: oldCash } };
     }
   }
 
   const visit = await one(c,
     `INSERT INTO visits (driver_id, scanner_id, device_id, vehicle_class_id, outcome, has_passengers, points, cash_minor,
-       rules_version, source, occurred_at, client_event_id, evidence_key)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-    [input.driverId, input.scannerId, input.deviceId, prof.vehicle_class_id, input.outcome, input.outcome === 'POINTS_AND_CASH',
+       rules_version, source, occurred_at, client_event_id, evidence_key, nationality_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+    [input.driverId, input.scannerId, input.deviceId, vc?.id ?? null, input.outcome, withCash,
      amounts.points, amounts.cashMinor, input.rulesVersion ?? null, input.source, input.occurredAt, input.clientEventId,
-     input.evidenceKey ?? null]);
+     input.evidenceKey ?? null, nationalityId]);
 
   let txnId: string | null = null;
   if (rewarding) {
