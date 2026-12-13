@@ -3,7 +3,7 @@ import { ArrowDownLeft, ArrowUpRight, Clock } from 'lucide-react';
 import { Empty, ErrorBox, fmtAsset, fmtDateTime, ic, kindText, Spinner, useLoad } from '@tf/web-common';
 import { api } from '../lib';
 
-interface Entry { id: number; asset: 'POINTS' | 'EGP'; amount: number; kind: string; occurred_at: string }
+interface Entry { id: number; asset: 'POINTS' | 'EGP'; amount: number; kind: string; source_type?: string | null; occurred_at: string }
 
 export function History() {
   const [items, setItems] = useState<Entry[]>([]);
@@ -26,7 +26,7 @@ export function History() {
           {items.map((e) => (
             <li key={e.id}>
               <span className={`li-ic ${e.amount > 0 ? 'pos' : 'neg'}`}>{e.amount > 0 ? <ArrowDownLeft {...ic} /> : <ArrowUpRight {...ic} />}</span>
-              <div className="grow"><div className="li-title">{kindText(e.kind)}</div><div className="li-sub">{fmtDateTime(e.occurred_at)}</div></div>
+              <div className="grow"><div className="li-title">{e.source_type === 'admin_grant' ? 'منحة من الإدارة' : kindText(e.kind)}</div><div className="li-sub">{fmtDateTime(e.occurred_at)}</div></div>
               <span className={`amount ${e.amount > 0 ? 'pos' : 'neg'}`}>{e.amount > 0 ? '+' : '−'}{fmtAsset(Math.abs(e.amount), e.asset)}</span>
             </li>
           ))}

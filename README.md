@@ -76,10 +76,13 @@ Owner account without the browser (headless servers): `pnpm create-owner --name 
 **Companions:** photographers, security and trip leaders sign up in the driver app by choosing their type, with a name and
 an ID-card photo only. They earn food points per visit (set under Classes and points, 0 until configured) and never cash.
 
+**Admin grants:** owner and admins can give points (or cash, drivers only) from a member's page; add-only, audited as giver,
+recipient, asset and amount. Deductions stay owner-only.
+
 ## Tests
 
 ```bash
-corepack pnpm@9.15.0 test   # 100 tests: domain, QR protocol, and API integration (needs the DB container)
+corepack pnpm@9.15.0 test   # 103 tests: domain, QR protocol, and API integration (needs the DB container)
 ```
 
 The API suite creates a throwaway `takefive_test` database. It covers every doc 06 §12 must-pass offline

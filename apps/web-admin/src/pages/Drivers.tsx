@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ActionButton, askConfirm, askText, Badge, Empty, ErrorBox, Field, ic, PageHead, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, toast, toMinor, useLoad, uuidv7,
-  errorText, ApiError, compressImage, isCompanion, MEMBER_TYPE_AR, MEMBER_TYPES, type MemberType,
+  errorText, fmtAsset, ApiError, compressImage, isCompanion, MEMBER_TYPE_AR, MEMBER_TYPES, type MemberType,
 } from '@tf/web-common';
-import { ArrowRight, Car, Check, Eye, IdCard, Image as ImageIcon, Scale, Smartphone, UserPlus, X } from 'lucide-react';
+import { ArrowRight, Car, Check, Eye, Gift, IdCard, Image as ImageIcon, Scale, Smartphone, UserPlus, X } from 'lucide-react';
 import { api, isOwner } from '../lib';
 
 export function Drivers() {
@@ -206,6 +206,7 @@ export function DriverDetail() {
           {image ? <img src={image} alt={imageTitle} style={{ maxWidth: '100%', borderRadius: 8 }} /> : <Empty>لم تُرفع صورة</Empty>}
         </div>
       </div>
+      {x.verification_status === 'approved' && <Grant id={x.id} name={x.name} typeAr={typeAr} pointsOnly={companion} onDone={d.reload} />}
       <div className="card stack">
         <div className="card-head"><h2><Scale {...ic} />القرار</h2></div>
         <Field label="السبب (اختياري هنا)" hint="مطلوب للرفض والإيقاف، ويظهر لصاحب الحساب عند الرفض. إن تركته فارغاً سيُطلب عند الرفض"><input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
@@ -249,10 +250,42 @@ export function DriverDetail() {
   );
 }
 
+/** Arabic keyboards type ٠-٩ and ٫ */
+const latinNumber = (s: string) => s.trim().replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace('٫', '.');
+
+/** Owner and admins: give points (or cash, drivers only). Add-only; audited as giver, recipient, asset and amount. */
+function Grant({ id, name, typeAr, pointsOnly, onDone }: { id: string; name: string; typeAr: string; pointsOnly: boolean; onDone: () => void }) {
+  const [asset, setAsset] = useState<'POINTS' | 'EGP'>('POINTS');
+  const [value, setValue] = useState('');
+  const [note, setNote] = useState('');
+  const [key, setKey] = useState(uuidv7); // renewed after each success, so a retry never pays twice but a new grant always counts
+  const v = latinNumber(value);
+  const valid = (asset === 'POINTS' ? /^\d{1,8}$/ : /^\d{1,6}(\.\d{1,2})?$/).test(v) && Number(v) > 0;
+  const amount = !valid ? 0 : asset === 'EGP' ? toMinor(v) : Number(v);
+  const what = fmtAsset(amount, asset);
+  return (
+    <div className="card">
+      <div className="card-head"><h2><Gift {...ic} />{pointsOnly ? 'منح نقاط' : 'منح نقاط أو رصيد مالي'}</h2></div>
+      <p className="muted small">تُضاف فوراً إلى حسابه ويصله إشعار، وتُسجَّل في سجل التدقيق باسمك.</p>
+      <div className="toolbar">
+        {!pointsOnly && <Field label="النوع"><select value={asset} onChange={(e) => setAsset(e.target.value as 'POINTS' | 'EGP')}><option value="POINTS">نقاط</option><option value="EGP">رصيد مالي (ج.م)</option></select></Field>}
+        <Field label={asset === 'POINTS' ? 'عدد النقاط' : 'المبلغ بالجنيه'}><input inputMode={asset === 'POINTS' ? 'numeric' : 'decimal'} value={value} onChange={(e) => setValue(e.target.value)} /></Field>
+        <Field label="ملاحظة (اختياري)"><input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} /></Field>
+        <ActionButton className="btn brand" disabled={!valid} confirm={`منح ${what} إلى ${name}؟`} confirmBody={`الممنوح: ${name} (${typeAr}) · ${asset === 'POINTS' ? 'نقاط' : 'رصيد مالي'}: ${what}`}
+          onClick={async () => {
+            await api.post(`/v1/admin/drivers/${id}/grants`, { asset, amount, note: note.trim() || undefined }, { 'Idempotency-Key': `${key}-${asset}-${amount}` });
+            toast(`تم منح ${what} إلى ${name}`); setKey(uuidv7()); setValue(''); setNote(''); onDone();
+          }}>منح</ActionButton>
+      </div>
+      {value !== '' && !valid && <p className="inline-error">{asset === 'POINTS' ? 'اكتب رقماً صحيحاً أكبر من صفر' : 'اكتب مبلغاً صحيحاً أكبر من صفر'}</p>}
+    </div>
+  );
+}
+
 /** Owner-only manual adjustment with a mandatory reason (T8); always audited and alerted. */
 function Adjustment({ driverId, pointsOnly, onDone }: { driverId: string; pointsOnly: boolean; onDone: () => void }) {
   const [f, setF] = useState({ asset: 'POINTS', amount: '', reason: '' });
-  const [key] = useState(uuidv7);
+  const [key, setKey] = useState(uuidv7);
   const [error, setError] = useState<unknown>();
   return (
     <div className="card">
@@ -267,7 +300,7 @@ function Adjustment({ driverId, pointsOnly, onDone }: { driverId: string; points
           const amount = f.asset === 'EGP' ? toMinor(f.amount) : Math.round(Number(f.amount));
           try {
             await api.post('/v1/admin/adjustments', { driver_id: driverId, asset: f.asset, amount, reason: f.reason }, { 'Idempotency-Key': `${key}-${f.asset}-${amount}` });
-            toast('تم تنفيذ التعديل'); setF({ ...f, amount: '', reason: '' }); onDone();
+            toast('تم تنفيذ التعديل'); setKey(uuidv7()); setF({ ...f, amount: '', reason: '' }); onDone();
           } catch (e) { setError(e); }
         }}>تنفيذ</ActionButton>
       </div>

@@ -140,7 +140,7 @@ const RULES: Record<string, string> = {
   GRANT_BURST: 'عدد مكافآت غير معتاد خلال ساعة', CASH_RATIO_HIGH: 'نسبة منح نقدي أعلى من المتوسط',
   COOLDOWN_EDGE: 'مكافآت متكررة عند نهاية فترة الانتظار', FAST_WITHDRAWAL: 'سحب سريع بعد أول مكافأة',
   FLAG_RATE_HIGH: 'نسبة أحداث مرفوضة عالية لجهاز', DEVICE_OFFLINE_LONG: 'جهاز بدون إنترنت لفترة طويلة',
-  MANUAL_ADJUSTMENT: 'تعديل يدوي للرصيد', RECONCILIATION_FAILED: 'خلل في مطابقة السجل المحاسبي',
+  MANUAL_ADJUSTMENT: 'تعديل يدوي للرصيد', ADMIN_CASH_GRANT: 'منح رصيد مالي من الإدارة', RECONCILIATION_FAILED: 'خلل في مطابقة السجل المحاسبي',
 };
 
 export function Alerts() {
@@ -177,7 +177,7 @@ export function Alerts() {
 const DETAIL_AR: Record<string, string> = {
   last_hour: 'آخر ساعة', trailing_avg: 'المعتاد في الساعة', cash_grants: 'منها نقدي', rest_avg: 'متوسط الاستراحة', occurrences: 'عدد المرات',
   lifetime_cash_minor: 'كل ما كسبه نقداً', accepted: 'المقبولة', count: 'العدد', grants: 'عدد المكافآت', window_minutes: 'خلال (دقيقة)', ratio: 'النسبة', baseline: 'المتوسط', scanner_name: 'الموظف',
-  device_name: 'الجهاز', hours: 'الساعات', minutes: 'الدقائق', amount_minor: 'المبلغ', asset: 'النوع', amount: 'القيمة', reason: 'السبب',
+  device_name: 'الجهاز', hours: 'الساعات', minutes: 'الدقائق', amount_minor: 'المبلغ', asset: 'النوع', amount: 'القيمة', reason: 'السبب', by_name: 'المانح',
   flagged: 'المرفوضة', total: 'الإجمالي', last_sync_at: 'آخر مزامنة', driver_name: 'السائق', violations: 'المخالفات', minutes_after_first: 'دقائق بعد أول مكافأة',
 };
 function fmtDetail(k: string, v: unknown): string {
@@ -190,7 +190,7 @@ function fmtDetail(k: string, v: unknown): string {
   return typeof v === 'object' ? JSON.stringify(v) : String(v);
 }
 function AlertDetails({ d }: { d: Record<string, any> }) {
-  return <>{Object.entries(d ?? {}).filter(([k]) => !k.endsWith('_id')).map(([k, v]) => <div key={k}><span className="muted">{DETAIL_AR[k] ?? k}:</span> <b>{fmtDetail(k, v)}</b></div>)}</>;
+  return <>{Object.entries(d ?? {}).filter(([k]) => !k.endsWith('_id') && k !== 'by').map(([k, v]) => <div key={k}><span className="muted">{DETAIL_AR[k] ?? k}:</span> <b>{k === 'amount' && d.asset === 'EGP' ? fmtMoney(v) : fmtDetail(k, v)}</b></div>)}</>;
 }
 
 export function Activity() {

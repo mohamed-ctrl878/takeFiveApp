@@ -103,6 +103,9 @@ describe('driver companions', () => {
       .send({ driver_id: m.id, asset, amount: 100, reason: 'تعديل اختباري' });
     expect((await adj('EGP')).status).toBe(400);
     expect((await adj('POINTS')).status).toBe(201);
+    const give = (asset: string) => api().post(`/v1/admin/drivers/${m.id}/grants`).set(bearer(admin.token)).set('Idempotency-Key', uuid()).send({ asset, amount: 5 });
+    expect((await give('EGP')).status).toBe(400);
+    expect((await give('POINTS')).body.balance).toEqual({ points: 135, cash_minor: 0 });
   });
 
   it('offline: points sync, cash is flagged and cannot be approved', async () => {

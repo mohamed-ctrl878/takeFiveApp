@@ -461,6 +461,48 @@ adminRouter.get('/orders', h(async (req, res) => {
      ORDER BY o.created_at DESC LIMIT $1`, [q.limit]));
 }));
 
+// ───────── Admin grants (owner and admins) ─────────
+/**
+ * Gives points (anyone) or cash (drivers only) to an approved member. Add-only: deductions stay owner-only below.
+ * The audit row holds the giver (actor), the recipient (entity), the asset and the amount. Cash grants also raise an
+ * alert, because admins can approve withdrawals too.
+ */
+adminRouter.post('/drivers/:id/grants', h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = z.object({
+    asset: z.enum(['POINTS', 'EGP']),
+    amount: z.number().int().min(1).max(10_000_000), // points, or piastres (100,000 EGP)
+    note: z.string().trim().max(500).optional(),
+  }).parse(req.body);
+  const key = idempotencyKey(req);
+  const out = await tx(async (c) => {
+    const d = await one(c, `SELECT member_type, verification_status FROM driver_profiles WHERE user_id = $1 FOR SHARE`, [id]);
+    if (!d) throw new DomainError('NOT_FOUND', 'Driver not found');
+    if (b.asset === 'EGP' && isCompanion(d.member_type)) {
+      throw new DomainError('VALIDATION_FAILED', 'Companions have no cash balance', { field: 'asset' });
+    }
+    if (d.verification_status !== 'approved') throw new DomainError('DRIVER_NOT_ACTIVE', 'Account is not approved');
+    const r = await post(c, {
+      kind: 'ADJUSTMENT', idempotencyKey: `admin-grant:${key}`, actorId: auth(req).userId, sourceType: 'admin_grant',
+      occurredAt: new Date(), meta: { note: b.note },
+      legs: [{ system: b.asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP', asset: b.asset, amount: -b.amount }, { driver: id, asset: b.asset, amount: b.amount }],
+    });
+    if (!r.replayed) {
+      await audit(c, actorOf(req), 'ledger.grant', 'driver', id, { asset: b.asset, amount: b.amount, note: b.note || undefined, txn_id: r.txnId });
+      if (b.asset === 'EGP') {
+        const giver = await one(c, `SELECT name FROM users WHERE id = $1`, [auth(req).userId]);
+        await c.query(
+          `INSERT INTO anomaly_alerts (rule, subject_type, subject_id, window_key, details) VALUES ('ADMIN_CASH_GRANT','driver',$1,$2,$3)`,
+          [id, r.txnId, JSON.stringify({ asset: b.asset, amount: b.amount, reason: b.note || undefined, by: auth(req).userId, by_name: giver?.name })]);
+      }
+      const what = b.asset === 'POINTS' ? `${b.amount} نقطة` : `${(b.amount / 100).toFixed(2)} ج.م`;
+      await notifyUser(c, id, 'grant', 'منحة من الإدارة', `تمت إضافة ${what} إلى رصيدك${b.note ? ` (${b.note})` : ''}`, { asset: b.asset, amount: b.amount });
+    }
+    return { txn_id: r.txnId, replayed: r.replayed, balance: await balances(c, id) };
+  });
+  res.status(out.replayed ? 200 : 201).json(out);
+}));
+
 // ───────── Manual adjustment (owner only, T8) ─────────
 adminRouter.post('/adjustments', ownerOnly, h(async (req, res) => {
   const b = z.object({
@@ -539,12 +581,17 @@ adminRouter.get('/audit-logs', h(async (req, res) => {
   const q = z.object({
     cursor: z.coerce.number().int().optional(),
     entity_type: z.string().max(40).optional(),
+    action: z.string().max(60).optional(),
     limit: z.coerce.number().int().min(1).max(200).default(100),
   }).parse(req.query);
   const rows = await many(pool,
-    `SELECT a.*, u.name AS actor_name FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
-     WHERE ($1::bigint IS NULL OR a.id < $1) AND ($2::text IS NULL OR a.entity_type = $2) ORDER BY a.id DESC LIMIT $3`,
-    [q.cursor ?? null, q.entity_type ?? null, q.limit]);
+    `SELECT a.*, u.name AS actor_name, t.name AS target_name, p.member_type AS target_type
+     FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
+     LEFT JOIN users t ON t.id = CASE WHEN a.entity_type = 'driver' THEN a.entity_id::uuid END
+     LEFT JOIN driver_profiles p ON p.user_id = t.id
+     WHERE ($1::bigint IS NULL OR a.id < $1) AND ($2::text IS NULL OR a.entity_type = $2) AND ($4::text IS NULL OR a.action = $4)
+     ORDER BY a.id DESC LIMIT $3`,
+    [q.cursor ?? null, q.entity_type ?? null, q.limit, q.action ?? null]);
   res.json({ items: rows, next_cursor: rows.length === q.limit ? rows[rows.length - 1].id : null });
 }));
 

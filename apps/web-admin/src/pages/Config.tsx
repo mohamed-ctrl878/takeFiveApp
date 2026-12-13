@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
+import { Link } from 'react-router-dom';
 import {
-  Banknote, Car, CheckCircle2, CircleUserRound, Cog, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ScrollText, Settings2, ShieldCheck, ShoppingBag, UserPlus, Users, WifiOff,
+  Banknote, Car, CheckCircle2, CircleUserRound, Cog, Gift, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ScrollText, Settings2, ShieldCheck, ShoppingBag, UserPlus, Users, WifiOff,
 } from 'lucide-react';
-import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, fmtPoints, fmtNum, ic, Notice, PageHead, Spinner, toast, toMinor, useLoad } from '@tf/web-common';
+import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, fmtPoints, fmtNum, ic, MEMBER_TYPE_AR, type MemberType, Notice, PageHead, Spinner, toast, toMinor, useLoad } from '@tf/web-common';
 import { api, isOwner } from '../lib';
 
 const pounds = (minor: number | null | undefined) => (minor == null ? '' : String(minor / 100));
@@ -351,7 +352,7 @@ const ACTION_AR: Record<string, string> = {
   'driver.pii_read': 'اطّلع على بيانات سائق', 'driver.register': 'سجّل كسائق', 'driver.register_by_staff': 'سجّل سائقاً من الإدارة', 'driver.resubmit': 'أعاد إرسال بيانات التسجيل',
   'driver.approve': 'اعتمد سائقاً', 'driver.reject': 'رفض سائقاً', 'driver.suspend': 'أوقف سائقاً', 'driver.reinstate': 'أعاد تفعيل سائق',
   'driver_device.register': 'سجّل هاتفاً', 'driver_device.first_activate': 'فعّل أول هاتف له', 'driver_device.approve': 'وافق على هاتف سائق', 'driver_device.revoke': 'ألغى هاتف سائق',
-  'ledger.adjustment': 'عدّل رصيداً يدوياً', 'order.create': 'أنشأ طلب بيع', 'order.confirm': 'أكّد الدفع', 'order.offline': 'باع بدون إنترنت',
+  'ledger.adjustment': 'عدّل رصيداً يدوياً', 'ledger.grant': 'منح من الإدارة', 'order.create': 'أنشأ طلب بيع', 'order.confirm': 'أكّد الدفع', 'order.offline': 'باع بدون إنترنت',
   'order.decline': 'رفض طلب الدفع', 'order.cancel': 'ألغى طلب بيع', 'scanner_device.create': 'أنشأ جهاز كاشير', 'scanner_device.bind': 'غيّر موظفي جهاز',
   'scanner_device.revoke': 'ألغى جهاز كاشير', 'settings.update': 'غيّر الإعدادات', 'staff.create': 'أضاف موظفاً', 'staff.update': 'عدّل موظفاً',
   'sync.flagged': 'عملية بدون إنترنت أُحيلت للمراجعة', 'vehicle_class.create': 'أضاف فئة مركبة', 'vehicle_class.update': 'عدّل فئة مركبة',
@@ -387,6 +388,7 @@ function diffValue(k: string, v: unknown): string {
   return String(v);
 }
 const auditIcon = (action: string) => {
+  if (action === 'ledger.grant') return <Gift {...ic} />;
   if (action.startsWith('visit')) return <Car {...ic} />;
   if (action.startsWith('order')) return <ShoppingBag {...ic} />;
   if (action.startsWith('withdrawal')) return <Banknote {...ic} />;
@@ -401,12 +403,13 @@ export function Audit() {
   const [items, setItems] = useState<any[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
   const [type, setType] = useState('');
+  const filter = type === 'ledger.grant' || type === 'ledger.adjustment' ? `action=${type}` : type ? `entity_type=${type}` : '';
   const first = useLoad(async () => {
-    const r = await api.get(`/v1/admin/audit-logs${type ? `?entity_type=${type}` : ''}`);
+    const r = await api.get(`/v1/admin/audit-logs?${filter}`);
     setItems(r.items); setCursor(r.next_cursor); return r;
   }, [type]);
   const more = async () => {
-    const r = await api.get(`/v1/admin/audit-logs?cursor=${cursor}${type ? `&entity_type=${type}` : ''}`);
+    const r = await api.get(`/v1/admin/audit-logs?cursor=${cursor}&${filter}`);
     setItems((x) => [...x, ...r.items]); setCursor(r.next_cursor);
   };
   return (
@@ -414,6 +417,8 @@ export function Audit() {
       <PageHead title="سجل التدقيق" sub="كل إجراء يغيّر البيانات: من قام به، ومتى. لا يمكن تعديل هذا السجل أو حذفه.">
         <Field label="القسم"><select value={type} onChange={(e) => setType(e.target.value)}>
           <option value="">الكل</option>
+          <option value="ledger.grant">منح النقاط والرصيد</option>
+          <option value="ledger.adjustment">التعديل اليدوي للرصيد</option>
           {Object.entries(ENTITY_AR).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select></Field>
       </PageHead>
@@ -422,13 +427,21 @@ export function Audit() {
         {first.loading && !items.length ? <Spinner /> : !items.length ? <Empty icon={<ScrollText {...ic} />}>لا توجد سجلات</Empty> : (
           <ul className="timeline">{items.map((a) => {
             const red = /reject|revoke|suspend|adjustment|write_off|flagged|pii_read/.test(a.action);
-            const diff = Object.entries(a.diff ?? {}).filter(([k]) => !k.endsWith('_id') && k !== 'id' && k !== 'ip' && k !== 'role');
+            const transfer = a.action === 'ledger.grant' || a.action === 'ledger.adjustment';
+            const diff = transfer ? [] : Object.entries(a.diff ?? {}).filter(([k]) => !k.endsWith('_id') && k !== 'id' && k !== 'ip' && k !== 'role');
             return (
               <li key={a.id}>
                 <span className={`t-ic ${red ? 'red' : ''}`}>{auditIcon(a.action)}</span>
                 <div className="t-body">
                   <div className="t-title">{a.actor_name || (a.actor_role === 'driver' ? 'سائق' : 'النظام')} <span style={{ fontWeight: 600 }}>{ACTION_AR[a.action] ?? a.action}</span></div>
                   <div className="t-meta">{fmtDateTime(a.at)} · {ROLE_AR[a.actor_role] ?? (a.actor_role === 'driver' ? 'سائق' : a.actor_role ?? '')} · {ENTITY_AR[a.entity_type] ?? a.entity_type}</div>
+                  {transfer && <div className="t-diff">
+                    <span>{a.action === 'ledger.grant' ? 'المانح' : 'من قام بالتعديل'}: <b>{a.actor_name ?? '—'}</b></span>
+                    <span>{a.action === 'ledger.grant' ? 'الممنوح' : 'صاحب الرصيد'}: <b><Link to={`/drivers/${a.entity_id}`}>{a.target_name ?? '—'}</Link>{a.target_type ? ` (${MEMBER_TYPE_AR[a.target_type as MemberType]})` : ''}</b></span>
+                    <span>النوع: <b>{a.diff.asset === 'EGP' ? 'رصيد مالي' : 'نقاط'}</b></span>
+                    <span>المقدار: <b>{fmtAsset(a.diff.amount, a.diff.asset)}</b></span>
+                    {(a.diff.note || a.diff.reason) && <span>{a.diff.note ? 'ملاحظة' : 'السبب'}: <b>{a.diff.note || a.diff.reason}</b></span>}
+                  </div>}
                   {diff.length > 0 && <div className="t-diff">{diff.slice(0, 6).map(([k, v]) => <span key={k}>{DIFF_AR[k] ?? k}: <b>{diffValue(k, v)}</b></span>)}</div>}
                 </div>
               </li>
