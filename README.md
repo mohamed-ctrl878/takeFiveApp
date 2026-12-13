@@ -23,6 +23,7 @@ for how the code differs from the original design package in [docs/](docs/README
 
 Requirements: Node 20+, Docker Desktop running, pnpm via corepack. Once per machine, run `corepack enable`
 so that `pnpm` works directly (otherwise prefix every command with `corepack pnpm@9.15.0`).
+If PowerShell says "running scripts is disabled", type `pnpm.cmd` instead of `pnpm`, or use Command Prompt.
 
 ```bash
 pnpm install
@@ -57,6 +58,8 @@ Separate terminals, if you prefer: `pnpm db:up`, `pnpm dev:api`, `pnpm dev:worke
 - `pnpm dev` does not register the service worker, so it cannot be installed or work offline. To install the apps on
   a phone use `pnpm phone`, which builds the apps and serves the production build (same ports, with the API and worker).
   An "install the app" banner then appears (on iPhone: Share → Add to Home Screen).
+  Going back to `pnpm dev` removes that cached build from the browser automatically (`infra/dev-clear-sw.ts`); login and
+  device keys stay, push notifications must be enabled again.
 - Push notifications and offline install need a *trusted* certificate (browsers refuse service workers on an
   untrusted one). Install [mkcert](https://github.com/FiloSottile/mkcert), then:
   - Run `mkcert -install`.
