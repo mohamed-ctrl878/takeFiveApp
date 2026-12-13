@@ -1,9 +1,9 @@
-import { Gift, ShoppingBag } from 'lucide-react';
+import { Gift, HandCoins, ShoppingBag } from 'lucide-react';
 import { Empty, ErrorBox, ic, fmtAsset, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, useLoad } from '@tf/web-common';
 import { api } from '../lib/session';
 
 export function Activity() {
-  const a = useLoad(() => api.get<{ visits: any[]; orders: any[] }>('/v1/scanner/activity'));
+  const a = useLoad(() => api.get<{ visits: any[]; orders: any[]; grants?: any[] }>('/v1/scanner/activity'));
   if (a.loading && !a.data) return <Spinner />;
   if (a.error) return <><ErrorBox error={a.error} /><p className="muted center">النشاط يحتاج اتصالاً بالإنترنت. عمليات الجهاز في شاشة المزامنة.</p></>;
   return (
@@ -23,6 +23,15 @@ export function Activity() {
           <ul className="list">{a.data.orders.map((o) => (
             <li key={o.id}><div className="grow"><div className="li-title">{o.driver_name}</div><div className="li-sub">{fmtDateTime(o.created_at)} · {statusText(o.status)}</div></div>
               <span className="amount">{fmtAsset(o.total, o.pay_asset)}</span></li>
+          ))}</ul>
+        )}
+      </div>
+      <div className="card">
+        <div className="card-head"><h2><HandCoins {...ic} />طلبات الإضافة اليدوية</h2></div>
+        {!a.data?.grants?.length ? <Empty /> : (
+          <ul className="list">{a.data.grants.map((g) => (
+            <li key={g.id}><div className="grow"><div className="li-title">{g.driver_name}</div><div className="li-sub">{fmtDateTime(g.created_at)} · {statusText(g.status)}{g.reject_reason ? `: ${g.reject_reason}` : ''}</div></div>
+              <span className="amount">{fmtAsset(g.amount, g.asset)}</span></li>
           ))}</ul>
         )}
       </div>

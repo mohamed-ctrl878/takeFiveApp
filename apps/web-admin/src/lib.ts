@@ -11,5 +11,4 @@ export const currentUser = {
 };
 export const isOwner = () => currentUser.get()?.role === 'owner';
 
-/** Arabic keyboards type ٠-٩ and ٫ */
-export const latinNumber = (s: string) => s.trim().replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace('٫', '.');
+export { latinNumber } from '@tf/web-common';

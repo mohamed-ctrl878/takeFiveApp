@@ -11,6 +11,9 @@ export const fmtDateTime = (d: string | number | Date) =>
 export const fmtTime = (d: string | number | Date) => new Intl.DateTimeFormat('ar-EG', { timeZone: TZ, timeStyle: 'short' }).format(new Date(d));
 
 /** Parses "12.5" pounds into piasters. */
+/** Arabic keyboards type ٠-٩ and ٫ */
+export const latinNumber = (s: string) => s.trim().replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace('٫', '.');
+export const WITHDRAWAL_METHODS: Record<string, string> = { instapay: 'إنستاباي', wallet: 'محفظة إلكترونية', bank: 'تحويل بنكي', cash: 'نقداً' };
 export const toMinor = (pounds: string | number) => Math.round(Number(pounds) * 100);
 
 const KIND_AR: Record<string, string> = {

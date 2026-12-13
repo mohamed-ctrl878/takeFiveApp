@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Car, CircleSlash, CloudOff, IdCard, ShoppingCart, User, X } from 'lucide-react';
+import { Car, CircleSlash, CloudOff, HandCoins, IdCard, ShoppingCart, User, X } from 'lucide-react';
 import { ErrorBox, errorText, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
 import { reward, scan, type DriverCard, type Trip } from '../lib/actions';
 import { getSnapshot } from '../lib/db';
 import { api } from '../lib/session';
 import { Camera } from './Camera';
+import { ManualGrant } from './ManualGrant';
 import { Sell } from './Sell';
 import { TripReward } from './TripReward';
 
@@ -16,6 +17,7 @@ export function ScanScreen({ locked }: { locked: boolean }) {
   const [error, setError] = useState<unknown>();
   const [result, setResult] = useState<Result>(null);
   const [selling, setSelling] = useState(false);
+  const [granting, setGranting] = useState(false);
   const [manual, setManual] = useState('');
   const [needPhoto, setNeedPhoto] = useState(false);
   const [photo, setPhoto] = useState<File | null>(null);
@@ -53,6 +55,8 @@ export function ScanScreen({ locked }: { locked: boolean }) {
   const noPoints = companion && !card?.companion_points;
 
   if (selling && card) return <Sell card={card} onDone={(text, queued) => { setSelling(false); setCard(null); if (text) setResult({ kind: queued ? 'queued' : 'ok', text }); }} />;
+
+  if (granting && card) return <ManualGrant card={card} onDone={(text) => { setGranting(false); if (text) { setCard(null); setResult({ kind: 'queued', text }); } }} />;
 
   return (
     <div className="stack">
@@ -103,6 +107,7 @@ export function ScanScreen({ locked }: { locked: boolean }) {
             </>
           )}
           <button className="btn secondary block" disabled={busy} onClick={() => setSelling(true)}><ShoppingCart {...ic} />بيع من الاستراحة</button>
+          {!card.offline && <button className="btn ghost block" disabled={busy} onClick={() => setGranting(true)}><HandCoins {...ic} />إضافة رصيد يدوياً (بموافقة الإدارة)</button>}
           <button className="btn ghost block" disabled={busy} onClick={() => { setCard(null); setError(undefined); }}><X {...ic} />إنهاء</button>
         </div>
       )}

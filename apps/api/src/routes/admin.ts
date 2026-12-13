@@ -15,7 +15,8 @@ import { config } from '../config.js';
 import { normalizePhone } from '../services/otp.js';
 import { getRest } from '../services/settings.js';
 import { resolveFlagged } from '../services/sync.js';
-import { transitionWithdrawal, withdrawalView } from '../services/withdrawals.js';
+import { decideGrant, listGrantRequests } from '../services/grant-requests.js';
+import { withdrawalRoutes } from './withdrawals.js';
 
 export const adminRouter = Router();
 const ownerOnly = requireAuth(['owner']);
@@ -409,30 +410,19 @@ adminRouter.post('/scanner-devices/:id/revoke', h(async (req, res) => {
 }));
 
 // ───────── Withdrawals (FR-14) ─────────
-adminRouter.get('/withdrawals', h(async (req, res) => {
-  const q = z.object({ status: z.enum(['pending', 'approved', 'paid', 'rejected', 'cancelled']).optional() }).parse(req.query);
-  const rows = await many(pool,
-    `SELECT id FROM withdrawals WHERE ($1::text IS NULL OR status = $1) ORDER BY created_at LIMIT 200`, [q.status ?? null]);
-  res.json(await withClient((c) => Promise.all(rows.map((r) => withdrawalView(c, r.id, false)))));
+adminRouter.use('/withdrawals', withdrawalRoutes);
+
+// ───────── Additions asked for by cashiers ─────────
+adminRouter.get('/grant-requests', h(async (req, res) => {
+  const q = z.object({ status: z.enum(['pending', 'approved', 'rejected']).optional() }).parse(req.query);
+  res.json(await withClient((c) => listGrantRequests(c, { status: q.status, limit: 200 })));
 }));
-adminRouter.get('/withdrawals/:id', h(async (req, res) => {
-  const id = uuidParam(req);
-  res.json(await tx(async (c) => {
-    await audit(c, actorOf(req), 'withdrawal.pii_read', 'withdrawal', id);
-    return withdrawalView(c, id, true);
-  }));
-}));
-for (const [path, action] of [['approve', 'approve'], ['paid', 'pay'], ['reject', 'reject']] as const) {
-  adminRouter.post(`/withdrawals/:id/${path}`, h(async (req, res) => {
-    const b = z.object({
-      reason: z.string().trim().max(500).optional(),
-      bank_reference: z.string().trim().max(100).optional(),
-    }).parse(req.body ?? {});
-    const r = await tx((c) => transitionWithdrawal(c, {
-      id: uuidParam(req), action, actor: actorOf(req), reason: b.reason, bankReference: b.bank_reference,
-    }));
+for (const action of ['approve', 'reject'] as const) {
+  adminRouter.post(`/grant-requests/:id/${action}`, h(async (req, res) => {
+    const b = z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {});
+    const r = await tx((c) => decideGrant(c, { id: uuidParam(req), approve: action === 'approve', reason: b.reason, actor: actorOf(req) }));
     emitRealtime(r.realtime);
-    res.json(r.withdrawal);
+    res.json(r.request);
   }));
 }
 
@@ -495,6 +485,7 @@ adminRouter.get('/reports/summary', h(async (req, res) => {
               (SELECT count(*) FROM driver_devices d JOIN driver_profiles p ON p.user_id = d.user_id
                 WHERE d.status = 'pending' AND p.verification_status = 'approved')::int AS devices,
               (SELECT count(*) FROM withdrawals WHERE status IN ('pending','approved'))::int AS withdrawals,
+              (SELECT count(*) FROM grant_requests WHERE status = 'pending')::int AS grant_requests,
               (SELECT count(*) FROM flagged_events WHERE status = 'open')::int AS flagged,
               (SELECT count(*) FROM anomaly_alerts WHERE status = 'open')::int AS alerts`);
     const liabilities = await one(c,

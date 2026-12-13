@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
-  Activity as ActivityIcon, Banknote, Car, Flag, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
+  Activity as ActivityIcon, Banknote, Car, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
   ShieldAlert, Smartphone, Users, UserCog,
 } from 'lucide-react';
 import { askConfirm, fmtNum, ic, InstallBanner, Logo, Notice, UiHost, useInterval, useLoad } from '@tf/web-common';
@@ -9,7 +9,7 @@ import { api, currentUser, isOwner } from './lib';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
 import { Drivers, DriverDetail } from './pages/Drivers';
-import { Activity, Alerts, DeviceApprovals, Flagged, Withdrawals } from './pages/Queues';
+import { Activity, Alerts, DeviceApprovals, Flagged, GrantRequests, Withdrawals } from './pages/Queues';
 import { Audit } from './pages/Audit';
 import { Catalog, Settings, Staff } from './pages/Config';
 import { Vehicles } from './pages/Vehicles';
@@ -48,6 +48,7 @@ function Shell() {
         {link('/drivers', 'السائقون والمرافقون', Users, p.drivers)}
         {link('/device-approvals', 'أجهزة السائقين', Smartphone, p.devices)}
         {link('/withdrawals', 'طلبات السحب', Banknote, p.withdrawals)}
+        {link('/grant-requests', 'طلبات إضافة الرصيد', HandCoins, p.grant_requests)}
         {link('/flagged', 'أحداث للمراجعة', Flag, p.flagged)}
         {link('/alerts', 'تنبيهات الاحتيال', ShieldAlert, p.alerts)}
         <div className="group">السجلات</div>
@@ -76,6 +77,7 @@ function Shell() {
           <Route path="/drivers/:id" element={<DriverDetail />} />
           <Route path="/device-approvals" element={<DeviceApprovals />} />
           <Route path="/withdrawals" element={<Withdrawals />} />
+          <Route path="/grant-requests" element={<GrantRequests />} />
           <Route path="/flagged" element={<Flagged />} />
           <Route path="/alerts" element={<Alerts />} />
           <Route path="/activity" element={<Activity />} />

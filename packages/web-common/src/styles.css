@@ -147,6 +147,7 @@ label.check { display: flex; align-items: center; gap: .55rem; font-weight: 600;
 .btn.icon-only { padding: 0; width: var(--tap); }
 .btn.small.icon-only { width: 36px; }
 .action { display: inline-flex; flex-direction: column; gap: .2rem; }
+.action:has(> .btn.huge), .action:has(> .btn.block) { display: flex; }
 .inline-error { color: var(--danger); font-size: .8rem; font-weight: 600; }
 
 /* ───── Feedback ───── */

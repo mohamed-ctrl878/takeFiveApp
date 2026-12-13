@@ -26,7 +26,7 @@ export function History() {
           {items.map((e) => (
             <li key={e.id}>
               <span className={`li-ic ${e.amount > 0 ? 'pos' : 'neg'}`}>{e.amount > 0 ? <ArrowDownLeft {...ic} /> : <ArrowUpRight {...ic} />}</span>
-              <div className="grow"><div className="li-title">{e.source_type === 'admin_grant' ? 'منحة من الإدارة' : kindText(e.kind)}</div><div className="li-sub">{fmtDateTime(e.occurred_at)}</div></div>
+              <div className="grow"><div className="li-title">{e.source_type === 'admin_grant' || e.source_type === 'grant_request' ? 'منحة من الإدارة' : kindText(e.kind)}</div><div className="li-sub">{fmtDateTime(e.occurred_at)}</div></div>
               <span className={`amount ${e.amount > 0 ? 'pos' : 'neg'}`}>{e.amount > 0 ? '+' : '−'}{fmtAsset(Math.abs(e.amount), e.asset)}</span>
             </li>
           ))}

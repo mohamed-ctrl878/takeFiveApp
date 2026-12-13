@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
-import { ActionButton, Badge, Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, ic, Notice, outcomeText, PageHead, reasonText, Spinner, statusText, toast, useLoad } from '@tf/web-common';
+import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, ic, Notice, outcomeText, PageHead, reasonText, Spinner, statusText, toast, useLoad, WITHDRAWAL_METHODS } from '@tf/web-common';
 import { api } from '../lib';
 
 export function DeviceApprovals() {
@@ -29,7 +29,7 @@ export function DeviceApprovals() {
   );
 }
 
-export const METHODS: Record<string, string> = { instapay: 'إنستاباي', wallet: 'محفظة إلكترونية', bank: 'تحويل بنكي', cash: 'نقداً' };
+export const METHODS = WITHDRAWAL_METHODS;
 
 /** FR-14: approve → pay outside the platform → mark paid (the reference is automatic); or reject (funds return). */
 export function Withdrawals() {
@@ -45,7 +45,7 @@ export function Withdrawals() {
   };
   return (
     <div>
-      <PageHead title="طلبات السحب" sub="وافق على الطلب، حوّل المبلغ خارج النظام، ثم اضغط «تم التحويل». رقم المرجع يُنشأ تلقائياً" />
+      <PageHead title="طلبات السحب" sub="وافق على الطلب، حوّل المبلغ خارج النظام، ثم اضغط «تم التحويل». الكاشير يستطيع تنفيذ نفس الخطوات من تطبيقه، وكل خطوة مسجّلة باسم من قام بها" />
       <div className="toolbar">
         <Field label="الحالة"><select value={status} onChange={(e) => setStatus(e.target.value)}>
           {['pending', 'approved', 'paid', 'rejected', 'cancelled', 'all'].map((s) => <option key={s} value={s}>{s === 'all' ? 'الكل' : statusText(s)}</option>)}
@@ -54,13 +54,13 @@ export function Withdrawals() {
       <ErrorBox error={list.error} />
       {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty /> : (
         <div className="table-wrap"><table>
-          <thead><tr><th>المرجع</th><th>السائق</th><th className="num">المبلغ</th><th>الطريقة</th><th>الوجهة</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
+          <thead><tr><th>المرجع</th><th>السائق</th><th className="num">المبلغ</th><th>الطريقة</th><th>الوجهة</th><th>الحالة</th><th>آخر من عالجه</th><th>التاريخ</th><th /></tr></thead>
           <tbody>{list.data.map((w: any) => (
             <tr key={w.id}>
               <td className="ltr"><b>{w.reference}</b>{w.bank_reference && <div className="muted small">{w.bank_reference}</div>}</td>
               <td><Link to={`/drivers/${w.driver_id}`}>{w.driver_name}</Link></td><td className="num">{fmtMoney(w.amount_minor)}</td><td>{METHODS[w.method] ?? w.method}</td>
               <td className="ltr">{w.destination}{w.new_destination && <span className="badge s-pending" style={{ marginInlineStart: 6 }}>وجهة جديدة</span>}</td>
-              <td><Badge status={w.status} /></td><td>{fmtDateTime(w.created_at)}</td>
+              <td><Badge status={w.status} /></td><td>{w.processed_by_name ?? '—'}</td><td>{fmtDateTime(w.created_at)}</td>
               <td>{(w.status === 'pending' || w.status === 'approved') && <button className="btn small" onClick={() => reveal(w.id)}>معالجة</button>}</td>
             </tr>
           ))}</tbody>
@@ -91,6 +91,45 @@ export function Withdrawals() {
             <button className="btn ghost" onClick={() => setOpen(null)}>إغلاق</button>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Points or cash a cashier asked to add by hand: the balance changes only on approval here. */
+export function GrantRequests() {
+  const [status, setStatus] = useState('pending');
+  const list = useLoad(() => api.get(`/v1/admin/grant-requests${status !== 'all' ? `?status=${status}` : ''}`), [status]);
+  const approve = async (g: any) => { await api.post(`/v1/admin/grant-requests/${g.id}/approve`, {}); toast('تمت الموافقة وإضافة الرصيد'); await list.reload(); };
+  const reject = async (g: any) => {
+    const reason = await askText(`رفض إضافة ${fmtAsset(g.amount, g.asset)} إلى ${g.driver_name}`, { label: 'سبب الرفض', minLength: 2 });
+    if (!reason) return;
+    await api.post(`/v1/admin/grant-requests/${g.id}/reject`, { reason }); toast('تم رفض الطلب'); await list.reload();
+  };
+  return (
+    <div>
+      <PageHead title="طلبات إضافة الرصيد" sub="رصيد أو نقاط طلب الكاشير إضافتها يدوياً. لا يصل شيء للسائق قبل موافقتك" />
+      <div className="toolbar">
+        <Field label="الحالة"><select value={status} onChange={(e) => setStatus(e.target.value)}>
+          {['pending', 'approved', 'rejected', 'all'].map((s) => <option key={s} value={s}>{s === 'all' ? 'الكل' : statusText(s)}</option>)}
+        </select></Field>
+      </div>
+      <ErrorBox error={list.error} />
+      {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty /> : (
+        <div className="table-wrap"><table>
+          <thead><tr><th>الكاشير</th><th>إلى</th><th className="num">المقدار</th><th>السبب</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
+          <tbody>{list.data.map((g: any) => (
+            <tr key={g.id}>
+              <td><b>{g.requested_by_name}</b>{g.device_name && <div className="muted small">{g.device_name}</div>}</td>
+              <td><Link to={`/drivers/${g.driver_id}`}>{g.driver_name}</Link></td><td className="num"><b>{fmtAsset(g.amount, g.asset)}</b></td><td>{g.reason}</td>
+              <td><Badge status={g.status} />{g.decided_by_name && <div className="muted small">{g.decided_by_name}{g.reject_reason ? `: ${g.reject_reason}` : ''}</div>}</td><td>{fmtDateTime(g.created_at)}</td>
+              <td>{g.status === 'pending' && <div className="row" style={{ flexWrap: 'nowrap' }}>
+                <ActionButton className="btn small" confirm={`إضافة ${fmtAsset(g.amount, g.asset)} إلى ${g.driver_name}؟`} confirmBody={`طلبها ${g.requested_by_name}. السبب: ${g.reason}`} onClick={() => approve(g)}>موافقة</ActionButton>
+                <ActionButton className="btn small danger" onClick={() => reject(g)}>رفض</ActionButton>
+              </div>}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
       )}
     </div>
   );

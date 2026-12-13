@@ -38,3 +38,8 @@ Everything else in docs 01–06 is implemented as specified.
 - A pair without an active price is refused (`RATE_NOT_SET`). Clients never send amounts.
 - `vehicle_classes.reward_cash_minor` is frozen. It is used only when an admin approves an offline event recorded before nationalities existed.
 - `withdrawals.bank_reference` stores an optional bank/InstaPay operation number; the `WD-` reference stays automatic.
+
+## Cashier withdrawals and manual additions (migration 005)
+
+- Cashiers approve, pay and reject withdrawals of every method (`/v1/scanner/withdrawals`), online only, with the same state machine and new-destination cooldown as admins. Audit rows carry the cashier and device.
+- Cashiers may ask to add points or cash by hand (`grant_requests`). The ledger is posted only when an owner/admin approves, once, as an `ADJUSTMENT` with source `grant_request`.

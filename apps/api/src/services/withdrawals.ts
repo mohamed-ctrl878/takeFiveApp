@@ -36,8 +36,9 @@ export async function requestWithdrawal(c: Db, a: {
   return withdrawalView(c, w.id, false);
 }
 
-export async function withdrawalView(c: Db, id: string, includeDestination: boolean) {
-  const w = await one(c, `SELECT w.*, u.name AS driver_name FROM withdrawals w JOIN users u ON u.id = w.driver_id WHERE w.id = $1`, [id]);
+export async function withdrawalView(c: Db, id: string, includeDestination: boolean, forStaff = false) {
+  const w = await one(c, `SELECT w.*, u.name AS driver_name, b.name AS processed_by_name FROM withdrawals w JOIN users u ON u.id = w.driver_id
+    LEFT JOIN users b ON b.id = w.processed_by WHERE w.id = $1`, [id]);
   if (!w) throw new DomainError('NOT_FOUND', 'Withdrawal not found');
   const dest = decryptField(w.destination_enc);
   return {
@@ -45,6 +46,7 @@ export async function withdrawalView(c: Db, id: string, includeDestination: bool
     destination: includeDestination ? dest : `••••${dest.slice(-4)}`, new_destination: w.new_destination,
     status: w.status, reference: w.paid_reference ?? w.reference, paid_reference: w.paid_reference, bank_reference: w.bank_reference, reject_reason: w.reject_reason,
     created_at: w.created_at, approved_at: w.approved_at, paid_at: w.paid_at, closed_at: w.closed_at,
+    ...(forStaff ? { processed_by_name: w.processed_by_name as string | null } : {}),
   };
 }
 
@@ -95,5 +97,5 @@ export async function transitionWithdrawal(c: Db, a: {
   if (a.action !== 'cancel') await notifyUser(c, w.driver_id, `withdrawal.${to}`, titles[to] ?? to, a.reason ?? (reference ? `رقم المرجع ${reference}${bankReference ? ` · رقم عملية التحويل ${bankReference}` : ''}` : ''), { withdrawal_id: w.id });
   const realtime: RealtimeEvent[] = [{ userId: w.driver_id, event: 'withdrawal.updated', data: { id: w.id, status: to } }];
   if (releasesFunds(to)) realtime.push({ userId: w.driver_id, event: 'wallet.updated', data: { balance: await balances(c, w.driver_id), reason: 'withdrawal_release' } });
-  return { withdrawal: await withdrawalView(c, w.id, !a.driverId), realtime };
+  return { withdrawal: await withdrawalView(c, w.id, !a.driverId, !a.driverId), realtime };
 }

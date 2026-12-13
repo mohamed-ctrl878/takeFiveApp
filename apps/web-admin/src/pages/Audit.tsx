@@ -14,7 +14,7 @@ interface Entry {
   actor_name: string | null; actor_role: string | null; diff: Record<string, any>;
   target: { id: string; name: string | null; role: string; type: MemberType | null } | null;
   about: {
-    cashier?: string; device?: string; kid?: string; item?: string; vehicle_class?: string; nationality?: string; bank_reference?: string; staff?: string[];
+    cashier?: string; device?: string; kid?: string; item?: string; vehicle_class?: string; nationality?: string; bank_reference?: string; staff?: string[]; grant_reason?: string;
     asset?: Asset; amount?: number; method?: string; reference?: string; items?: { name: string; qty: number }[];
     rule?: string; flag_type?: string; flag_reason?: string; flag_outcome?: string; flag_asset?: string;
   };
@@ -35,11 +35,12 @@ const ACTION_AR: Record<string, string> = {
   'settings.update': 'غيّر الإعدادات', 'staff.create': 'أضاف الموظف', 'staff.update': 'عدّل حساب الموظف',
   'withdrawal.pii_read': 'اطّلع على وجهة سحب', 'withdrawal.request': 'طلب سحب رصيد', 'withdrawal.approve': 'وافق على سحب', 'withdrawal.pay': 'حوّل مبلغ السحب إلى',
   'withdrawal.reject': 'رفض سحب', 'withdrawal.cancel': 'ألغى طلب السحب',
+  'grant_request.create': 'طلب إضافة رصيد يدوية إلى', 'grant_request.approve': 'وافق على إضافة رصيد إلى', 'grant_request.reject': 'رفض إضافة رصيد إلى',
   'sync.flagged': 'أرسل عملية بدون إنترنت أُحيلت للمراجعة', 'flagged.approve': 'وافق على عملية مُحالة', 'flagged.reject': 'رفض عملية مُحالة', 'flagged.write_off': 'شطب عملية كخسارة',
   'alert.ack': 'راجع تنبيهاً', 'alert.dismiss': 'تجاهل تنبيهاً',
 };
 const ENTITY_AR: Record<string, string> = {
-  visit: 'الزيارات', order: 'المبيعات', withdrawal: 'السحوبات', driver: 'السائقون والمرافقون', driver_device: 'الهواتف', user: 'الموظفون والدخول',
+  visit: 'الزيارات', order: 'المبيعات', withdrawal: 'السحوبات', grant_request: 'طلبات إضافة الرصيد', driver: 'السائقون والمرافقون', driver_device: 'الهواتف', user: 'الموظفون والدخول',
   scanner_device: 'أجهزة الكاشير', catalog_item: 'الأصناف', vehicle_class: 'المركبات والنقاط', nationality: 'الجنسيات', vehicle_rate: 'أسعار الرحلات', flagged_event: 'العمليات المُحالة', rest_settings: 'الإعدادات', anomaly_alert: 'التنبيهات',
 };
 const SOURCE_AR: Record<string, string> = { online: 'مباشر', offline: 'بدون إنترنت', admin: 'إداري' };
@@ -113,8 +114,12 @@ function rowsFor(e: Entry): Row[] {
     case 'withdrawal.request': case 'withdrawal.cancel':
       return [['من', target], ['إلى', 'الإدارة'], amount, method, reference, 'new_destination' in d && ['وجهة جديدة', d.new_destination ? 'نعم' : 'لا'], status];
     case 'withdrawal.approve': case 'withdrawal.pay': case 'withdrawal.reject':
-      return [['من', actor], ['إلى', target], amount, method, reference, e.action === 'withdrawal.pay' && bankReference, status, reason];
-    case 'withdrawal.pii_read': return [['من اطّلع', actor], ['صاحب الطلب', target], amount, reference];
+      return [['من', actor], ['إلى', target], amount, method, reference, e.action === 'withdrawal.pay' && bankReference, status, reason, e.actor_role === 'scanner' && device];
+    case 'withdrawal.pii_read': return [['من اطّلع', actor], ['صاحب الطلب', target], amount, reference, e.actor_role === 'scanner' && device];
+
+    case 'grant_request.create': return [['الكاشير', b.cashier ?? '—'], ['إلى', target], amount, ['السبب', b.grant_reason ?? '—'], ['الحالة', 'بانتظار موافقة الإدارة'], device];
+    case 'grant_request.approve': case 'grant_request.reject':
+      return [[e.action.endsWith('approve') ? 'وافق' : 'رفض', actor], ['طلبها', cashier], ['إلى', target], amount, ['سبب الطلب', b.grant_reason ?? '—'], d.reason && ['سبب الرفض', d.reason], device];
 
     case 'visit.record':
       return [['من', cashier], ['إلى', target], ['النتيجة', outcomeText(d.outcome)], ...trip, d.points > 0 && ['النقاط', fmtPoints(d.points)], d.cash_minor > 0 && ['النقدي', fmtMoney(d.cash_minor)],
@@ -167,10 +172,10 @@ function rowsFor(e: Entry): Row[] {
 }
 
 /** Actions whose title reads naturally with the other person's name after it. */
-const NAMES_TARGET = /^(ledger|driver\.(pii|approve|reject|suspend|reinstate|register_by)|driver_device\.(approve|revoke)|staff|auth\.reset|withdrawal\.(approve|pay|reject)|visit|order\.(create|cancel|offline))/;
+const NAMES_TARGET = /^(ledger|driver\.(pii|approve|reject|suspend|reinstate|register_by)|driver_device\.(approve|revoke)|staff|auth\.reset|withdrawal\.(approve|pay|reject)|grant_request|visit|order\.(create|cancel|offline))/;
 
 const auditIcon = (action: string) => {
-  if (action === 'ledger.grant') return <Gift {...ic} />;
+  if (action === 'ledger.grant' || action.startsWith('grant_request')) return <Gift {...ic} />;
   if (action.startsWith('visit')) return <Car {...ic} />;
   if (action.startsWith('order')) return <ShoppingBag {...ic} />;
   if (action.startsWith('withdrawal')) return <Banknote {...ic} />;

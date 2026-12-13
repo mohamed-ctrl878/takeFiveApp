@@ -10,6 +10,8 @@ import { emitRealtime } from '../services/notify.js';
 import { consumeNonce, driverCard, verifyDriverQr } from '../services/drivers.js';
 import { cancelOrder, createOnlineOrder, orderView } from '../services/orders.js';
 import { grantReward } from '../services/rewards.js';
+import { listGrantRequests, requestGrant } from '../services/grant-requests.js';
+import { withdrawalRoutes } from './withdrawals.js';
 
 export const scannerRouter = Router();
 scannerRouter.use(requireAuth(['scanner']));
@@ -53,6 +55,30 @@ scannerRouter.post('/rewards', h(async (req, res) => {
   emitRealtime(r.realtime);
   const { realtime: _rt, ...body } = r;
   res.status(r.replayed ? 200 : 201).json(body);
+}));
+
+/** Cashiers approve, pay and reject withdrawals like admins do; the audit log names the cashier and device. */
+scannerRouter.use('/withdrawals', withdrawalRoutes);
+scannerRouter.get('/pending', h(async (_req, res) => {
+  const [r] = await many(pool, `SELECT count(*)::int AS withdrawals FROM withdrawals WHERE status IN ('pending','approved')`);
+  res.json(r);
+}));
+
+/** Manual addition: only a request, an owner/admin must approve it before the balance changes. */
+scannerRouter.post('/grant-requests', h(async (req, res) => {
+  const b = z.object({
+    client_key: z.string().uuid(),
+    driver_id: z.string().uuid(),
+    asset: z.enum(['POINTS', 'EGP']),
+    amount: z.number().int().min(1).max(10_000_000), // points, or piastres (100,000 EGP)
+    reason: z.string().trim().min(3).max(500),
+  }).parse(req.body);
+  const a = auth(req);
+  const r = await tx((c) => requestGrant(c, {
+    clientKey: b.client_key, driverId: b.driver_id, scannerId: a.userId, deviceId: a.deviceId ?? null,
+    asset: b.asset, amount: b.amount, reason: b.reason, actor: actorOf(req),
+  }));
+  res.status(r.replayed ? 200 : 201).json(r.request);
 }));
 
 scannerRouter.get('/catalog', h(async (_req, res) => {
@@ -104,5 +130,6 @@ scannerRouter.get('/activity', h(async (req, res) => {
   const orders = await many(pool,
     `SELECT o.id, o.created_at, o.status, o.pay_asset, o.total, o.source, u.name AS driver_name
      FROM orders o JOIN users u ON u.id = o.driver_id WHERE o.scanner_id = $1 ORDER BY o.created_at DESC LIMIT 50`, [a.userId]);
-  res.json({ visits, orders });
+  const grants = await tx((c) => listGrantRequests(c, { requestedBy: a.userId, limit: 30 }));
+  res.json({ visits, orders, grants });
 }));

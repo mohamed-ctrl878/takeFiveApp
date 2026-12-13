@@ -33,7 +33,9 @@ Controls: OTP rate limits per phone and IP, lockout with backoff, refresh token 
 | Approve and reject drivers | | | yes | yes | |
 | Manage catalog and vehicle classes | | | yes | yes | |
 | Manage staff and devices | | | yes | yes | |
-| Approve and pay withdrawals | | | yes | yes | |
+| Approve and pay withdrawals | | yes | yes | yes | |
+| Ask for a manual addition (no effect until approved) | | yes | | | |
+| Approve a manual addition | | | yes | yes | |
 | Resolve flagged events | | | yes | yes | |
 | Manual balance adjustment | | | | yes | |
 | View rest reports | | | yes | yes | |

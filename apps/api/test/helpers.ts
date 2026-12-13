@@ -14,7 +14,7 @@ export const api = () => request(app);
 export const owner = new pg.Pool({ connectionString: process.env.DATABASE_OWNER_URL, max: 3 });
 
 const TABLES = [
-  'qr_nonce_uses', 'flagged_events', 'order_items', 'orders', 'withdrawals', 'visits', 'ledger_entries', 'ledger_transactions',
+  'qr_nonce_uses', 'flagged_events', 'order_items', 'orders', 'withdrawals', 'grant_requests', 'visits', 'ledger_entries', 'ledger_transactions',
   'wallets', 'driver_profiles', 'driver_devices', 'staff_device_bindings', 'scanner_devices', 'refresh_tokens', 'otp_codes',
   'notifications', 'push_subscriptions', 'anomaly_alerts', 'audit_logs', 'outbox_events', 'user_status_events', 'rules_versions',
   'catalog_items', 'vehicle_nationality_rates', 'nationalities', 'vehicle_classes', 'users', 'daily_summary', 'reconciliation_runs',
