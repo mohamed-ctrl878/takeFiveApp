@@ -39,7 +39,7 @@ export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
   await c.query(`UPDATE scanner_devices SET last_sync_at = $2, offline_valid_until = $3 WHERE id = $1`, [deviceId, now, offlineValidUntil]);
 
   const drivers = await many(c,
-    `SELECT u.id, u.name, u.status AS user_status, p.plate, p.vehicle_class_id, p.verification_status
+    `SELECT u.id, u.name, u.status AS user_status, p.member_type, p.plate, p.vehicle_class_id, p.verification_status
      FROM users u JOIN driver_profiles p ON p.user_id = u.id
      WHERE u.role = 'driver' AND p.verification_status IN ('approved','suspended')
        AND ($1::timestamptz IS NULL OR GREATEST(u.updated_at, p.updated_at,
@@ -49,7 +49,7 @@ export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
     ? await many(c, `SELECT user_id, kid, public_jwk, status FROM driver_devices WHERE user_id = ANY($1::uuid[]) AND status <> 'pending'`,
         [drivers.map((d) => d.id)])
     : [];
-  const vcs = await many(c, `SELECT id, code, name_ar, name_en, reward_points, reward_cash_minor, active FROM vehicle_classes ORDER BY code`);
+  const vcs = await many(c, `SELECT id, code, name_ar, name_en, reward_points, reward_cash_minor, active, member_type FROM vehicle_classes ORDER BY code`);
   const rv = await one(c, `SELECT max(version) AS v FROM rules_versions`);
   const catalog = await many(c, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor, active FROM catalog_items ORDER BY category, name_ar`);
   const recent = await many(c,
@@ -70,7 +70,7 @@ export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
     vehicle_classes: vcs,
     catalog,
     drivers: drivers.map((d) => ({
-      driver_id: d.id, name: d.name, plate: d.plate, vehicle_class_id: d.vehicle_class_id,
+      driver_id: d.id, name: d.name, member_type: d.member_type, plate: d.plate, vehicle_class_id: d.vehicle_class_id,
       status: d.verification_status === 'approved' && d.user_status === 'active' ? 'approved' : 'suspended',
       keys: keys.filter((k) => k.user_id === d.id).map((k) => ({ kid: k.kid, public_jwk: k.public_jwk, revoked: k.status === 'revoked' })),
     })),

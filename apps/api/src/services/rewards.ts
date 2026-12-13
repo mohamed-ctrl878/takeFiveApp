@@ -1,4 +1,4 @@
-import { assertScannerCaps, computeReward, DomainError, type RewardAmounts, type RewardOutcome } from '@tf/domain';
+import { assertScannerCaps, computeReward, DomainError, isCompanion, type RewardAmounts, type RewardOutcome } from '@tf/domain';
 import { one, type Db } from '../db.js';
 import { balances, lockDriverWallets, post } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
@@ -52,9 +52,12 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
 
   const { settings, timezone } = await getRest(c);
   const prof = await one(c,
-    `SELECT p.vehicle_class_id, vc.reward_points, vc.reward_cash_minor, vc.active
+    `SELECT p.member_type, p.vehicle_class_id, vc.reward_points, vc.reward_cash_minor, vc.active
      FROM driver_profiles p JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id WHERE p.user_id = $1`, [input.driverId]);
   if (!prof) throw new DomainError('DRIVER_NOT_ACTIVE', 'Driver has no verified profile');
+  if (isCompanion(prof.member_type) && (input.outcome === 'POINTS_AND_CASH' || input.override?.cashMinor)) {
+    throw new DomainError('VALIDATION_FAILED', 'Companions earn points only', { field: 'outcome' });
+  }
   if (input.vehicleClassId && input.vehicleClassId !== prof.vehicle_class_id) {
     throw new DomainError('VALIDATION_FAILED', 'Vehicle class does not match the verified driver profile');
   }

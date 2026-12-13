@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { DomainError } from '@tf/domain';
+import { COMPANION_TYPES, DomainError, isCompanion } from '@tf/domain';
 import { many, one, pool, tx } from '../db.js';
 import { h } from '../http/async.js';
 import { actorOf, idempotencyKey, uuidParam } from '../http/ctx.js';
@@ -8,7 +8,7 @@ import { auth, requireAuth } from '../auth/middleware.js';
 import { balances } from '../ledger/ledger.js';
 import { newObjectKey, signedUrl } from '../lib/storage.js';
 import { emitRealtime } from '../services/notify.js';
-import { registerDevice, registerDriver, hasAnyDevice } from '../services/drivers.js';
+import { registerDevice, registerDriver, hasAnyDevice, memberTypeOf } from '../services/drivers.js';
 import { cancelOrder, confirmOrder, orderView } from '../services/orders.js';
 import { verifyOtp } from '../services/otp.js';
 import { transitionWithdrawal, requestWithdrawal, withdrawalView } from '../services/withdrawals.js';
@@ -21,30 +21,49 @@ const active = requireAuth(['driver']);
 
 /** Public: vehicle classes for the registration form. */
 driverRouter.get('/vehicle-classes', h(async (_req, res) => {
-  res.json(await many(pool, `SELECT id, code, name_ar, name_en FROM vehicle_classes WHERE active ORDER BY code`));
+  res.json(await many(pool, `SELECT id, code, name_ar, name_en FROM vehicle_classes WHERE active AND member_type = 'driver' ORDER BY code`));
 }));
 
 driverRouter.get('/server-time', (_req, res) => { res.json({ server_time: new Date().toISOString() }); });
 
+/** Apps installed before companions existed send no member_type: they register drivers. */
+const registerBody = z.preprocess(
+  (v) => (v && typeof v === 'object' && !('member_type' in v) ? { ...v, member_type: 'driver' } : v),
+  z.union([
+    z.object({
+      member_type: z.literal('driver'),
+      name: z.string().trim().min(2).max(100),
+      license_no: z.string().trim().min(4).max(40),
+      national_id: z.string().trim().min(6).max(30).optional(),
+      plate: z.string().trim().min(2).max(20),
+      vehicle_class_id: z.string().uuid(),
+      license_image_key: z.string().max(200).optional(),
+    }),
+    z.object({
+      member_type: z.enum(COMPANION_TYPES),
+      name: z.string().trim().min(2).max(100),
+      id_image_key: z.string().max(200),
+    }),
+  ]));
+
 driverRouter.post('/register', onboarding, h(async (req, res) => {
-  const b = z.object({
-    name: z.string().trim().min(2).max(100),
-    license_no: z.string().trim().min(4).max(40),
-    national_id: z.string().trim().min(6).max(30).optional(),
-    plate: z.string().trim().min(2).max(20),
-    vehicle_class_id: z.string().uuid(),
-    license_image_key: z.string().max(200).optional(),
-  }).parse(req.body);
-  await tx((c) => registerDriver(c, auth(req).userId, {
-    name: b.name, licenseNo: b.license_no, nationalId: b.national_id, plate: b.plate,
+  const b = registerBody.parse(req.body);
+  await tx((c) => registerDriver(c, auth(req).userId, b.member_type === 'driver' ? {
+    memberType: 'driver', name: b.name, licenseNo: b.license_no, nationalId: b.national_id, plate: b.plate,
     vehicleClassId: b.vehicle_class_id, licenseImageKey: b.license_image_key,
-  }, actorOf(req)));
+  } : { memberType: b.member_type, name: b.name, idImageKey: b.id_image_key }, actorOf(req)));
   res.status(201).json({ verification_status: 'pending' });
 }));
 
 driverRouter.post('/uploads/license', onboarding, h(async (req, res) => {
   const b = z.object({ content_type: z.enum(['image/jpeg', 'image/png', 'image/webp']) }).parse(req.body);
   const key = newObjectKey('license', b.content_type.split('/')[1]!.replace('jpeg', 'jpg'));
+  res.json({ key, upload_url: signedUrl('put', key, 600), method: 'PUT' });
+}));
+
+driverRouter.post('/uploads/id-card', onboarding, h(async (req, res) => {
+  const b = z.object({ content_type: z.enum(['image/jpeg', 'image/png', 'image/webp']) }).parse(req.body);
+  const key = newObjectKey('id-card', b.content_type.split('/')[1]!.replace('jpeg', 'jpg'));
   res.json({ key, upload_url: signedUrl('put', key, 600), method: 'PUT' });
 }));
 
@@ -70,7 +89,7 @@ driverRouter.post('/devices', onboarding, h(async (req, res) => {
 driverRouter.get('/me', onboarding, h(async (req, res) => {
   const a = auth(req);
   const me = await one(pool,
-    `SELECT u.id, u.name, u.phone, u.status, p.plate, p.verification_status, p.reject_reason, p.vehicle_class_id,
+    `SELECT u.id, u.name, u.phone, u.status, p.member_type, p.plate, p.verification_status, p.reject_reason, p.vehicle_class_id,
             vc.name_ar AS vehicle_class_name
      FROM users u LEFT JOIN driver_profiles p ON p.user_id = u.id LEFT JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id
      WHERE u.id = $1`, [a.userId]);
@@ -140,6 +159,7 @@ driverRouter.post('/withdrawals', requireAuth(['driver']), h(async (req, res) =>
   const a = auth(req);
   const key = idempotencyKey(req);
   const w = await tx(async (c) => {
+    if (isCompanion(await memberTypeOf(c, a.userId))) throw new DomainError('FORBIDDEN', 'Companions have no cash balance');
     const u = await one(c, `SELECT phone FROM users WHERE id = $1`, [a.userId]);
     await verifyOtp(c, u.phone, 'withdrawal', b.otp);
     return requestWithdrawal(c, { driverId: a.userId, amountMinor: b.amount_minor, method: b.method, destination: b.destination, idempotencyKey: key, actor: actorOf(req) });

@@ -22,12 +22,12 @@ export function Login() {
         {!sent ? (
           <form onSubmit={run(async () => setSent(await api.post('/v1/auth/otp/request', { phone, purpose: 'login' })))}>
             <h2>إنشاء حساب أو تسجيل الدخول</h2>
-            <p className="lead">اجمع النقاط في كل زيارة، واستخدمها في الاستراحة أو اسحب رصيدك النقدي.</p>
+            <p className="lead">للسائق والمصور والأمن وقائد الرحلة: اجمع النقاط في كل زيارة واستخدمها في الاستراحة.</p>
             <Field label="رقم الهاتف">
               <input type="tel" inputMode="tel" autoComplete="tel" placeholder="01xxxxxxxxx" value={phone} onChange={(e) => setPhone(e.target.value)} required autoFocus />
             </Field>
             <button className="btn brand block" disabled={busy || phone.length < 10}><Phone {...ic} />متابعة</button>
-            <p className="foot"><b>أول مرة؟</b> نفس الخطوة تنشئ حسابك: أدخل رقمك، ثم الرمز، ثم بياناتك وصورة الرخصة.</p>
+            <p className="foot"><b>أول مرة؟</b> نفس الخطوة تنشئ حسابك: أدخل رقمك، ثم الرمز، ثم اختر نوع حسابك وأكمل بياناتك.</p>
           </form>
         ) : (
           <form onSubmit={run(async () => { const r = await api.post('/v1/auth/otp/verify', { phone: sent.phone, code }); api.setTokens(r); })}>

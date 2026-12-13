@@ -43,7 +43,7 @@ function Shell() {
         <div className="brand"><Logo className="" /><span>لوحة الإدارة</span></div>
         {link('/', 'الرئيسية', LayoutDashboard)}
         <div className="group">المهام</div>
-        {link('/drivers', 'السائقون', Users, p.drivers)}
+        {link('/drivers', 'السائقون والمرافقون', Users, p.drivers)}
         {link('/device-approvals', 'أجهزة السائقين', Smartphone, p.devices)}
         {link('/withdrawals', 'طلبات السحب', Banknote, p.withdrawals)}
         {link('/flagged', 'أحداث للمراجعة', Flag, p.flagged)}
@@ -53,7 +53,7 @@ function Shell() {
         {link('/audit', 'سجل التدقيق', ScrollText)}
         <div className="group">الإعداد</div>
         {link('/catalog', 'الأصناف والأسعار', Package)}
-        {link('/vehicle-classes', 'فئات المركبات', Car)}
+        {link('/vehicle-classes', 'الفئات والنقاط', Car)}
         {link('/staff', 'الموظفون والأجهزة', UserCog)}
         {link('/settings', 'الإعدادات', SettingsIcon)}
         <div className="user">

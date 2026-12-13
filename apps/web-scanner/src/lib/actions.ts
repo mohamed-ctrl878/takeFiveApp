@@ -1,12 +1,12 @@
 import { computeReward, priceOrder, type Asset, type CatalogItemPrice, type RewardOutcome } from '@tf/domain';
 import { parseQr, verifyQr } from '@tf/qr-protocol';
-import { ApiError, uuidv7 } from '@tf/web-common';
+import { ApiError, uuidv7, type MemberType } from '@tf/web-common';
 import { db, getSnapshot, type CachedDriver } from './db';
 import { api, device, staff } from './session';
 import { now, syncNow } from './sync';
 
 export interface DriverCard {
-  driver_id: string; name: string; plate: string;
+  driver_id: string; name: string; member_type: MemberType; plate: string | null;
   vehicle_class: { id: string; name_ar: string; reward_points: number; reward_cash_minor: number };
   cooldown: { active: boolean; next_eligible_at: string | null };
   balance: { points: number; cash_minor: number };
@@ -72,7 +72,7 @@ async function cardFromCache(qr: string, d: CachedDriver): Promise<DriverCard> {
   const last = await localLastReward(d.driver_id);
   const next = last ? last + s.settings.cooldownMinutes * 60_000 : null;
   return {
-    driver_id: d.driver_id, name: d.name, plate: d.plate,
+    driver_id: d.driver_id, name: d.name, member_type: d.member_type ?? 'driver', plate: d.plate,
     vehicle_class: { id: d.vehicle_class_id, name_ar: vc?.name_ar ?? '', reward_points: vc?.reward_points ?? 0, reward_cash_minor: vc?.reward_cash_minor ?? 0 },
     cooldown: { active: next !== null && next > now(), next_eligible_at: next && next > now() ? new Date(next).toISOString() : null },
     balance: await localBalance(d.driver_id), offline: true, qr,

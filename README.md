@@ -70,10 +70,13 @@ Separate terminals, if you prefer: `pnpm db:up`, `pnpm dev:api`, `pnpm dev:worke
 
 Owner account without the browser (headless servers): `pnpm create-owner --name "Owner" --email owner@example.com --password "long-password-here"`.
 
+**Companions:** photographers, security and trip leaders sign up in the driver app by choosing their type, with a name and
+an ID-card photo only. They earn food points per visit (set under Classes and points, 0 until configured) and never cash.
+
 ## Tests
 
 ```bash
-corepack pnpm@9.15.0 test   # 77 tests: domain, QR protocol, and API integration (needs the DB container)
+corepack pnpm@9.15.0 test   # 100 tests: domain, QR protocol, and API integration (needs the DB container)
 ```
 
 The API suite creates a throwaway `takefive_test` database. It covers every doc 06 §12 must-pass offline

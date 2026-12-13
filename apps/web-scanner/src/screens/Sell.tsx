@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Asset } from '@tf/domain';
 import { ArrowRight, Hourglass, Minus, Plus, ShoppingCart, Smartphone } from 'lucide-react';
-import { ErrorBox, fmtAsset, ic, Notice, useInterval, useRealtime } from '@tf/web-common';
+import { ErrorBox, fmtAsset, ic, isCompanion, Notice, useInterval, useRealtime } from '@tf/web-common';
 import { createOrder, offlinePurchase, type DriverCard } from '../lib/actions';
 import { db, type CachedItem } from '../lib/db';
 import { api } from '../lib/session';
@@ -59,7 +59,7 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
     return (
       <div className="card stack center" style={{ padding: '2rem 1.3rem' }}>
         <div style={{ width: 72, height: 72, borderRadius: 22, margin: '0 auto', display: 'grid', placeItems: 'center', background: 'var(--navy-soft)', color: 'var(--navy)' }}><Smartphone {...ic} style={{ width: 34, height: 34 }} /></div>
-        <h2>بانتظار تأكيد السائق</h2>
+        <h2>بانتظار التأكيد من الهاتف</h2>
         <div style={{ fontSize: '2.2rem', fontWeight: 800, color: 'var(--navy)' }}>{fmtAsset(order.total, asset)}</div>
         <p className="muted">اطلب من {card.name} مراجعة المبلغ وتأكيده على هاتفه.</p>
         <div className="row" style={{ justifyContent: 'center' }}><span className="spinner" style={{ padding: 0 }}><span className="dot" /></span><span className="chip"><Hourglass {...ic} />{secs} ثانية</span></div>
@@ -73,10 +73,10 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
       <div className="card">
         <div className="card-head">
           <h2><ShoppingCart {...ic} />بيع لـ {card.name}</h2>
-          <div className="seg">
+          {!isCompanion(card.member_type) && <div className="seg">
             <button className={asset === 'POINTS' ? 'on' : ''} onClick={() => { setAsset('POINTS'); setCart({}); }}>نقاط</button>
             <button className={asset === 'EGP' ? 'on' : ''} onClick={() => { setAsset('EGP'); setCart({}); }}>نقدي</button>
-          </div>
+          </div>}
         </div>
         <p className="muted small" style={{ marginTop: 0 }}>الرصيد{card.offline ? ' (آخر معروف)' : ''}: <b>{fmtAsset(balance, asset)}</b></p>
         <div>
@@ -96,7 +96,7 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
           })}
         </div>
       </div>
-      {total > balance && <Notice kind="warn">الإجمالي أكبر من رصيد السائق.</Notice>}
+      {total > balance && <Notice kind="warn">الإجمالي أكبر من الرصيد.</Notice>}
       <ErrorBox error={error} />
       <div className="total-bar">
         <div><div className="muted small">الإجمالي</div><div className="v">{fmtAsset(total, asset)}</div></div>

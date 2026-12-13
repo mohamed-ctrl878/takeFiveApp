@@ -1,4 +1,4 @@
-import { createApi, idbKv } from '@tf/web-common';
+import { createApi, idbKv, type MemberType } from '@tf/web-common';
 import { generateDeviceKeyPair, signBytes, createQr } from '@tf/qr-protocol';
 
 export const api = createApi({ storageKey: 'tf.driver.tokens' });
@@ -42,7 +42,7 @@ export async function signText(key: DeviceKey, text: string) {
 }
 
 export interface Me {
-  id: string; name: string; phone: string; status: string; plate: string | null;
+  id: string; name: string; phone: string; status: string; member_type: MemberType | null; plate: string | null;
   verification_status: 'pending' | 'approved' | 'rejected' | 'suspended' | null; reject_reason: string | null;
   vehicle_class_name: string | null; rest_name: string;
   devices: { id: string; kid: string; status: 'pending' | 'active' | 'revoked' }[];

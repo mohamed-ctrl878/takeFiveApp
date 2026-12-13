@@ -1,15 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { DomainError, mergeSettings } from '@tf/domain';
+import { COMPANION_TYPES, isCompanion, MEMBER_TYPES, DomainError, mergeSettings } from '@tf/domain';
 import { many, one, pool, tx, type Db } from '../db.js';
 import { h } from '../http/async.js';
 import { actorOf, idempotencyKey, uuidParam } from '../http/ctx.js';
 import { auth, requireAuth } from '../auth/middleware.js';
 import { decryptField, hashPassword, randomToken, sha256 } from '../lib/crypto.js';
-import { signedUrl } from '../lib/storage.js';
+import { newObjectKey, signedUrl } from '../lib/storage.js';
 import { balances, post, reconcile } from '../ledger/ledger.js';
 import { audit } from '../services/audit.js';
-import { approveDevice, changeDriverStatus, registerDriver, revokeDevice } from '../services/drivers.js';
+import { approveDevice, changeDriverStatus, memberTypeOf, registerDriver, revokeDevice } from '../services/drivers.js';
 import { emitRealtime, notifyUser } from '../services/notify.js';
 import { normalizePhone } from '../services/otp.js';
 import { getRest } from '../services/settings.js';
@@ -31,15 +31,18 @@ const withClient = async <T>(fn: (c: Db) => Promise<T>) => {
  * own phone with the phone number + OTP; that first phone is activated without a second approval.
  */
 adminRouter.post('/drivers', h(async (req, res) => {
-  const b = z.object({
-    phone: z.string().trim().min(8).max(20),
-    name: z.string().trim().min(2).max(100),
-    license_no: z.string().trim().min(4).max(40),
-    national_id: z.string().trim().min(6).max(30).optional(),
-    plate: z.string().trim().min(2).max(20),
-    vehicle_class_id: z.string().uuid(),
-    approve: z.boolean().default(true),
-  }).parse(req.body);
+  const common = { phone: z.string().trim().min(8).max(20), name: z.string().trim().min(2).max(100), approve: z.boolean().default(true) };
+  const b = z.union([
+    z.object({
+      ...common,
+      member_type: z.literal('driver').default('driver'),
+      license_no: z.string().trim().min(4).max(40),
+      national_id: z.string().trim().min(6).max(30).optional(),
+      plate: z.string().trim().min(2).max(20),
+      vehicle_class_id: z.string().uuid(),
+    }),
+    z.object({ ...common, member_type: z.enum(COMPANION_TYPES), id_image_key: z.string().max(200) }),
+  ]).parse(req.body);
   const phone = normalizePhone(b.phone);
   const actor = actorOf(req);
   const id = await tx(async (c) => {
@@ -47,26 +50,34 @@ adminRouter.post('/drivers', h(async (req, res) => {
     if (existing) throw new DomainError('DUPLICATE', 'Phone already registered', { field: 'phone' });
     const u = await one(c, `INSERT INTO users (role, phone, name, status) VALUES ('driver',$1,$2,'pending') RETURNING id`, [phone, b.name]);
     await c.query(`INSERT INTO user_status_events (user_id, status, by_user_id) VALUES ($1,'pending',$2)`, [u.id, actor.userId ?? null]);
-    await registerDriver(c, u.id, {
-      name: b.name, licenseNo: b.license_no, nationalId: b.national_id, plate: b.plate, vehicleClassId: b.vehicle_class_id,
-    }, actor, { byStaff: true });
+    await registerDriver(c, u.id, b.member_type === 'driver' ? {
+      memberType: 'driver', name: b.name, licenseNo: b.license_no, nationalId: b.national_id, plate: b.plate, vehicleClassId: b.vehicle_class_id,
+    } : { memberType: b.member_type, name: b.name, idImageKey: b.id_image_key }, actor, { byStaff: true });
     if (b.approve) await changeDriverStatus(c, u.id, 'approve', actor);
     return u.id as string;
   });
   res.status(201).json({ id, phone });
 }));
 
+adminRouter.post('/uploads/id-card', h(async (req, res) => {
+  const b = z.object({ content_type: z.enum(['image/jpeg', 'image/png', 'image/webp']) }).parse(req.body);
+  const key = newObjectKey('id-card', b.content_type.split('/')[1]!.replace('jpeg', 'jpg'));
+  res.json({ key, upload_url: signedUrl('put', key, 600), method: 'PUT' });
+}));
+
 adminRouter.get('/drivers', h(async (req, res) => {
   const q = z.object({
     status: z.enum(['pending', 'approved', 'rejected', 'suspended']).optional(),
+    member_type: z.enum(MEMBER_TYPES).optional(),
     q: z.string().max(50).optional(),
   }).parse(req.query);
   res.json(await many(pool,
-    `SELECT u.id, u.name, u.phone, u.status, p.plate, p.verification_status, p.created_at, p.verified_at, vc.name_ar AS vehicle_class
+    `SELECT u.id, u.name, u.phone, u.status, p.member_type, p.plate, p.verification_status, p.created_at, p.verified_at, vc.name_ar AS vehicle_class
      FROM users u JOIN driver_profiles p ON p.user_id = u.id JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id
      WHERE ($1::text IS NULL OR p.verification_status = $1)
        AND ($2::text IS NULL OR u.name ILIKE '%' || $2 || '%' OR p.plate ILIKE '%' || $2 || '%' OR u.phone LIKE '%' || $2 || '%')
-     ORDER BY p.created_at DESC LIMIT 200`, [q.status ?? null, q.q ?? null]));
+       AND ($3::text IS NULL OR p.member_type = $3)
+     ORDER BY p.created_at DESC LIMIT 200`, [q.status ?? null, q.q ?? null, q.member_type ?? null]));
 }));
 
 /** Detail with decrypted identifiers and a short-lived license image link. Reading PII is audited. */
@@ -84,12 +95,13 @@ adminRouter.get('/drivers/:id', h(async (req, res) => {
     const visits = await many(c,
       `SELECT id, occurred_at, outcome, points, cash_minor, source FROM visits WHERE driver_id = $1 ORDER BY occurred_at DESC LIMIT 20`, [id]);
     return {
-      id: d.id, name: d.name, phone: d.phone, status: d.status, plate: d.plate,
+      id: d.id, name: d.name, phone: d.phone, status: d.status, member_type: d.member_type, plate: d.plate,
       vehicle_class_id: d.vehicle_class_id, vehicle_class: d.vehicle_class,
       verification_status: d.verification_status, reject_reason: d.reject_reason, verified_at: d.verified_at, created_at: d.created_at,
-      license_no: decryptField(d.license_no_enc),
+      license_no: d.license_no_enc ? decryptField(d.license_no_enc) : null,
       national_id: d.national_id_enc ? decryptField(d.national_id_enc) : null,
       license_image_url: d.license_image_key ? signedUrl('get', d.license_image_key, 300) : null,
+      id_image_url: d.id_image_key ? signedUrl('get', d.id_image_key, 300) : null,
       balance: await balances(c, id), devices, recent_visits: visits,
     };
   });
@@ -135,7 +147,7 @@ const vcSchema = z.object({
   active: z.boolean().default(true),
 });
 adminRouter.get('/vehicle-classes', h(async (_req, res) => {
-  res.json(await many(pool, `SELECT * FROM vehicle_classes ORDER BY code`));
+  res.json(await many(pool, `SELECT * FROM vehicle_classes ORDER BY member_type = 'driver' DESC, code`));
 }));
 adminRouter.post('/vehicle-classes', h(async (req, res) => {
   const b = vcSchema.parse(req.body);
@@ -156,6 +168,10 @@ adminRouter.patch('/vehicle-classes/:id', h(async (req, res) => {
   const row = await tx(async (c) => {
     const before = await one(c, `SELECT * FROM vehicle_classes WHERE id = $1 FOR UPDATE`, [id]);
     if (!before) throw new DomainError('NOT_FOUND');
+    // Companion rows are fixed: only their points can change, and they never carry cash.
+    if (before.member_type !== 'driver' && Object.keys(b).some((k) => k !== 'reward_points')) {
+      throw new DomainError('VALIDATION_FAILED', 'Only the points of a companion type can be changed');
+    }
     const r = await one(c,
       `UPDATE vehicle_classes SET code = COALESCE($2, code), name_ar = COALESCE($3, name_ar), name_en = COALESCE($4, name_en),
          reward_points = COALESCE($5, reward_points), reward_cash_minor = COALESCE($6, reward_cash_minor), active = COALESCE($7, active)
@@ -457,6 +473,9 @@ adminRouter.post('/adjustments', ownerOnly, h(async (req, res) => {
   const out = await tx(async (c) => {
     const d = await one(c, `SELECT 1 FROM wallets WHERE user_id = $1`, [b.driver_id]);
     if (!d) throw new DomainError('NOT_FOUND', 'Driver wallet not found');
+    if (b.asset === 'EGP' && isCompanion(await memberTypeOf(c, b.driver_id))) {
+      throw new DomainError('VALIDATION_FAILED', 'Companions have no cash balance', { field: 'asset' });
+    }
     const sys = b.asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP';
     const r = await post(c, {
       kind: 'ADJUSTMENT', idempotencyKey: `adj:${key}`, actorId: auth(req).userId, sourceType: 'manual',

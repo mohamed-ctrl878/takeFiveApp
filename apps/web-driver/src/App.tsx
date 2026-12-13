@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { Bell, Clock, Hourglass, LogOut, QrCode, ShieldAlert, Smartphone, Wallet } from 'lucide-react';
-import { ErrorBox, ic, Logo, Spinner, UiHost, useLoad, SecureContextNotice, secureContextOk, InstallBanner } from '@tf/web-common';
+import { ErrorBox, ic, Logo, Spinner, UiHost, useLoad, isCompanion, MEMBER_TYPE_AR, SecureContextNotice, secureContextOk, InstallBanner } from '@tf/web-common';
 import { api, keystore, syncClock, type DeviceKey, type Me } from './lib';
 import { Login } from './screens/Login';
 import { Register } from './screens/Register';
@@ -23,12 +23,13 @@ function Authed() {
   const [key, setKey] = useState<DeviceKey | undefined | null>(null);
   useEffect(() => { void syncClock(); keystore.get().then((k) => setKey(k ?? undefined)); }, []);
 
+  const companion = isCompanion(me.data?.member_type);
   const logout = async () => { await api.logout(); };
   const shell = (body: React.ReactNode, tabs = false) => (
     <div className="app">
       <header className="topbar">
         <Logo />
-        <h1>{me.data?.rest_name ?? 'محفظة السائق'}<span className="sub">محفظة السائق</span></h1>
+        <h1>{me.data?.rest_name ?? 'محفظة السائق'}<span className="sub">{companion ? `محفظة ${MEMBER_TYPE_AR[me.data!.member_type!]}` : 'محفظة السائق'}</span></h1>
         <button onClick={logout} aria-label="خروج"><LogOut {...ic} />خروج</button>
       </header>
       <main>{body}</main>
@@ -36,7 +37,7 @@ function Authed() {
         <nav className="tabs">
           <NavLink to="/" end><QrCode {...ic} />رمزي</NavLink>
           <NavLink to="/history"><Clock {...ic} />السجل</NavLink>
-          <NavLink to="/withdraw"><Wallet {...ic} />السحب</NavLink>
+          {!companion && <NavLink to="/withdraw"><Wallet {...ic} />السحب</NavLink>}
           <NavLink to="/notifications"><Bell {...ic} />الإشعارات</NavLink>
         </nav>
       )}
@@ -56,7 +57,7 @@ function Authed() {
   if (m.verification_status === 'pending') {
     return shell(
       <StateCard icon={<Hourglass {...ic} />} title="طلبك قيد المراجعة" onRefresh={me.reload}
-        text="تراجع إدارة الاستراحة بياناتك وصورة الرخصة، وعادة لا يستغرق ذلك طويلاً. سيصلك إشعار فور التفعيل." />,
+        text={`تراجع إدارة الاستراحة بياناتك وصورة ${companion ? 'البطاقة' : 'الرخصة'}، وعادة لا يستغرق ذلك طويلاً. سيصلك إشعار فور التفعيل.`} />,
     );
   }
   if (m.verification_status === 'suspended') {
@@ -79,7 +80,7 @@ function Authed() {
     <Routes>
       <Route path="/" element={<Home me={m} deviceKey={key} />} />
       <Route path="/history" element={<History />} />
-      <Route path="/withdraw" element={<Withdrawals me={m} />} />
+      {!companion && <Route path="/withdraw" element={<Withdrawals me={m} />} />}
       <Route path="/notifications" element={<Notifications />} />
       <Route path="*" element={<Navigate to="/" />} />
     </Routes>,

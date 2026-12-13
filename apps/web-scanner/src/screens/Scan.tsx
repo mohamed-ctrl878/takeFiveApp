@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Car, CircleSlash, CloudOff, ShoppingCart, User, Users, X } from 'lucide-react';
-import { ErrorBox, errorText, fmtMoney, fmtPoints, fmtTime, ic, Notice } from '@tf/web-common';
+import { Car, CircleSlash, CloudOff, IdCard, ShoppingCart, User, Users, X } from 'lucide-react';
+import { ErrorBox, errorText, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
 import { reward, scan, type DriverCard } from '../lib/actions';
 import { getSnapshot } from '../lib/db';
 import { api } from '../lib/session';
@@ -48,6 +48,9 @@ export function ScanScreen({ locked }: { locked: boolean }) {
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
 
+  const companion = isCompanion(card?.member_type);
+  const noPoints = companion && !card?.vehicle_class.reward_points;
+
   if (selling && card) return <Sell card={card} onDone={(text, queued) => { setSelling(false); setCard(null); if (text) setResult({ kind: queued ? 'queued' : 'ok', text }); }} />;
 
   return (
@@ -72,15 +75,15 @@ export function ScanScreen({ locked }: { locked: boolean }) {
           <div className="hero">
             <div className="row between" style={{ position: 'relative', zIndex: 1, marginBottom: '.8rem' }}>
               <div className="row">
-                <span style={{ width: 44, height: 44, borderRadius: 14, background: 'rgba(255,255,255,.15)', display: 'grid', placeItems: 'center' }}><Car {...ic} /></span>
+                <span style={{ width: 44, height: 44, borderRadius: 14, background: 'rgba(255,255,255,.15)', display: 'grid', placeItems: 'center' }}>{companion ? <IdCard {...ic} /> : <Car {...ic} />}</span>
                 <div><div style={{ fontWeight: 800, fontSize: '1.15rem' }}>{card.name}</div>
-                  <div className="k"><span className="ltr">{card.plate}</span> · {card.vehicle_class.name_ar}</div></div>
+                  <div className="k">{companion ? MEMBER_TYPE_AR[card.member_type] : <><span className="ltr">{card.plate}</span> · {card.vehicle_class.name_ar}</>}</div></div>
               </div>
               {card.offline && <span className="chip red"><CloudOff {...ic} />بدون إنترنت</span>}
             </div>
             <div className="hero-grid">
               <div><div className="k">النقاط{card.offline ? ' (آخر معروف)' : ''}</div><div className="v" style={{ fontSize: '1.4rem' }}>{fmtPoints(card.balance.points)}</div></div>
-              <div><div className="k">النقدي{card.offline ? ' (آخر معروف)' : ''}</div><div className="v" style={{ fontSize: '1.4rem' }}>{fmtMoney(card.balance.cash_minor)}</div></div>
+              {!companion && <div><div className="k">النقدي{card.offline ? ' (آخر معروف)' : ''}</div><div className="v" style={{ fontSize: '1.4rem' }}>{fmtMoney(card.balance.cash_minor)}</div></div>}
             </div>
           </div>
           {card.cooldown.active ? (
@@ -88,16 +91,16 @@ export function ScanScreen({ locked }: { locked: boolean }) {
           ) : (
             <>
               <div className="muted small" style={{ fontWeight: 700 }}>المكافأة</div>
-              <button className="btn huge" disabled={busy} onClick={() => doReward('POINTS')}>
-                <User {...ic} />السائق وحده · {fmtPoints(card.vehicle_class.reward_points)}
-              </button>
-              {needPhoto && (
+              {noPoints ? <Notice kind="warn">لم تحدد الإدارة نقاط «{MEMBER_TYPE_AR[card.member_type]}» بعد.</Notice> : <button className="btn huge" disabled={busy} onClick={() => doReward('POINTS')}>
+                <User {...ic} />{companion ? 'منح نقاط الطعام' : 'السائق وحده'} ({fmtPoints(card.vehicle_class.reward_points)})
+              </button>}
+              {needPhoto && !companion && (
                 <label className="field"><span className="field-label">صورة لوحة المركبة (مطلوبة للنقدي)</span>
                   <input type="file" accept="image/*" capture="environment" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} /></label>
               )}
-              {card.vehicle_class.reward_cash_minor > 0 && (
+              {!companion && card.vehicle_class.reward_cash_minor > 0 && (
                 <button className="btn huge brand" disabled={busy} onClick={() => doReward('POINTS_AND_CASH')}>
-                  <Users {...ic} />معه ركاب · {fmtPoints(card.vehicle_class.reward_points)} + {fmtMoney(card.vehicle_class.reward_cash_minor)}
+                  <Users {...ic} />معه ركاب ({fmtPoints(card.vehicle_class.reward_points)} + {fmtMoney(card.vehicle_class.reward_cash_minor)})
                 </button>
               )}
               <button className="btn ghost block" disabled={busy} onClick={() => doReward('NONE')}><CircleSlash {...ic} />تسجيل زيارة بدون مكافأة</button>
@@ -108,7 +111,7 @@ export function ScanScreen({ locked }: { locked: boolean }) {
         </div>
       )}
       {busy && !card && <p className="muted center">جارٍ التحقق…</p>}
-      {error && card === null ? <p className="muted small center">{errorText(error).includes('QR') ? 'اطلب من السائق عرض الرمز مرة أخرى.' : ''}</p> : null}
+      {error && card === null ? <p className="muted small center">{errorText(error).includes('QR') ? 'اطلب منه عرض الرمز مرة أخرى.' : ''}</p> : null}
     </div>
   );
 }

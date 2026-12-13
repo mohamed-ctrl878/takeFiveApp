@@ -1,19 +1,28 @@
-import { DomainError } from '@tf/domain';
+import { DomainError, MEMBER_TYPE_AR, type CompanionType, type MemberType } from '@tf/domain';
 import { verifyQr, type DriverDirectoryEntry, type QrPayload } from '@tf/qr-protocol';
 import { many, one, type Db } from '../db.js';
 import { encryptField, lookupHash } from '../lib/crypto.js';
+import { objectExists } from '../lib/storage.js';
 import { ensureDriverWallets } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser } from './notify.js';
 import { getRest } from './settings.js';
 
-export interface RegisterInput {
+export interface DriverInput {
+  memberType: 'driver';
   name: string;
   licenseNo: string;
   nationalId?: string;
   plate: string;
   vehicleClassId: string;
   licenseImageKey?: string;
+}
+/** Companions need only a name and an ID-card photo (the phone is verified by OTP). */
+export interface CompanionInput { memberType: CompanionType; name: string; idImageKey: string }
+export type RegisterInput = DriverInput | CompanionInput;
+
+export async function memberTypeOf(c: Db, userId: string): Promise<MemberType> {
+  return (await one(c, `SELECT member_type FROM driver_profiles WHERE user_id = $1`, [userId]))?.member_type ?? 'driver';
 }
 
 const normPlate = (p: string) => p.normalize('NFKC').replace(/\s+/g, ' ').trim().toUpperCase();
@@ -22,30 +31,43 @@ const normPlate = (p: string) => p.normalize('NFKC').replace(/\s+/g, ' ').trim()
 export async function registerDriver(c: Db, userId: string, input: RegisterInput, actor: AuditActor, opts: { byStaff?: boolean } = {}) {
   const u = await one(c, `SELECT id, role, status FROM users WHERE id = $1 FOR UPDATE`, [userId]);
   if (!u || u.role !== 'driver') throw new DomainError('FORBIDDEN');
-  const existing = await one(c, `SELECT verification_status FROM driver_profiles WHERE user_id = $1 FOR UPDATE`, [userId]);
+  const existing = await one(c, `SELECT verification_status, member_type FROM driver_profiles WHERE user_id = $1 FOR UPDATE`, [userId]);
   if (existing && existing.verification_status !== 'rejected' && existing.verification_status !== 'pending') {
     throw new DomainError('INVALID_STATE', `Profile is ${existing.verification_status}`);
   }
-  const vc = await one(c, `SELECT id FROM vehicle_classes WHERE id = $1 AND active`, [input.vehicleClassId]);
-  if (!vc) throw new DomainError('VALIDATION_FAILED', 'Unknown vehicle class');
-
-  const vals = [
-    userId, encryptField(input.licenseNo), lookupHash(input.licenseNo),
-    input.nationalId ? encryptField(input.nationalId) : null, input.nationalId ? lookupHash(input.nationalId) : null,
-    input.licenseImageKey ?? null, normPlate(input.plate), input.vehicleClassId,
-  ];
+  let vals: unknown[];
+  if (input.memberType === 'driver') {
+    const vc = await one(c, `SELECT id FROM vehicle_classes WHERE id = $1 AND active AND member_type = 'driver'`, [input.vehicleClassId]);
+    if (!vc) throw new DomainError('VALIDATION_FAILED', 'Unknown vehicle class');
+    vals = [
+      userId, encryptField(input.licenseNo), lookupHash(input.licenseNo),
+      input.nationalId ? encryptField(input.nationalId) : null, input.nationalId ? lookupHash(input.nationalId) : null,
+      input.licenseImageKey ?? null, normPlate(input.plate), input.vehicleClassId, 'driver', null,
+    ];
+  } else {
+    if (!/^id-card\/[0-9-]+\/[A-Za-z0-9_-]+\.(jpg|png|webp)$/.test(input.idImageKey) || !(await objectExists(input.idImageKey))) {
+      throw new DomainError('VALIDATION_FAILED', 'ID card photo is required', { field: 'id_image_key' });
+    }
+    // Companions can never hold cash: an account that somehow has some keeps its driver type.
+    const egp = await one(c, `SELECT balance FROM wallets WHERE user_id = $1 AND code = 'EGP'`, [userId]);
+    if (Number(egp?.balance ?? 0) > 0) throw new DomainError('INVALID_STATE', 'Account holds a cash balance');
+    const reward = await one(c, `SELECT id FROM vehicle_classes WHERE member_type = $1`, [input.memberType]);
+    if (!reward) throw new DomainError('VALIDATION_FAILED', 'Unknown member type');
+    vals = [userId, null, null, null, null, null, null, reward.id, input.memberType, input.idImageKey];
+  }
   try {
     await c.query('SAVEPOINT reg');
     if (existing) {
       await c.query(
         `UPDATE driver_profiles SET license_no_enc=$2, license_no_hash=$3, national_id_enc=$4, national_id_hash=$5,
-           license_image_key=COALESCE($6, license_image_key), plate=$7, vehicle_class_id=$8,
+           license_image_key=CASE WHEN $9 = 'driver' THEN COALESCE($6, license_image_key) END, plate=$7, vehicle_class_id=$8,
+           member_type=$9, id_image_key=$10,
            verification_status='pending', reject_reason=NULL, verified_by=NULL, verified_at=NULL
          WHERE user_id=$1`, vals);
     } else {
       await c.query(
         `INSERT INTO driver_profiles (user_id, license_no_enc, license_no_hash, national_id_enc, national_id_hash,
-           license_image_key, plate, vehicle_class_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, vals);
+           license_image_key, plate, vehicle_class_id, member_type, id_image_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, vals);
     }
     await c.query('RELEASE SAVEPOINT reg');
   } catch (e) {
@@ -59,10 +81,11 @@ export async function registerDriver(c: Db, userId: string, input: RegisterInput
   }
   await c.query(`UPDATE users SET name = $2, status = 'pending' WHERE id = $1`, [userId, input.name.trim()]);
   await ensureDriverWallets(c, userId);
-  await audit(c, actor, opts.byStaff ? 'driver.register_by_staff' : existing ? 'driver.resubmit' : 'driver.register', 'driver', userId, { plate: normPlate(input.plate) });
+  await audit(c, actor, opts.byStaff ? 'driver.register_by_staff' : existing ? 'driver.resubmit' : 'driver.register', 'driver', userId,
+    { member_type: input.memberType, ...(input.memberType === 'driver' ? { plate: normPlate(input.plate) } : {}) });
   if (opts.byStaff) return;
   const admins = await many(c, `SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`);
-  for (const a of admins) await notifyUser(c, a.id, 'driver.pending', 'سائق جديد بانتظار المراجعة', input.name, { driver_id: userId });
+  for (const a of admins) await notifyUser(c, a.id, 'driver.pending', `${MEMBER_TYPE_AR[input.memberType]} جديد بانتظار المراجعة`, input.name, { driver_id: userId });
 }
 
 async function statusEvent(c: Db, userId: string, status: string, by: string | undefined, reason?: string) {
@@ -128,7 +151,7 @@ export async function registerDevice(c: Db, driverId: string, kid: string, publi
   await audit(c, actor, first ? 'driver_device.first_activate' : 'driver_device.register', 'driver_device', row.id, { kid });
   if (p?.verification_status === 'approved' && !first) {
     const admins = await many(c, `SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`);
-    for (const a of admins) await notifyUser(c, a.id, 'device.pending', 'جهاز جديد لسائق بانتظار الموافقة', kid, { driver_id: driverId });
+    for (const a of admins) await notifyUser(c, a.id, 'device.pending', 'هاتف جديد بانتظار الموافقة', kid, { driver_id: driverId });
   }
   return row;
 }
@@ -204,7 +227,7 @@ export async function consumeNonce(c: Db, p: QrPayload, purpose: 'REWARD' | 'PUR
 export async function driverCard(c: Db, driverId: string) {
   const { settings } = await getRest(c);
   const d = await one(c,
-    `SELECT u.id, u.name, p.plate, p.vehicle_class_id, vc.code AS vc_code, vc.name_ar AS vc_name_ar,
+    `SELECT u.id, u.name, p.member_type, p.plate, p.vehicle_class_id, vc.code AS vc_code, vc.name_ar AS vc_name_ar,
             vc.reward_points, vc.reward_cash_minor
      FROM users u JOIN driver_profiles p ON p.user_id = u.id JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id
      WHERE u.id = $1`, [driverId]);
@@ -216,6 +239,7 @@ export async function driverCard(c: Db, driverId: string) {
   return {
     driver_id: d.id,
     name: d.name,
+    member_type: d.member_type as MemberType,
     plate: d.plate,
     vehicle_class: { id: d.vehicle_class_id, code: d.vc_code, name_ar: d.vc_name_ar, reward_points: d.reward_points, reward_cash_minor: d.reward_cash_minor },
     cooldown: { active: nextEligible !== null && nextEligible > new Date(), next_eligible_at: nextEligible && nextEligible > new Date() ? nextEligible.toISOString() : null },

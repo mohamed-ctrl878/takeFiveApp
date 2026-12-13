@@ -31,7 +31,7 @@ export function Dashboard() {
       </PageHead>
 
       <div className="stats">
-        <Kpi to="/drivers?status=pending" icon={<UserCheck {...ic} />} v={fmtNum(p.drivers)} k="سائقون بانتظار المراجعة" hot={p.drivers > 0} />
+        <Kpi to="/drivers?status=pending" icon={<UserCheck {...ic} />} v={fmtNum(p.drivers)} k="طلبات تسجيل بانتظار المراجعة" hot={p.drivers > 0} />
         <Kpi to="/device-approvals" icon={<Smartphone {...ic} />} v={fmtNum(p.devices)} k="هواتف بانتظار الموافقة" hot={p.devices > 0} />
         <Kpi to="/withdrawals" icon={<Banknote {...ic} />} v={fmtNum(p.withdrawals)} k="طلبات سحب مفتوحة" hot={p.withdrawals > 0} />
         <Kpi to="/flagged" icon={<Flag {...ic} />} v={fmtNum(p.flagged)} k="أحداث للمراجعة" hot={p.flagged > 0} />

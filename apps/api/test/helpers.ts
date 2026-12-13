@@ -26,6 +26,8 @@ export async function resetDb(settings: Record<string, unknown> = {}) {
     ('system','ISSUANCE_POINTS','POINTS'),('system','ISSUANCE_EGP','EGP'),('system','SALES_POINTS','POINTS'),('system','SALES_EGP','EGP'),
     ('system','WITHDRAWAL_HOLD_EGP','EGP'),('system','PAYOUTS_EGP','EGP'),('system','ADJUSTMENTS_POINTS','POINTS'),('system','ADJUSTMENTS_EGP','EGP'),
     ('system','WRITE_OFFS_POINTS','POINTS'),('system','WRITE_OFFS_EGP','EGP')`);
+  await owner.query(`INSERT INTO vehicle_classes (code, name_ar, reward_points, reward_cash_minor, member_type) VALUES
+    ('PHOTOGRAPHER','مصور',0,0,'photographer'),('SECURITY','أمن',0,0,'security'),('TRIP_LEADER','قائد رحلة',0,0,'trip_leader')`);
   await owner.query(`UPDATE rest_settings SET settings = $1, name = 'استراحة الاختبار'`, [JSON.stringify(settings)]);
   clearLedgerCaches();
   otpIpLimiter.reset();

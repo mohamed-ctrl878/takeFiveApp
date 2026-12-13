@@ -1,8 +1,9 @@
 import Dexie, { type Table } from 'dexie';
 import type { RestSettings } from '@tf/domain';
+import type { MemberType } from '@tf/web-common';
 
 export interface CachedDriver {
-  driver_id: string; name: string; plate: string; vehicle_class_id: string; status: string;
+  driver_id: string; name: string; member_type?: MemberType; plate: string | null; vehicle_class_id: string; status: string;
   keys: { kid: string; public_jwk: JsonWebKey; revoked: boolean }[];
 }
 export interface CachedVehicleClass { id: string; code: string; name_ar: string; reward_points: number; reward_cash_minor: number; active: boolean }

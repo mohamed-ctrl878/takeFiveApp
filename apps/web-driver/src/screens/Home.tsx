@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Car, CheckCircle2, ShoppingBag, X } from 'lucide-react';
-import { ErrorBox, fmtAsset, fmtMoney, fmtPoints, ic, toast, useInterval, useLoad, useRealtime } from '@tf/web-common';
+import { Car, CheckCircle2, IdCard, ShoppingBag, X } from 'lucide-react';
+import { ErrorBox, fmtAsset, fmtMoney, fmtPoints, ic, isCompanion, MEMBER_TYPE_AR, toast, useInterval, useLoad, useRealtime } from '@tf/web-common';
 import { api, makeQr, nowSec, signText, type DeviceKey, type Me } from '../lib';
 
 const ROTATE_SEC = 30;
@@ -56,14 +56,15 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
     'order.cancelled': (o: Order) => setOrder((cur) => (cur?.order_id === o.order_id ? null : cur)),
   });
 
+  const companion = isCompanion(me.member_type);
   const flash = (t: string) => { toast(t); void wallet.reload(); };
 
   return (
     <div className="stack">
       <div className="hero">
-        <div className="hero-grid">
-          <div><div className="k">النقاط</div><div className="v">{wallet.data ? fmtPoints(wallet.data.points) : '—'}</div></div>
-          <div><div className="k">الرصيد النقدي</div><div className="v">{wallet.data ? fmtMoney(wallet.data.cash_minor) : '—'}</div></div>
+        <div className={companion ? undefined : 'hero-grid'} style={companion ? { position: 'relative', zIndex: 1 } : undefined}>
+          <div><div className="k">{companion ? 'نقاط الطعام' : 'النقاط'}</div><div className="v">{wallet.data ? fmtPoints(wallet.data.points) : '—'}</div></div>
+          {!companion && <div><div className="k">الرصيد النقدي</div><div className="v">{wallet.data ? fmtMoney(wallet.data.cash_minor) : '—'}</div></div>}
         </div>
       </div>
       <div className="qr-box">
@@ -76,8 +77,8 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
         <ErrorBox error={qrError} />
       </div>
       <div className="card tight row">
-        <span className="li-ic" style={{ width: 38, height: 38, borderRadius: 11, display: 'grid', placeItems: 'center', background: 'var(--navy-soft)', color: 'var(--navy)' }}><Car {...ic} /></span>
-        <div className="grow"><b>{me.name}</b><div className="muted small"><span className="ltr">{me.plate}</span> · {me.vehicle_class_name}</div></div>
+        <span className="li-ic" style={{ width: 38, height: 38, borderRadius: 11, display: 'grid', placeItems: 'center', background: 'var(--navy-soft)', color: 'var(--navy)' }}>{companion ? <IdCard {...ic} /> : <Car {...ic} />}</span>
+        <div className="grow"><b>{me.name}</b><div className="muted small">{companion ? MEMBER_TYPE_AR[me.member_type!] : <><span className="ltr">{me.plate}</span> · {me.vehicle_class_name}</>}</div></div>
       </div>
       {order && <ConfirmOrder order={order} deviceKey={deviceKey} onClose={(paid) => { setOrder(null); if (paid) flash('تم الدفع بنجاح'); }} />}
     </div>

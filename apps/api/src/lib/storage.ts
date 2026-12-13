@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { DomainError } from '@tf/domain';
 import { config } from '../config.js';
@@ -41,6 +41,10 @@ export async function putObject(key: string, data: Buffer) {
   const p = pathFor(key);
   await mkdir(dirname(p), { recursive: true });
   await writeFile(p, data);
+}
+
+export async function objectExists(key: string): Promise<boolean> {
+  try { await access(pathFor(key)); return true; } catch { return false; }
 }
 
 export async function getObject(key: string): Promise<Buffer> {
