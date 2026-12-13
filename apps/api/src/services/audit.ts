@@ -1,4 +1,5 @@
-import type { Db } from '../db.js';
+import type pg from 'pg';
+import { many, type Db } from '../db.js';
 
 export interface AuditActor { userId?: string; role?: string; deviceId?: string; ip?: string; requestId?: string }
 
@@ -11,4 +12,44 @@ export async function audit(
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
     [actor.userId ?? null, actor.role ?? null, action, entityType, entityId, JSON.stringify(diff), actor.ip ?? null, actor.deviceId ?? null, actor.requestId ?? null],
   );
+}
+
+/**
+ * Audit rows with everything needed to read them: who it was about (`target`), the cashier and device involved, and the
+ * amounts (`about`). Resolved from the linked record at read time, so rows written before this existed are detailed too.
+ */
+export function listAudit(c: Db | pg.Pool, q: { cursor?: number; entityType?: string; action?: string; limit: number }) {
+  const ref = (type: string) => `CASE WHEN a.entity_type = '${type}' THEN a.entity_id::uuid END`;
+  return many(c as Db,
+    `WITH a AS (
+       SELECT * FROM audit_logs
+       WHERE ($1::bigint IS NULL OR id < $1) AND ($2::text IS NULL OR entity_type = $2) AND ($3::text IS NULL OR action = $3)
+       ORDER BY id DESC LIMIT $4)
+     SELECT a.*, u.name AS actor_name,
+       CASE WHEN t.id IS NOT NULL THEN jsonb_build_object('id', t.id, 'name', t.name, 'role', t.role, 'type', p.member_type) END AS target,
+       jsonb_strip_nulls(jsonb_build_object(
+         'cashier', s.name, 'device', sd.name, 'kid', dd.kid, 'item', ci.name_ar, 'vehicle_class', vc.name_ar,
+         'staff', (SELECT jsonb_agg(x.name ORDER BY x.name) FROM users x WHERE a.diff->'staff_ids' ? x.id::text),
+         'asset', COALESCE(o.pay_asset, CASE WHEN w.id IS NOT NULL THEN 'EGP' END, al.details->>'asset'),
+         'amount', COALESCE(o.total, w.amount_minor, CASE WHEN al.details ? 'asset' THEN (al.details->>'amount')::bigint END),
+         'method', w.method, 'reference', COALESCE(w.paid_reference, w.reference),
+         'items', (SELECT jsonb_agg(jsonb_build_object('name', i.name_snapshot, 'qty', i.qty)) FROM order_items i WHERE i.order_id = o.id),
+         'rule', al.rule, 'flag_type', f.type, 'flag_reason', f.reason_code,
+         'flag_outcome', f.payload->'payload'->>'outcome', 'flag_asset', f.payload->'payload'->>'pay_asset')) AS about
+     FROM a
+     LEFT JOIN users u ON u.id = a.actor_id
+     LEFT JOIN withdrawals w ON w.id = ${ref('withdrawal')}
+     LEFT JOIN orders o ON o.id = ${ref('order')}
+     LEFT JOIN visits v ON v.id = ${ref('visit')}
+     LEFT JOIN driver_devices dd ON dd.id = ${ref('driver_device')}
+     LEFT JOIN flagged_events f ON f.id = ${ref('flagged_event')}
+     LEFT JOIN anomaly_alerts al ON al.id = ${ref('anomaly_alert')}
+     LEFT JOIN catalog_items ci ON ci.id = ${ref('catalog_item')}
+     LEFT JOIN vehicle_classes vc ON vc.id = ${ref('vehicle_class')}
+     LEFT JOIN scanner_devices sd ON sd.id = COALESCE(${ref('scanner_device')}, o.device_id, v.device_id, f.device_id)
+     LEFT JOIN users s ON s.id = COALESCE(o.scanner_id, v.scanner_id, f.scanner_id)
+     LEFT JOIN users t ON t.id = COALESCE(${ref('driver')}, ${ref('user')}, w.driver_id, o.driver_id, v.driver_id, dd.user_id, f.driver_id, al.subject_id)
+     LEFT JOIN driver_profiles p ON p.user_id = t.id
+     ORDER BY a.id DESC`,
+    [q.cursor ?? null, q.entityType ?? null, q.action ?? null, q.limit]);
 }

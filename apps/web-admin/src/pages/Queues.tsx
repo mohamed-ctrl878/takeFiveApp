@@ -29,23 +29,22 @@ export function DeviceApprovals() {
   );
 }
 
-const METHODS: Record<string, string> = { instapay: 'إنستاباي', wallet: 'محفظة إلكترونية', bank: 'تحويل بنكي', cash: 'نقداً' };
+export const METHODS: Record<string, string> = { instapay: 'إنستاباي', wallet: 'محفظة إلكترونية', bank: 'تحويل بنكي', cash: 'نقداً' };
 
-/** FR-14: approve → pay outside the platform → mark paid with a reference; or reject (funds return). */
+/** FR-14: approve → pay outside the platform → mark paid (the reference is automatic); or reject (funds return). */
 export function Withdrawals() {
   const [status, setStatus] = useState('pending');
   const list = useLoad(() => api.get(`/v1/admin/withdrawals${status !== 'all' ? `?status=${status}` : ''}`), [status]);
   const [open, setOpen] = useState<any>(null);
-  const [ref, setRef] = useState('');
   const [reason, setReason] = useState('');
-  const reveal = async (id: string) => { setOpen(await api.get(`/v1/admin/withdrawals/${id}`)); setRef(''); setReason(''); };
+  const reveal = async (id: string) => { setOpen(await api.get(`/v1/admin/withdrawals/${id}`)); setReason(''); };
   const act = async (path: string, body: object) => {
     await api.post(`/v1/admin/withdrawals/${open.id}/${path}`, body); setOpen(null); await list.reload();
-    toast(path === 'approve' ? 'تمت الموافقة على الطلب' : path === 'paid' ? 'تم تسجيل التحويل وإشعار السائق' : 'تم رفض الطلب وإرجاع المبلغ');
+    toast(path === 'approve' ? 'تمت الموافقة على الطلب' : path === 'paid' ? `تم تسجيل التحويل برقم ${open.reference} وإشعار السائق` : 'تم رفض الطلب وإرجاع المبلغ');
   };
   return (
     <div>
-      <PageHead title="طلبات السحب" sub="وافق على الطلب، حوّل المبلغ خارج النظام، ثم سجّل رقم العملية" />
+      <PageHead title="طلبات السحب" sub="وافق على الطلب، حوّل المبلغ خارج النظام، ثم اضغط «تم التحويل». رقم المرجع يُنشأ تلقائياً" />
       <div className="toolbar">
         <Field label="الحالة"><select value={status} onChange={(e) => setStatus(e.target.value)}>
           {['pending', 'approved', 'paid', 'rejected', 'cancelled', 'all'].map((s) => <option key={s} value={s}>{s === 'all' ? 'الكل' : statusText(s)}</option>)}
@@ -54,9 +53,10 @@ export function Withdrawals() {
       <ErrorBox error={list.error} />
       {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty /> : (
         <div className="table-wrap"><table>
-          <thead><tr><th>السائق</th><th className="num">المبلغ</th><th>الطريقة</th><th>الوجهة</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
+          <thead><tr><th>المرجع</th><th>السائق</th><th className="num">المبلغ</th><th>الطريقة</th><th>الوجهة</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
           <tbody>{list.data.map((w: any) => (
             <tr key={w.id}>
+              <td className="ltr"><b>{w.reference}</b></td>
               <td><Link to={`/drivers/${w.driver_id}`}>{w.driver_name}</Link></td><td className="num">{fmtMoney(w.amount_minor)}</td><td>{METHODS[w.method] ?? w.method}</td>
               <td className="ltr">{w.destination}{w.new_destination && <span className="badge s-pending" style={{ marginInlineStart: 6 }}>وجهة جديدة</span>}</td>
               <td><Badge status={w.status} /></td><td>{fmtDateTime(w.created_at)}</td>
@@ -70,18 +70,18 @@ export function Withdrawals() {
           <div className="modal stack">
             <h2>طلب سحب: {open.driver_name}</h2>
             <dl className="kv">
+              <dt>رقم المرجع</dt><dd className="ltr"><b>{open.reference}</b></dd>
               <dt>المبلغ</dt><dd>{fmtMoney(open.amount_minor)}</dd>
               <dt>الطريقة</dt><dd>{METHODS[open.method] ?? open.method}</dd>
               <dt>الوجهة</dt><dd className="ltr">{open.destination}</dd>
               <dt>الحالة</dt><dd><Badge status={open.status} /></dd>
             </dl>
-            {open.new_destination && <Notice kind="warn">وجهة لم يُحوَّل إليها من قبل. لا يمكن الموافقة إلا بعد انتهاء فترة الأمان.</Notice>}
+            {open.status === 'pending' && open.new_destination && <Notice kind="warn">وجهة لم يُحوَّل إليها من قبل. لا يمكن الموافقة إلا بعد انتهاء فترة الأمان.</Notice>}
             {open.status === 'pending' && <ActionButton onClick={() => act('approve', {})}>موافقة</ActionButton>}
             {open.status === 'approved' && (
               <>
-                <p className="muted small">حوّل المبلغ خارج النظام أولاً، ثم سجّل رقم العملية.</p>
-                <Field label="رقم مرجع التحويل"><input value={ref} onChange={(e) => setRef(e.target.value)} /></Field>
-                <ActionButton disabled={!ref.trim()} onClick={() => act('paid', { reference: ref })}>تم التحويل</ActionButton>
+                <p className="muted small">حوّل المبلغ خارج النظام أولاً، ثم أكّد هنا. رقم المرجع تلقائي ولا يتكرر.</p>
+                <ActionButton confirm={`تأكيد تحويل ${fmtMoney(open.amount_minor)} إلى ${open.driver_name}؟`} confirmBody={`المرجع: ${open.reference}. أكّد فقط بعد أن يتم التحويل فعلاً، فلا يمكن التراجع.`} onClick={() => act('paid', {})}>تم التحويل</ActionButton>
               </>
             )}
             <Field label="سبب الرفض"><input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
@@ -136,7 +136,7 @@ export function Flagged() {
   );
 }
 
-const RULES: Record<string, string> = {
+export const RULES: Record<string, string> = {
   GRANT_BURST: 'عدد مكافآت غير معتاد خلال ساعة', CASH_RATIO_HIGH: 'نسبة منح نقدي أعلى من المتوسط',
   COOLDOWN_EDGE: 'مكافآت متكررة عند نهاية فترة الانتظار', FAST_WITHDRAWAL: 'سحب سريع بعد أول مكافأة',
   FLAG_RATE_HIGH: 'نسبة أحداث مرفوضة عالية لجهاز', DEVICE_OFFLINE_LONG: 'جهاز بدون إنترنت لفترة طويلة',

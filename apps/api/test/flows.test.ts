@@ -223,9 +223,12 @@ describe('withdrawals', () => {
     expect(early.body.approvable_at).toBeTruthy();
     await owner.query(`UPDATE withdrawals SET created_at = now() - interval '25 hours' WHERE id = $1`, [w.body.id]);
     expect((await api().post(`/v1/admin/withdrawals/${w.body.id}/approve`).set(bearer(admin.token)).send({})).body.status).toBe('approved');
-    expect((await api().post(`/v1/admin/withdrawals/${w.body.id}/paid`).set(bearer(admin.token)).send({})).status).toBe(400);
-    const paid = await api().post(`/v1/admin/withdrawals/${w.body.id}/paid`).set(bearer(admin.token)).send({ reference: 'TRX-123' });
+    const paid = await api().post(`/v1/admin/withdrawals/${w.body.id}/paid`).set(bearer(admin.token)).send({ reference: 'TRX-123' }); // typed references are ignored
     expect(paid.body.status).toBe('paid');
+    expect(w.body.reference).toMatch(/^WD-\d{6,}$/);
+    expect(paid.body).toMatchObject({ reference: w.body.reference, paid_reference: w.body.reference });
+    const log = (await api().get('/v1/admin/audit-logs?entity_type=withdrawal').set(bearer(admin.token))).body.items;
+    expect(log[0]).toMatchObject({ action: 'withdrawal.pay', target: { id: driver.id }, about: { asset: 'EGP', amount: 5000, method: 'instapay', reference: w.body.reference } });
     const full = await api().get(`/v1/admin/withdrawals/${w.body.id}`).set(bearer(admin.token));
     expect(full.body.destination).toBe('driver@instapay');
 
@@ -233,6 +236,7 @@ describe('withdrawals', () => {
     const w2 = await api().post('/v1/driver/withdrawals').set(bearer(driver.token)).set('Idempotency-Key', uuid())
       .send({ amount_minor: 2000, method: 'instapay', destination: 'driver@instapay', otp: await otp(driver.phone, 'withdrawal') });
     expect(w2.body.new_destination).toBe(false);
+    expect(w2.body.reference).not.toBe(w.body.reference);
     expect((await api().get('/v1/driver/wallet').set(bearer(driver.token))).body.cash_minor).toBe(1000);
     await api().post(`/v1/admin/withdrawals/${w2.body.id}/reject`).set(bearer(admin.token)).send({ reason: 'بيانات خاطئة' });
     expect((await api().get('/v1/driver/wallet').set(bearer(driver.token))).body.cash_minor).toBe(3000);

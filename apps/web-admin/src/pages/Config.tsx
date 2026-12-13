@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Link } from 'react-router-dom';
 import {
-  Banknote, Car, CheckCircle2, CircleUserRound, Cog, Gift, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ScrollText, Settings2, ShieldCheck, ShoppingBag, UserPlus, Users, WifiOff,
+  Car, CheckCircle2, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users,
 } from 'lucide-react';
-import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, fmtPoints, fmtNum, ic, MEMBER_TYPE_AR, type MemberType, Notice, PageHead, Spinner, toast, toMinor, useLoad } from '@tf/web-common';
+import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, fmtPoints, ic, Notice, PageHead, Spinner, toast, toMinor, useLoad } from '@tf/web-common';
 import { api, isOwner } from '../lib';
 
 const pounds = (minor: number | null | undefined) => (minor == null ? '' : String(minor / 100));
@@ -134,7 +133,7 @@ export function VehicleClasses() {
 }
 
 // ───────── Staff and scanner devices (FR-4) ─────────
-const ROLE_AR: Record<string, string> = { owner: 'المالك', admin: 'مدير', scanner: 'كاشير' };
+export const ROLE_AR: Record<string, string> = { owner: 'المالك', admin: 'مدير', scanner: 'كاشير' };
 
 export function Staff() {
   const staff = useLoad(() => api.get('/v1/admin/staff'));
@@ -258,7 +257,7 @@ function Pairing({ created, onDone }: { created: { id: string; device_secret: st
 
 // ───────── Settings ─────────
 type Num = { key: string; label: string; unit?: 'min' | 'sec' | 'h' | 'pct' | 'money' | 'count'; offline?: boolean };
-const FIELDS: Num[] = [
+export const FIELDS: Num[] = [
   { key: 'cooldownMinutes', label: 'فترة الانتظار بين مكافأتين', unit: 'min' },
   { key: 'scannerDailyGrantCap', label: 'حد المكافآت اليومي لكل ماسح', unit: 'count' },
   { key: 'scannerDailyCashCapMinor', label: 'حد النقدي اليومي لكل ماسح', unit: 'money' },
@@ -273,7 +272,7 @@ const FIELDS: Num[] = [
   { key: 'purchaseCapPointsPerDriver', label: 'أقصى مشتريات بالنقاط بدون إنترنت لكل سائق', unit: 'count', offline: true },
   { key: 'purchaseCapCashMinorPerDriver', label: 'أقصى مشتريات نقدية بدون إنترنت لكل سائق', unit: 'money', offline: true },
 ];
-const UNIT: Record<string, string> = { min: 'دقيقة', sec: 'ثانية', h: 'ساعة', pct: '٪', money: 'ج.م', count: '' };
+export const UNIT: Record<string, string> = { min: 'دقيقة', sec: 'ثانية', h: 'ساعة', pct: '٪', money: 'ج.م', count: '' };
 
 export function Settings() {
   const r = useLoad(() => api.get('/v1/admin/settings'));
@@ -341,115 +340,6 @@ function Reconcile() {
       <ActionButton className="btn secondary" onClick={async () => setRes(await api.post('/v1/admin/reconcile'))}>تشغيل المطابقة</ActionButton>
       {res && (res.ok ? <Notice kind="ok">السجل سليم: كل العمليات متوازنة وكل الأرصدة مطابقة.</Notice>
         : <Notice kind="error">يوجد خلل: <pre className="ltr">{JSON.stringify(res.violations, null, 2)}</pre></Notice>)}
-    </div>
-  );
-}
-
-// ───────── Audit ─────────
-const ACTION_AR: Record<string, string> = {
-  'auth.mfa_enabled': 'فعّل المصادقة الثنائية', 'auth.otp_login': 'دخل برمز تحقق', 'auth.staff_login': 'سجّل الدخول', 'catalog_item.create': 'أضاف صنفاً', 'catalog_item.update': 'عدّل صنفاً',
-  'setup.owner_created': 'أنشأ حساب المالك', 'auth.reset_login': 'أُعيد ضبط الدخول',
-  'driver.pii_read': 'اطّلع على بيانات سائق', 'driver.register': 'سجّل كسائق', 'driver.register_by_staff': 'سجّل سائقاً من الإدارة', 'driver.resubmit': 'أعاد إرسال بيانات التسجيل',
-  'driver.approve': 'اعتمد سائقاً', 'driver.reject': 'رفض سائقاً', 'driver.suspend': 'أوقف سائقاً', 'driver.reinstate': 'أعاد تفعيل سائق',
-  'driver_device.register': 'سجّل هاتفاً', 'driver_device.first_activate': 'فعّل أول هاتف له', 'driver_device.approve': 'وافق على هاتف سائق', 'driver_device.revoke': 'ألغى هاتف سائق',
-  'ledger.adjustment': 'عدّل رصيداً يدوياً', 'ledger.grant': 'منح من الإدارة', 'order.create': 'أنشأ طلب بيع', 'order.confirm': 'أكّد الدفع', 'order.offline': 'باع بدون إنترنت',
-  'order.decline': 'رفض طلب الدفع', 'order.cancel': 'ألغى طلب بيع', 'scanner_device.create': 'أنشأ جهاز كاشير', 'scanner_device.bind': 'غيّر موظفي جهاز',
-  'scanner_device.revoke': 'ألغى جهاز كاشير', 'settings.update': 'غيّر الإعدادات', 'staff.create': 'أضاف موظفاً', 'staff.update': 'عدّل موظفاً',
-  'sync.flagged': 'عملية بدون إنترنت أُحيلت للمراجعة', 'vehicle_class.create': 'أضاف فئة مركبة', 'vehicle_class.update': 'عدّل فئة مركبة',
-  'visit.record': 'سجّل زيارة', 'withdrawal.pii_read': 'اطّلع على وجهة سحب', 'withdrawal.request': 'طلب سحباً', 'withdrawal.approve': 'وافق على سحب',
-  'withdrawal.pay': 'سجّل تحويل سحب', 'withdrawal.reject': 'رفض سحباً', 'withdrawal.cancel': 'ألغى طلب سحب',
-  'flagged.approve': 'وافق على عملية مُحالة', 'flagged.reject': 'رفض عملية مُحالة', 'flagged.write_off': 'شطب عملية كخسارة',
-  'alert.ack': 'راجع تنبيهاً', 'alert.dismiss': 'تجاهل تنبيهاً',
-};
-const ENTITY_AR: Record<string, string> = {
-  visit: 'الزيارات', order: 'المبيعات', withdrawal: 'السحوبات', driver: 'السائقون', driver_device: 'هواتف السائقين', user: 'الموظفون',
-  scanner_device: 'أجهزة الكاشير', catalog_item: 'الأصناف', vehicle_class: 'فئات المركبات', flagged_event: 'العمليات المُحالة', rest_settings: 'الإعدادات', anomaly_alert: 'التنبيهات',
-};
-const DIFF_AR: Record<string, string> = {
-  outcome: 'النتيجة', points: 'النقاط', cash_minor: 'النقدي', amount_minor: 'المبلغ', total: 'الإجمالي', pay_asset: 'الدفع', reason: 'السبب', method: 'الطريقة',
-  status: 'الحالة', name: 'الاسم', name_ar: 'الاسم', reference: 'المرجع', note: 'ملاحظة', role: 'الدور', price_points: 'سعر النقاط', price_cash_minor: 'السعر النقدي',
-  reward_points: 'نقاط الحضور', reward_cash_minor: 'نقدي الركاب', asset: 'النوع', amount: 'القيمة', source: 'المصدر', new_destination: 'وجهة جديدة', active: 'متاح',
-  new: 'حساب جديد', scope: 'الصلاحية', skip_checks: 'تجاوز الفحوص', override: 'تعديل يدوي', items: 'الأصناف', category: 'القسم', code: 'الرمز',
-};
-const VALUE_AR: Record<string, string> = {
-  POINTS_AND_CASH: 'نقاط + نقدي', POINTS: 'نقاط', NONE: 'بدون مكافأة', online: 'مباشر', offline: 'بدون إنترنت', admin: 'إداري',
-  instapay: 'إنستاباي', wallet: 'محفظة إلكترونية', bank: 'تحويل بنكي', cash: 'نقداً', full: 'كاملة', mfa_setup: 'إعداد المصادقة',
-  scanner: 'كاشير', active: 'نشط', suspended: 'موقوف', approved: 'معتمد', rejected: 'مرفوض', pending: 'قيد المراجعة',
-};
-function diffValue(k: string, v: unknown): string {
-  if (v == null) return '—';
-  if (typeof v === 'boolean') return v ? 'نعم' : 'لا';
-  if ((k.endsWith('_minor')) && typeof v === 'number') return fmtMoney(v);
-  if (k === 'pay_asset' || k === 'asset') return v === 'EGP' ? 'نقدي' : 'نقاط';
-  if (typeof v === 'string' && VALUE_AR[v]) return VALUE_AR[v]!;
-  if (Array.isArray(v)) return `${v.length}`;
-  if (typeof v === 'object') return JSON.stringify(v).slice(0, 80);
-  if (typeof v === 'number') return fmtNum(v);
-  return String(v);
-}
-const auditIcon = (action: string) => {
-  if (action === 'ledger.grant') return <Gift {...ic} />;
-  if (action.startsWith('visit')) return <Car {...ic} />;
-  if (action.startsWith('order')) return <ShoppingBag {...ic} />;
-  if (action.startsWith('withdrawal')) return <Banknote {...ic} />;
-  if (action.startsWith('settings')) return <Settings2 {...ic} />;
-  if (action.includes('device')) return <MonitorSmartphone {...ic} />;
-  if (action.startsWith('auth')) return <ShieldCheck {...ic} />;
-  if (action.startsWith('sync') || action.startsWith('flagged')) return <WifiOff {...ic} />;
-  return <Cog {...ic} />;
-};
-
-export function Audit() {
-  const [items, setItems] = useState<any[]>([]);
-  const [cursor, setCursor] = useState<number | null>(null);
-  const [type, setType] = useState('');
-  const filter = type === 'ledger.grant' || type === 'ledger.adjustment' ? `action=${type}` : type ? `entity_type=${type}` : '';
-  const first = useLoad(async () => {
-    const r = await api.get(`/v1/admin/audit-logs?${filter}`);
-    setItems(r.items); setCursor(r.next_cursor); return r;
-  }, [type]);
-  const more = async () => {
-    const r = await api.get(`/v1/admin/audit-logs?cursor=${cursor}&${filter}`);
-    setItems((x) => [...x, ...r.items]); setCursor(r.next_cursor);
-  };
-  return (
-    <div className="stack">
-      <PageHead title="سجل التدقيق" sub="كل إجراء يغيّر البيانات: من قام به، ومتى. لا يمكن تعديل هذا السجل أو حذفه.">
-        <Field label="القسم"><select value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="">الكل</option>
-          <option value="ledger.grant">منح النقاط والرصيد</option>
-          <option value="ledger.adjustment">التعديل اليدوي للرصيد</option>
-          {Object.entries(ENTITY_AR).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </select></Field>
-      </PageHead>
-      <ErrorBox error={first.error} />
-      <div className="card">
-        {first.loading && !items.length ? <Spinner /> : !items.length ? <Empty icon={<ScrollText {...ic} />}>لا توجد سجلات</Empty> : (
-          <ul className="timeline">{items.map((a) => {
-            const red = /reject|revoke|suspend|adjustment|write_off|flagged|pii_read/.test(a.action);
-            const transfer = a.action === 'ledger.grant' || a.action === 'ledger.adjustment';
-            const diff = transfer ? [] : Object.entries(a.diff ?? {}).filter(([k]) => !k.endsWith('_id') && k !== 'id' && k !== 'ip' && k !== 'role');
-            return (
-              <li key={a.id}>
-                <span className={`t-ic ${red ? 'red' : ''}`}>{auditIcon(a.action)}</span>
-                <div className="t-body">
-                  <div className="t-title">{a.actor_name || (a.actor_role === 'driver' ? 'سائق' : 'النظام')} <span style={{ fontWeight: 600 }}>{ACTION_AR[a.action] ?? a.action}</span></div>
-                  <div className="t-meta">{fmtDateTime(a.at)} · {ROLE_AR[a.actor_role] ?? (a.actor_role === 'driver' ? 'سائق' : a.actor_role ?? '')} · {ENTITY_AR[a.entity_type] ?? a.entity_type}</div>
-                  {transfer && <div className="t-diff">
-                    <span>{a.action === 'ledger.grant' ? 'المانح' : 'من قام بالتعديل'}: <b>{a.actor_name ?? '—'}</b></span>
-                    <span>{a.action === 'ledger.grant' ? 'الممنوح' : 'صاحب الرصيد'}: <b><Link to={`/drivers/${a.entity_id}`}>{a.target_name ?? '—'}</Link>{a.target_type ? ` (${MEMBER_TYPE_AR[a.target_type as MemberType]})` : ''}</b></span>
-                    <span>النوع: <b>{a.diff.asset === 'EGP' ? 'رصيد مالي' : 'نقاط'}</b></span>
-                    <span>المقدار: <b>{fmtAsset(a.diff.amount, a.diff.asset)}</b></span>
-                    {(a.diff.note || a.diff.reason) && <span>{a.diff.note ? 'ملاحظة' : 'السبب'}: <b>{a.diff.note || a.diff.reason}</b></span>}
-                  </div>}
-                  {diff.length > 0 && <div className="t-diff">{diff.slice(0, 6).map(([k, v]) => <span key={k}>{DIFF_AR[k] ?? k}: <b>{diffValue(k, v)}</b></span>)}</div>}
-                </div>
-              </li>
-            );
-          })}</ul>
-        )}
-        {cursor && <div className="pager"><button className="btn ghost" onClick={more}>عرض المزيد</button></div>}
-      </div>
     </div>
   );
 }

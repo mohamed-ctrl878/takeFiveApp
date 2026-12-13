@@ -25,7 +25,7 @@ describe('admin grants', () => {
     const log = (await api().get('/v1/admin/audit-logs?action=ledger.grant').set(bearer(admin.token))).body.items;
     const name = (await owner.query(`SELECT name FROM users WHERE id = $1`, [driver.id])).rows[0].name;
     expect(log).toHaveLength(2);
-    expect(log[1]).toMatchObject({ actor_id: admin.id, actor_name: 'مدير admin', entity_id: driver.id, target_name: name, target_type: 'driver', diff: { asset: 'POINTS', amount: 20, note: 'هدية' } });
+    expect(log[1]).toMatchObject({ actor_id: admin.id, actor_name: 'مدير admin', entity_id: driver.id, target: { id: driver.id, name, role: 'driver', type: 'driver' }, diff: { asset: 'POINTS', amount: 20, note: 'هدية' } });
     expect(log[0].diff).toMatchObject({ asset: 'EGP', amount: 5000 });
 
     const alerts = (await api().get('/v1/admin/alerts').set(bearer(boss.token))).body;

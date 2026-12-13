@@ -3,7 +3,7 @@ import { Banknote, Building2, ListChecks, Smartphone, Wallet, Zap } from 'lucide
 import { ActionButton, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, toast, toMinor, useLoad, uuidv7 } from '@tf/web-common';
 import { api, type Me } from '../lib';
 
-interface W { id: string; amount_minor: number; method: string; destination: string; status: string; reject_reason: string | null; paid_reference: string | null; created_at: string }
+interface W { id: string; amount_minor: number; method: string; destination: string; status: string; reject_reason: string | null; reference: string; created_at: string }
 
 const METHODS: Record<string, string> = { instapay: 'إنستاباي', wallet: 'محفظة إلكترونية', bank: 'تحويل بنكي', cash: 'نقداً من الاستراحة' };
 const METHOD_ICON: Record<string, typeof Zap> = { instapay: Zap, wallet: Smartphone, bank: Building2, cash: Banknote };
@@ -73,7 +73,7 @@ export function Withdrawals({ me }: { me: Me }) {
               <li key={w.id}>
                 <div className="grow">
                   <div className="li-title">{fmtMoney(w.amount_minor)} <span className="muted small">· {METHODS[w.method] ?? w.method} <span className="ltr">{w.destination}</span></span></div>
-                  <div className="li-sub">{fmtDateTime(w.created_at)}{w.reject_reason ? ` · ${w.reject_reason}` : ''}{w.paid_reference ? ` · مرجع ${w.paid_reference}` : ''}</div>
+                  <div className="li-sub">{fmtDateTime(w.created_at)}{w.reject_reason ? ` · ${w.reject_reason}` : ''}{` · مرجع ${w.reference}`}</div>
                 </div>
                 <Badge status={w.status} />
                 {w.status === 'pending' && <ActionButton className="btn small ghost" confirm="إلغاء الطلب وإرجاع المبلغ؟"

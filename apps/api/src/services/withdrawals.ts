@@ -43,19 +43,20 @@ export async function withdrawalView(c: Db, id: string, includeDestination: bool
   return {
     id: w.id, driver_id: w.driver_id, driver_name: w.driver_name, amount_minor: w.amount_minor, method: w.method,
     destination: includeDestination ? dest : `••••${dest.slice(-4)}`, new_destination: w.new_destination,
-    status: w.status, paid_reference: w.paid_reference, reject_reason: w.reject_reason,
+    status: w.status, reference: w.paid_reference ?? w.reference, paid_reference: w.paid_reference, reject_reason: w.reject_reason,
     created_at: w.created_at, approved_at: w.approved_at, paid_at: w.paid_at, closed_at: w.closed_at,
   };
 }
 
 /** FR-14 and doc 04 §6 state machine. */
 export async function transitionWithdrawal(c: Db, a: {
-  id: string; action: WithdrawalAction; actor: AuditActor; driverId?: string; reference?: string; reason?: string;
+  id: string; action: WithdrawalAction; actor: AuditActor; driverId?: string; reason?: string;
 }): Promise<{ withdrawal: Awaited<ReturnType<typeof withdrawalView>>; realtime: RealtimeEvent[] }> {
   const w = await one(c, `SELECT * FROM withdrawals WHERE id = $1 FOR UPDATE`, [a.id]);
   if (!w || (a.driverId && w.driver_id !== a.driverId)) throw new DomainError('NOT_FOUND', 'Withdrawal not found');
   const to = nextWithdrawalStatus(w.status, a.action);
   const { settings } = await getRest(c);
+  const reference: string | undefined = a.action === 'pay' ? w.reference : undefined; // automatic and unique (migration 003)
 
   if (a.action === 'approve' && w.new_destination) {
     const earliest = new Date(new Date(w.created_at).getTime() + settings.newDestinationCooldownHours * 3600_000);
@@ -63,14 +64,13 @@ export async function transitionWithdrawal(c: Db, a: {
       throw new DomainError('INVALID_STATE', 'New payout destination is in its cooldown period', { approvable_at: earliest.toISOString() });
     }
   }
-  if (a.action === 'pay' && !a.reference?.trim()) throw new DomainError('VALIDATION_FAILED', 'Payment reference required');
   if (a.action === 'reject' && !a.reason?.trim()) throw new DomainError('VALIDATION_FAILED', 'Reason required');
 
   let finalTxn: string | null = null;
   if (to === 'paid') {
     finalTxn = (await post(c, {
       kind: 'WITHDRAW_PAID', idempotencyKey: `wd-paid:${w.id}`, actorId: a.actor.userId, sourceType: 'withdrawal', sourceId: w.id,
-      occurredAt: new Date(), meta: { reference: a.reference },
+      occurredAt: new Date(), meta: { reference },
       legs: [{ system: 'WITHDRAWAL_HOLD_EGP', asset: 'EGP', amount: -w.amount_minor }, { system: 'PAYOUTS_EGP', asset: 'EGP', amount: w.amount_minor }],
     })).txnId;
   } else if (releasesFunds(to)) {
@@ -87,10 +87,10 @@ export async function transitionWithdrawal(c: Db, a: {
        paid_at = CASE WHEN $2 = 'paid' THEN now() ELSE paid_at END,
        closed_at = CASE WHEN $2 IN ('paid','rejected','cancelled') THEN now() ELSE closed_at END
      WHERE id = $1`,
-    [w.id, to, finalTxn, a.actor.userId, a.reference ?? null, a.action === 'reject' ? a.reason : null]);
-  await audit(c, a.actor, `withdrawal.${a.action}`, 'withdrawal', w.id, { from: w.status, to, reference: a.reference, reason: a.reason });
+    [w.id, to, finalTxn, a.actor.userId, reference ?? null, a.action === 'reject' ? a.reason : null]);
+  await audit(c, a.actor, `withdrawal.${a.action}`, 'withdrawal', w.id, { from: w.status, to, reference, reason: a.reason });
   const titles: Record<string, string> = { approved: 'تمت الموافقة على طلب السحب', paid: 'تم تحويل المبلغ', rejected: 'تم رفض طلب السحب', cancelled: 'تم إلغاء طلب السحب' };
-  if (a.action !== 'cancel') await notifyUser(c, w.driver_id, `withdrawal.${to}`, titles[to] ?? to, a.reason ?? a.reference ?? '', { withdrawal_id: w.id });
+  if (a.action !== 'cancel') await notifyUser(c, w.driver_id, `withdrawal.${to}`, titles[to] ?? to, a.reason ?? (reference ? `رقم المرجع ${reference}` : ''), { withdrawal_id: w.id });
   const realtime: RealtimeEvent[] = [{ userId: w.driver_id, event: 'withdrawal.updated', data: { id: w.id, status: to } }];
   if (releasesFunds(to)) realtime.push({ userId: w.driver_id, event: 'wallet.updated', data: { balance: await balances(c, w.driver_id), reason: 'withdrawal_release' } });
   return { withdrawal: await withdrawalView(c, w.id, !a.driverId), realtime };

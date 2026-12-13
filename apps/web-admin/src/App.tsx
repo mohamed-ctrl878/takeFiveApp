@@ -10,7 +10,8 @@ import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
 import { Drivers, DriverDetail } from './pages/Drivers';
 import { Activity, Alerts, DeviceApprovals, Flagged, Withdrawals } from './pages/Queues';
-import { Audit, Catalog, Settings, Staff, VehicleClasses } from './pages/Config';
+import { Audit } from './pages/Audit';
+import { Catalog, Settings, Staff, VehicleClasses } from './pages/Config';
 
 export function App() {
   const tokens = useSyncExternalStore(api.subscribe, () => api.tokens);

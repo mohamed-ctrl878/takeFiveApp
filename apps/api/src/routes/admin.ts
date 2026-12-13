@@ -8,7 +8,7 @@ import { auth, requireAuth } from '../auth/middleware.js';
 import { decryptField, hashPassword, randomToken, sha256 } from '../lib/crypto.js';
 import { newObjectKey, signedUrl } from '../lib/storage.js';
 import { balances, post, reconcile } from '../ledger/ledger.js';
-import { audit } from '../services/audit.js';
+import { audit, listAudit } from '../services/audit.js';
 import { approveDevice, changeDriverStatus, memberTypeOf, registerDriver, revokeDevice } from '../services/drivers.js';
 import { emitRealtime, notifyUser } from '../services/notify.js';
 import { normalizePhone } from '../services/otp.js';
@@ -355,11 +355,10 @@ adminRouter.get('/withdrawals/:id', h(async (req, res) => {
 for (const [path, action] of [['approve', 'approve'], ['paid', 'pay'], ['reject', 'reject']] as const) {
   adminRouter.post(`/withdrawals/:id/${path}`, h(async (req, res) => {
     const b = z.object({
-      reference: z.string().trim().max(200).optional(),
       reason: z.string().trim().max(500).optional(),
     }).parse(req.body ?? {});
     const r = await tx((c) => transitionWithdrawal(c, {
-      id: uuidParam(req), action, actor: actorOf(req), reference: b.reference, reason: b.reason,
+      id: uuidParam(req), action, actor: actorOf(req), reason: b.reason,
     }));
     emitRealtime(r.realtime);
     res.json(r.withdrawal);
@@ -584,14 +583,7 @@ adminRouter.get('/audit-logs', h(async (req, res) => {
     action: z.string().max(60).optional(),
     limit: z.coerce.number().int().min(1).max(200).default(100),
   }).parse(req.query);
-  const rows = await many(pool,
-    `SELECT a.*, u.name AS actor_name, t.name AS target_name, p.member_type AS target_type
-     FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
-     LEFT JOIN users t ON t.id = CASE WHEN a.entity_type = 'driver' THEN a.entity_id::uuid END
-     LEFT JOIN driver_profiles p ON p.user_id = t.id
-     WHERE ($1::bigint IS NULL OR a.id < $1) AND ($2::text IS NULL OR a.entity_type = $2) AND ($4::text IS NULL OR a.action = $4)
-     ORDER BY a.id DESC LIMIT $3`,
-    [q.cursor ?? null, q.entity_type ?? null, q.limit, q.action ?? null]);
+  const rows = await listAudit(pool, { cursor: q.cursor, entityType: q.entity_type, action: q.action, limit: q.limit });
   res.json({ items: rows, next_cursor: rows.length === q.limit ? rows[rows.length - 1].id : null });
 }));
 
