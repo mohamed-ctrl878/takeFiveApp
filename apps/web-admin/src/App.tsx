@@ -4,7 +4,7 @@ import {
   Activity as ActivityIcon, Banknote, Car, Flag, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
   ShieldAlert, Smartphone, Users, UserCog,
 } from 'lucide-react';
-import { askConfirm, fmtNum, ic, InstallBanner, Logo, UiHost, useInterval, useLoad } from '@tf/web-common';
+import { askConfirm, fmtNum, ic, InstallBanner, Logo, Notice, UiHost, useInterval, useLoad } from '@tf/web-common';
 import { api, currentUser, isOwner } from './lib';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
@@ -67,6 +67,9 @@ function Shell() {
         </div>
       </nav>
       <div className="content">
+        {summary.data?.otp_on_screen && (
+          <div style={{ marginBottom: '1rem' }}><Notice kind="warn"><b>وضع تجريبي:</b> رمز دخول السائق يظهر على الشاشة بدل رسالة SMS، فيستطيع أي شخص الدخول برقم أي سائق. أوقفه قبل التشغيل الفعلي.</Notice></div>
+        )}
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/drivers" element={<Drivers />} />

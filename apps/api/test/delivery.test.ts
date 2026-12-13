@@ -23,6 +23,20 @@ describe('OTP delivery providers', () => {
     expect(body).toEqual({ to: '201012345678', text: otpMessage('123456', 'login'), otp: '123456' });
   });
 
+  it('codes reach the app in production only in the explicit screen mode', async () => {
+    const load = async (provider: string) => {
+      vi.resetModules();
+      for (const [k, v] of Object.entries({ NODE_ENV: 'production', OTP_PROVIDER: provider, JWT_SECRET: 'x'.repeat(44), OTP_HTTP_URL: 'https://sms.example',
+        FIELD_ENC_KEY: Buffer.alloc(32, 1).toString('base64'), HASH_PEPPER: Buffer.alloc(32, 2).toString('base64') })) vi.stubEnv(k, v);
+      return (await import('../src/config.js')).config;
+    };
+    try {
+      expect((await load('screen')).otpDevEcho).toBe(true);
+      for (const p of ['http', 'none']) expect((await load(p)).otpDevEcho).toBe(false);
+      await expect(load('console')).rejects.toThrow(/not allowed in production/);
+    } finally { vi.unstubAllEnvs(); vi.resetModules(); }
+  });
+
   it('http gateway: form encoding', async () => {
     const f = okFetch(); vi.stubGlobal('fetch', f);
     await httpSender({ url: 'https://sms.example/send', method: 'POST', headers: {}, body: 'mobile={phone_intl}&msg={message}', contentType: 'form' })

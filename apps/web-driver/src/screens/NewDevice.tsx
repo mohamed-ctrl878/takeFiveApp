@@ -36,7 +36,7 @@ export function NewDevice({ me, onDone }: { me: Me; onDone: () => void }) {
         <button className="btn block" disabled={busy} onClick={() => run(async () => setSent(await api.post('/v1/auth/otp/request', { phone: me.phone, purpose: 'device' })))}>إرسال رمز التحقق</button>
       ) : (
         <>
-          {sent.dev_code && <Notice>وضع التطوير: الرمز <b className="ltr">{sent.dev_code}</b></Notice>}
+          {sent.dev_code && <Notice>وضع تجريبي: الرمز <b className="ltr">{sent.dev_code}</b></Notice>}
           <Field label="رمز التحقق"><input className="code-input" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} /></Field>
           <button className="btn block" disabled={busy || code.length !== 6} onClick={() => run(async () => {
             const { kid, publicJwk } = await keystore.create(me.id);

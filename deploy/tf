@@ -90,6 +90,21 @@ TXT
   if [ -n "$ph" ]; then cmd_sms_test "$ph" || echo "⚠ فشل الإرسال. راجع البيانات مع شركة الرسائل ثم أعد: tf sms"; fi
 }
 
+cmd_otp_screen() {
+  case "${1:-}" in
+    on)
+      echo "⚠ وضع تجريبي: رمز دخول السائق سيظهر على شاشته بدل إرساله في رسالة."
+      echo "  أي شخص يعرف رقم هاتف سائق يستطيع الدخول إلى حسابه. استخدمه للتجربة فقط، وليس مع سائقين حقيقيين."
+      read -rp "اكتب y للمتابعة: " a; [ "$a" = "y" ] || die "أُلغي"
+      set_env OTP_PROVIDER screen ;;
+    off)
+      if [ "$(get_env OTP_PROVIDER)" != "screen" ]; then echo "الوضع التجريبي متوقف بالفعل"; return 0; fi
+      if [ -n "$(get_env OTP_HTTP_URL)" ]; then set_env OTP_PROVIDER http; else set_env OTP_PROVIDER none; fi ;;
+    *) die "استخدم: tf otp-screen on  أو  tf otp-screen off" ;;
+  esac
+  "${C[@]}" up -d api worker; wait_api; ok "وضع الرموز الآن: $(get_env OTP_PROVIDER)"
+}
+
 cmd_sms_test() {
   [ -n "${1:-}" ] || die "استخدم: tf sms-test 01xxxxxxxxx"
   docker image inspect takefive-api:latest >/dev/null 2>&1 || die "التطبيق غير مبني بعد"
@@ -157,6 +172,7 @@ case "${1:-help}" in
   create-owner)  shift; "${C[@]}" run --rm -T --no-deps api node dist/cli/create-owner.js "$@" ;;
   sms)           shift; cmd_sms "$@" ;;
   sms-test)      shift; cmd_sms_test "$@" ;;
+  otp-screen)    shift; cmd_otp_screen "$@" ;;
   set-domain)    shift; cmd_set_domain "$@" ;;
   urls)          for h in DRIVER_HOST CASHIER_HOST ADMIN_HOST; do echo "$h: https://$(get_env $h)"; done ;;
   help|*)        cat <<'TXT'
@@ -166,6 +182,7 @@ tf logs [api|worker|web|db|backup]   السجل المباشر (Ctrl+C للخر�
 tf setup-code                 رمز إنشاء حساب المالك (أول مرة)
 tf sms                        إعداد بوابة الرسائل المصرية
 tf sms-test 01xxxxxxxxx       إرسال رسالة تجريبية
+tf otp-screen on|off          وضع تجريبي: رمز السائق يظهر على الشاشة قبل الاشتراك في الرسائل
 tf update /root/takefive-deploy.tar.gz   تحديث النظام لنسخة جديدة
 tf backup-now                 نسخة احتياطية فورية
 tf restore <file.dump>        استعادة نسخة احتياطية

@@ -7,6 +7,7 @@ import type { OtpPurpose, OtpSender } from '../services/otp.js';
  * Real OTP delivery, chosen by OTP_PROVIDER:
  *   console : development only, prints the code to the API console (refused in production)
  *   twilio  : Twilio SMS or WhatsApp (OTP_CHANNEL=sms|whatsapp)
+ *   screen  : temporary trial mode before an SMS gateway exists, the app shows the code on screen
  *   http    : any SMS gateway with an HTTP API (most Egyptian providers), configured by a URL and body template
  */
 export function otpMessage(code: string, purpose: OtpPurpose): string {
@@ -80,6 +81,7 @@ export function createOtpSender(): OtpSender {
     case 'none': return {
       async send() { throw new DomainError('DELIVERY_FAILED', 'No SMS provider configured yet (OTP_PROVIDER=none)'); },
     };
+    case 'screen': return { async send() { /* trial mode: the app shows the code, nothing is sent or logged */ } };
     default: return consoleSender;
   }
 }

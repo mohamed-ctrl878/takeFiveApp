@@ -32,8 +32,8 @@ export function Login() {
         ) : (
           <form onSubmit={run(async () => { const r = await api.post('/v1/auth/otp/verify', { phone: sent.phone, code }); api.setTokens(r); })}>
             <h2>أدخل رمز التحقق</h2>
-            <p className="lead">أرسلنا رمزاً من 6 أرقام إلى <b className="ltr">{sent.phone}</b></p>
-            {sent.dev_code && <Notice>وضع التطوير: الرمز <b className="ltr">{sent.dev_code}</b></Notice>}
+            <p className="lead">{sent.dev_code ? 'الرسائل غير مفعّلة بعد، استخدم الرمز الظاهر هنا. الرقم:' : 'أرسلنا رمزاً من 6 أرقام إلى'} <b className="ltr">{sent.phone}</b></p>
+            {sent.dev_code && <Notice>وضع تجريبي: الرمز <b className="ltr">{sent.dev_code}</b></Notice>}
             <Field label="رمز التحقق">
               <input className="code-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} required autoFocus />
             </Field>

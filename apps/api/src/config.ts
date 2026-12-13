@@ -36,8 +36,8 @@ export const config = {
   fieldEncKey: secret('FIELD_ENC_KEY'),
   hashPepper: secret('HASH_PEPPER'),
   otp: otpConfig(),
-  /** The code is echoed to the app only in development with the console provider. */
-  otpDevEcho: !isProd && (process.env.OTP_PROVIDER ?? 'console') === 'console' && process.env.OTP_DEV_ECHO !== '0',
+  /** The code is returned to the app in development (console), or when the owner turned on the temporary `screen` mode. */
+  otpDevEcho: process.env.OTP_PROVIDER === 'screen' || !isProd && (process.env.OTP_PROVIDER ?? 'console') === 'console' && process.env.OTP_DEV_ECHO !== '0',
   otpTtlSec: 300,
   otpMaxAttempts: 5,
   otpMaxPerHour: 5,
@@ -57,10 +57,11 @@ export const config = {
 
 function otpConfig() {
   // none = not configured yet: the API runs (admin, cashier) but sending a driver code fails with DELIVERY_FAILED.
-  const provider = (process.env.OTP_PROVIDER ?? (isProd ? '' : 'console')) as 'console' | 'twilio' | 'http' | 'none';
-  if (!['console', 'twilio', 'http', 'none'].includes(provider)) throw new Error('OTP_PROVIDER must be twilio, http or none in production (console is for development)');
+  // screen = TEMPORARY trial mode (tf otp-screen on): the code is shown on screen, so a phone number is not proof of identity.
+  const provider = (process.env.OTP_PROVIDER ?? (isProd ? '' : 'console')) as 'console' | 'twilio' | 'http' | 'none' | 'screen';
+  if (!['console', 'twilio', 'http', 'none', 'screen'].includes(provider)) throw new Error('OTP_PROVIDER must be twilio, http, none or screen in production (console is for development)');
   if (isProd && provider === 'console') throw new Error('OTP_PROVIDER=console is not allowed in production: drivers would never receive their codes');
-  const req = (n: string) => (provider === 'console' || provider === 'none' ? process.env[n] ?? '' : env(n));
+  const req = (n: string) => (provider === 'console' || provider === 'none' || provider === 'screen' ? process.env[n] ?? '' : env(n));
   return {
     provider,
     twilio: provider === 'twilio' ? {

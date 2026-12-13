@@ -57,7 +57,7 @@ export function Withdrawals({ me }: { me: Me }) {
             </button>
           ) : (
             <>
-              {sent.dev_code && <Notice>وضع التطوير: الرمز <b className="ltr">{sent.dev_code}</b></Notice>}
+              {sent.dev_code && <Notice>وضع تجريبي: الرمز <b className="ltr">{sent.dev_code}</b></Notice>}
               <Field label="رمز التأكيد المرسل إلى هاتفك"><input className="code-input" inputMode="numeric" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} required /></Field>
               <button className="btn brand block" disabled={busy || otp.length !== 6}>تأكيد طلب سحب {f.amount ? fmtMoney(toMinor(f.amount)) : ''}</button>
             </>

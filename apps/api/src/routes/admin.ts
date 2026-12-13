@@ -11,6 +11,7 @@ import { balances, post, reconcile } from '../ledger/ledger.js';
 import { audit, listAudit } from '../services/audit.js';
 import { approveDevice, changeDriverStatus, memberTypeOf, registerDriver, revokeDevice } from '../services/drivers.js';
 import { emitRealtime, notifyUser } from '../services/notify.js';
+import { config } from '../config.js';
 import { normalizePhone } from '../services/otp.js';
 import { getRest } from '../services/settings.js';
 import { resolveFlagged } from '../services/sync.js';
@@ -502,7 +503,7 @@ adminRouter.get('/reports/summary', h(async (req, res) => {
        FROM wallets WHERE kind = 'driver'`);
     const held = await one(c, `SELECT COALESCE(SUM(amount_minor),0)::bigint AS s FROM withdrawals WHERE status IN ('pending','approved')`);
     return {
-      from, to, totals, daily, per_scanner: perScanner, pending,
+      from, to, totals, daily, per_scanner: perScanner, pending, otp_on_screen: config.otp.provider === 'screen',
       liabilities: { ...liabilities, cash_held_for_withdrawals_minor: held.s },
     };
   });

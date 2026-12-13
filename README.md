@@ -121,6 +121,7 @@ bash /opt/takefive/app/deploy/setup.sh               # once; later: tf update /r
 
 Step-by-step Arabic guide: [docs/Take5-deploy-guide.pdf](docs/Take5-deploy-guide.pdf). Server helper: `tf help`.
 `OTP_PROVIDER=none` lets the system run before an SMS gateway is configured (`tf sms`); driver codes fail until then.
+`tf otp-screen on` is a temporary trial mode (`OTP_PROVIDER=screen`): the code is shown on screen, so anyone can log in with any driver phone. `tf sms` or `tf otp-screen off` ends it.
 
 ## Configuration
 
