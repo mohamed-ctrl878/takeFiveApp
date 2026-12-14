@@ -17,6 +17,8 @@ export interface DriverCard {
   driver_id: string; name: string; member_type: MemberType; plate: string | null;
   /** Companions: fixed points per visit. */
   companion_points: number | null;
+  /** Online scans only. */
+  phone?: string; min_withdrawal_minor?: number;
   /** Drivers: what the cashier picks from on this visit. */
   options: RewardOptions | null;
   cooldown: { active: boolean; next_eligible_at: string | null };

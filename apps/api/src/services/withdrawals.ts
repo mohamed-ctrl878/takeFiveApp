@@ -43,10 +43,61 @@ export async function withdrawalView(c: Db, id: string, includeDestination: bool
   const dest = decryptField(w.destination_enc);
   return {
     id: w.id, driver_id: w.driver_id, driver_name: w.driver_name, amount_minor: w.amount_minor, method: w.method,
-    destination: includeDestination ? dest : `••••${dest.slice(-4)}`, new_destination: w.new_destination,
+    at_counter: w.at_counter as boolean,
+    destination: includeDestination || w.at_counter ? dest : `••••${dest.slice(-4)}`, new_destination: w.new_destination,
     status: w.status, reference: w.paid_reference ?? w.reference, paid_reference: w.paid_reference, bank_reference: w.bank_reference, reject_reason: w.reject_reason,
     created_at: w.created_at, approved_at: w.approved_at, paid_at: w.paid_at, closed_at: w.closed_at,
     ...(forStaff ? { processed_by_name: w.processed_by_name as string | null } : {}),
+  };
+}
+
+const METHOD_AR: Record<string, string> = { instapay: 'إنستاباي', wallet: 'محفظة إلكترونية', bank: 'تحويل بنكي', cash: 'نقداً' };
+
+/**
+ * Cashier withdrawal: the driver is at the counter and their single-use QR was scanned, so request, approval and payment are
+ * one step. No new-destination wait: the cashier hands the money over in person. Idempotent on clientEventId.
+ */
+export async function counterWithdrawal(c: Db, a: {
+  driverId: string; amountMinor: number; method: string; bankReference?: string; clientEventId: string; actor: AuditActor;
+}): Promise<{ withdrawal: Awaited<ReturnType<typeof withdrawalView>>; replayed: boolean; realtime: RealtimeEvent[] }> {
+  const { settings } = await getRest(c);
+  const hold = await post(c, {
+    kind: 'WITHDRAW_HOLD', idempotencyKey: `wd-counter:${a.driverId}:${a.clientEventId}`, actorId: a.actor.userId, deviceId: a.actor.deviceId,
+    sourceType: 'withdrawal', occurredAt: new Date(),
+    legs: [{ driver: a.driverId, asset: 'EGP', amount: -a.amountMinor }, { system: 'WITHDRAWAL_HOLD_EGP', asset: 'EGP', amount: a.amountMinor }],
+  });
+  if (hold.replayed) {
+    const ex = await one(c, `SELECT id, amount_minor, method FROM withdrawals WHERE hold_txn_id = $1`, [hold.txnId]);
+    if (ex.amount_minor !== a.amountMinor || ex.method !== a.method) {
+      throw new DomainError('CONFLICT', 'This scan already paid another withdrawal', { paid_minor: ex.amount_minor });
+    }
+    return { withdrawal: await withdrawalView(c, ex.id, true, true), replayed: true, realtime: [] };
+  }
+  assertWithdrawalAmount(a.amountMinor, settings.minWithdrawalMinor);
+  const destination = 'من الكاشير مباشرة';
+  const w = await one(c,
+    `INSERT INTO withdrawals (driver_id, amount_minor, method, destination_enc, destination_hash, new_destination, status, hold_txn_id, at_counter)
+     VALUES ($1,$2,$3,$4,$5,false,'approved',$6,true) RETURNING id, reference`,
+    [a.driverId, a.amountMinor, a.method, encryptField(destination), lookupHash(`counter:${a.method}`), hold.txnId]);
+  const bankReference = a.bankReference?.trim() || undefined;
+  const paid = await post(c, {
+    kind: 'WITHDRAW_PAID', idempotencyKey: `wd-paid:${w.id}`, actorId: a.actor.userId, deviceId: a.actor.deviceId, sourceType: 'withdrawal', sourceId: w.id,
+    occurredAt: new Date(), meta: { reference: w.reference, bank_reference: bankReference, at_counter: true },
+    legs: [{ system: 'WITHDRAWAL_HOLD_EGP', asset: 'EGP', amount: -a.amountMinor }, { system: 'PAYOUTS_EGP', asset: 'EGP', amount: a.amountMinor }],
+  });
+  await c.query(
+    `UPDATE withdrawals SET status = 'paid', final_txn_id = $2, processed_by = $3, paid_reference = reference, bank_reference = $4,
+       approved_at = now(), paid_at = now(), closed_at = now() WHERE id = $1`, [w.id, paid.txnId, a.actor.userId, bankReference ?? null]);
+  await audit(c, a.actor, 'withdrawal.counter', 'withdrawal', w.id, { amount_minor: a.amountMinor, method: a.method, reference: w.reference, bank_reference: bankReference });
+  const by = await one(c, `SELECT name FROM users WHERE id = $1`, [a.actor.userId]);
+  await notifyUser(c, a.driverId, 'withdrawal.paid', `تم سحب ${(a.amountMinor / 100).toFixed(2)} ج.م من رصيدك`,
+    `${METHOD_AR[a.method] ?? a.method} · الكاشير ${by.name} · رقم المرجع ${w.reference}`, { withdrawal_id: w.id });
+  return {
+    withdrawal: await withdrawalView(c, w.id, true, true), replayed: false,
+    realtime: [
+      { userId: a.driverId, event: 'withdrawal.updated', data: { id: w.id, status: 'paid' } },
+      { userId: a.driverId, event: 'wallet.updated', data: { balance: await balances(c, a.driverId), reason: 'withdrawal' } },
+    ],
   };
 }
 

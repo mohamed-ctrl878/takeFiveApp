@@ -71,7 +71,8 @@ function Main() {
       ) : null}
       <main>
         <Routes>
-          <Route path="/" element={kitchen ? <Kitchen locked={!!locked} /> : <ScanScreen locked={!!locked} />} />
+          <Route path="/" element={kitchen ? <Kitchen locked={!!locked} /> : <ScanScreen key="scan" locked={!!locked} />} />
+          {!kitchen && <Route path="/cash-out" element={<ScanScreen key="cash" locked={!!locked} cashOut />} />}
           <Route path="/queue" element={<QueueScreen />} />
           {!kitchen && <Route path="/withdrawals" element={<Withdrawals onChange={countWithdrawals} />} />}
           <Route path="/activity" element={kitchen ? <KitchenSales /> : <Activity />} />

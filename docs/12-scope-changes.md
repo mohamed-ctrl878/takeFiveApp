@@ -60,3 +60,11 @@ Everything else in docs 01–06 is implemented as specified.
 - The phone is told with the realtime event `qr.used`, with `GET /v1/driver/qr/:nonce` every 5 s as a backup. If the phone is offline the driver taps «رمز جديد».
 - Offline scans are remembered per device. Two devices that are both offline cannot see each other's scans; a second purchase with the same code is flagged on sync.
 - Accepted risk: a photo of a code that has not been scanned can be used until its time is over. The owner can shorten the time in Settings.
+
+## Cashier withdrawal by scan (migration 008)
+
+- `POST /v1/scanner/cash-outs` `{client_event_id, qr, amount_minor, method, bank_reference?}` (gate cashiers, online only): the scanned single-use QR is the driver's consent, so hold and payout post in one transaction and the withdrawal is created as `paid` with `at_counter = true`.
+- No OTP, admin approval or new-destination cooldown, because the driver is present. The minimum withdrawal and the balance check apply. One scan pays once; repeating the same id with another amount returns `CONFLICT`.
+- Audit action `withdrawal.counter` (cashier, device, amount, method, reference). The driver is notified.
+- There is no per-cashier daily limit on withdrawals.
+- The scan response now includes the driver's phone and the minimum withdrawal.

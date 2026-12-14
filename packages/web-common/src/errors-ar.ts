@@ -62,6 +62,7 @@ export function errorText(e: unknown): string {
     if (e.code === 'DUPLICATE' && e.body.field) msg = `${FIELD_AR[e.body.field] ?? e.body.field} مسجّل من قبل`;
     if (e.code === 'DUPLICATE' && CONSTRAINT_AR[e.body.constraint]) msg = CONSTRAINT_AR[e.body.constraint]!;
     if (e.code === 'VALIDATION_FAILED' && e.body.field === 'vehicle_class_id') msg = 'المركبة غير متاحة، اختر مركبة أخرى';
+    if (e.code === 'CONFLICT' && e.body.paid_minor) msg = `تم سحب ${(e.body.paid_minor / 100).toFixed(2)} ج.م بهذا المسح بالفعل. لسحب جديد امسح رمزاً جديداً.`;
     if (e.code === 'AMOUNT_BELOW_MINIMUM' && e.body.min_minor) msg += ` (${(e.body.min_minor / 100).toFixed(2)} ج.م)`;
     if (e.body.approvable_at) {
       msg = `وجهة سحب جديدة في فترة الأمان. يمكن الموافقة بعد ${new Date(e.body.approvable_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}`;

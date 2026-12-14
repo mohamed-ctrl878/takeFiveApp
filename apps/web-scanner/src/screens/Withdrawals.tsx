@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Banknote, ChevronLeft } from 'lucide-react';
 import { ActionButton, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, Spinner, toast, useInterval, useLoad, useOnline, WITHDRAWAL_METHODS } from '@tf/web-common';
 import { api } from '../lib/session';
@@ -60,8 +61,10 @@ export function Withdrawals({ onChange }: { onChange: () => void }) {
     );
   }
   return (
+    <div className="stack">
+    <Link className="btn huge brand" to="/cash-out"><Banknote {...ic} />سحب مال لسائق (مسح الرمز)</Link>
     <div className="card">
-      <div className="card-head"><h2><Banknote {...ic} />طلبات السحب</h2></div>
+      <div className="card-head"><h2><Banknote {...ic} />السحوبات والطلبات</h2></div>
       <div className="seg" style={{ display: 'flex', marginBottom: '1rem' }}>
         {TABS.map(([k, v]) => <button key={k} type="button" style={{ flex: 1 }} className={status === k ? 'on' : ''} onClick={() => setStatus(k)}>{v}</button>)}
       </div>
@@ -75,6 +78,7 @@ export function Withdrawals({ onChange }: { onChange: () => void }) {
           </li>
         ))}</ul>
       )}
+    </div>
     </div>
   );
 }

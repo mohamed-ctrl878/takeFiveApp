@@ -229,7 +229,7 @@ export async function scanDriverQr(c: Db, qr: string, scannerId: string): Promis
  * Uses a QR for one operation. Either this cashier scanned it before (and gets a little longer to finish), or this is its first
  * scan. A code that another cashier scanned is refused.
  */
-export async function useDriverQr(c: Db, qr: string, a: { scannerId: string; purpose: 'REWARD' | 'PURCHASE'; clientEventId: string }): Promise<QrPayload> {
+export async function useDriverQr(c: Db, qr: string, a: { scannerId: string; purpose: 'REWARD' | 'PURCHASE' | 'WITHDRAW'; clientEventId: string }): Promise<QrPayload> {
   const { payload } = parseQr(qr);
   const mine = await one(c, `SELECT 1 FROM qr_scans WHERE driver_id::text = $1 AND nonce = $2 AND scanner_id = $3`, [payload.mid, payload.n, a.scannerId]);
   const p = await verifyNow(c, qr, mine ? QR_FINISH_SEC : 0);
@@ -239,7 +239,7 @@ export async function useDriverQr(c: Db, qr: string, a: { scannerId: string; pur
 }
 
 /** Records (driver, nonce, purpose); throws QR_REPLAYED if already used. */
-export async function consumeNonce(c: Db, p: QrPayload, purpose: 'REWARD' | 'PURCHASE', clientEventId: string) {
+export async function consumeNonce(c: Db, p: QrPayload, purpose: 'REWARD' | 'PURCHASE' | 'WITHDRAW', clientEventId: string) {
   const r = await c.query(
     `INSERT INTO qr_nonce_uses (driver_id, nonce, purpose, client_event_id) VALUES ($1,$2,$3,$4)
      ON CONFLICT DO NOTHING`, [p.mid, p.n, purpose, clientEventId]);
@@ -253,7 +253,7 @@ export async function consumeNonce(c: Db, p: QrPayload, purpose: 'REWARD' | 'PUR
 export async function driverCard(c: Db, driverId: string) {
   const { settings } = await getRest(c);
   const d = await one(c,
-    `SELECT u.id, u.name, p.member_type, p.plate, vc.reward_points
+    `SELECT u.id, u.name, u.phone, p.member_type, p.plate, vc.reward_points
      FROM users u JOIN driver_profiles p ON p.user_id = u.id
      LEFT JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id AND p.member_type <> 'driver'
      WHERE u.id = $1`, [driverId]);
@@ -265,8 +265,10 @@ export async function driverCard(c: Db, driverId: string) {
   return {
     driver_id: d.id,
     name: d.name,
+    phone: d.phone as string,
     member_type: d.member_type as MemberType,
     plate: d.plate,
+    min_withdrawal_minor: settings.minWithdrawalMinor,
     /** Companions: their fixed points. Drivers: the vehicles, nationalities and prices the cashier picks from. */
     companion_points: (d.reward_points ?? null) as number | null,
     options: d.member_type === 'driver' ? await rewardOptions(c) : null,

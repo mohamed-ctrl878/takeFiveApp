@@ -34,7 +34,7 @@ const ACTION_AR: Record<string, string> = {
   'scanner_device.create': 'أنشأ جهاز كاشير', 'scanner_device.bind': 'غيّر موظفي جهاز', 'scanner_device.revoke': 'ألغى جهاز كاشير',
   'settings.update': 'غيّر الإعدادات', 'staff.create': 'أضاف الموظف', 'staff.update': 'عدّل حساب الموظف',
   'withdrawal.pii_read': 'اطّلع على وجهة سحب', 'withdrawal.request': 'طلب سحب رصيد', 'withdrawal.approve': 'وافق على سحب', 'withdrawal.pay': 'حوّل مبلغ السحب إلى',
-  'withdrawal.reject': 'رفض سحب', 'withdrawal.cancel': 'ألغى طلب السحب',
+  'withdrawal.reject': 'رفض سحب', 'withdrawal.cancel': 'ألغى طلب السحب', 'withdrawal.counter': 'سحب مالاً بعد مسح الرمز لـ',
   'grant_request.create': 'طلب إضافة رصيد يدوية إلى', 'grant_request.approve': 'وافق على إضافة رصيد إلى', 'grant_request.reject': 'رفض إضافة رصيد إلى',
   'sync.flagged': 'أرسل عملية بدون إنترنت أُحيلت للمراجعة', 'flagged.approve': 'وافق على عملية مُحالة', 'flagged.reject': 'رفض عملية مُحالة', 'flagged.write_off': 'شطب عملية كخسارة',
   'alert.ack': 'راجع تنبيهاً', 'alert.dismiss': 'تجاهل تنبيهاً',
@@ -115,6 +115,7 @@ function rowsFor(e: Entry): Row[] {
       return [['من', target], ['إلى', 'الإدارة'], amount, method, reference, 'new_destination' in d && ['وجهة جديدة', d.new_destination ? 'نعم' : 'لا'], status];
     case 'withdrawal.approve': case 'withdrawal.pay': case 'withdrawal.reject':
       return [['من', actor], ['إلى', target], amount, method, reference, e.action === 'withdrawal.pay' && bankReference, status, reason, e.actor_role === 'scanner' && device];
+    case 'withdrawal.counter': return [['الكاشير', actor], ['السائق', target], amount, method, reference, bankReference, device];
     case 'withdrawal.pii_read': return [['من اطّلع', actor], ['صاحب الطلب', target], amount, reference, e.actor_role === 'scanner' && device];
 
     case 'grant_request.create': return [['الكاشير', b.cashier ?? '—'], ['إلى', target], amount, ['السبب', b.grant_reason ?? '—'], ['الحالة', 'بانتظار موافقة الإدارة'], device];
@@ -172,7 +173,7 @@ function rowsFor(e: Entry): Row[] {
 }
 
 /** Actions whose title reads naturally with the other person's name after it. */
-const NAMES_TARGET = /^(ledger|driver\.(pii|approve|reject|suspend|reinstate|register_by)|driver_device\.(approve|revoke)|staff|auth\.reset|withdrawal\.(approve|pay|reject)|grant_request|visit|order\.(create|cancel|offline|sale))/;
+const NAMES_TARGET = /^(ledger|driver\.(pii|approve|reject|suspend|reinstate|register_by)|driver_device\.(approve|revoke)|staff|auth\.reset|withdrawal\.(approve|pay|reject|counter)|grant_request|visit|order\.(create|cancel|offline|sale))/;
 
 const auditIcon = (action: string) => {
   if (action === 'ledger.grant' || action.startsWith('grant_request')) return <Gift {...ic} />;

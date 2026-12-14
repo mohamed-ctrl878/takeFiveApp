@@ -11,6 +11,7 @@ import { driverCard, qrUsed, scanDriverQr, useDriverQr } from '../services/drive
 import { cancelOrder, createOnlineOrder, orderReceipt, orderView, sellByQr } from '../services/orders.js';
 import { grantReward } from '../services/rewards.js';
 import { listGrantRequests, requestGrant } from '../services/grant-requests.js';
+import { counterWithdrawal } from '../services/withdrawals.js';
 import { withdrawalRoutes } from './withdrawals.js';
 
 export const scannerRouter = Router();
@@ -90,6 +91,26 @@ scannerRouter.post('/rewards', h(async (req, res) => {
   emitRealtime(r.realtime);
   const { realtime: _rt, ...body } = r;
   res.status(r.replayed ? 200 : 201).json(body);
+}));
+
+/** The driver is at the counter: scan → amount and method → the balance is charged and the withdrawal is paid in one step. */
+scannerRouter.post('/cash-outs', h(async (req, res) => {
+  const b = z.object({
+    client_event_id: z.string().uuid(),
+    qr: z.string().max(1024),
+    amount_minor: z.number().int().positive(),
+    method: z.enum(['cash', 'instapay', 'wallet', 'bank']),
+    bank_reference: z.string().trim().max(100).optional(),
+  }).parse(req.body);
+  const r = await tx(async (c) => {
+    const p = await useDriverQr(c, b.qr, { scannerId: auth(req).userId, purpose: 'WITHDRAW', clientEventId: b.client_event_id });
+    const w = await counterWithdrawal(c, {
+      driverId: p.mid, amountMinor: b.amount_minor, method: b.method, bankReference: b.bank_reference, clientEventId: b.client_event_id, actor: actorOf(req),
+    });
+    return { ...w, realtime: [...w.realtime, qrUsed(p)] };
+  });
+  emitRealtime(r.realtime);
+  res.status(r.replayed ? 200 : 201).json(r.withdrawal);
 }));
 
 /** Cashiers approve, pay and reject withdrawals like admins do; the audit log names the cashier and device. */

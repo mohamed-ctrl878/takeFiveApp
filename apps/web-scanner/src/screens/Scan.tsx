@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Car, CircleSlash, CloudOff, HandCoins, IdCard, ShoppingCart, User, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, Banknote, Car, CircleSlash, CloudOff, HandCoins, IdCard, ShoppingCart, User, X } from 'lucide-react';
 import { ErrorBox, errorText, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
 import { reward, scan, type DriverCard, type Trip } from '../lib/actions';
 import { getSnapshot } from '../lib/db';
 import { api } from '../lib/session';
 import { Camera } from './Camera';
+import { CashOut } from './CashOut';
 import { ManualGrant } from './ManualGrant';
 import { Sell } from './Sell';
 import { TripReward } from './TripReward';
 
 type Result = { kind: 'ok' | 'queued'; text: string } | null;
 
-export function ScanScreen({ locked }: { locked: boolean }) {
+/** `cashOut`: the same scan, but it opens the withdrawal form straight away. */
+export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boolean }) {
   const [card, setCard] = useState<DriverCard | null>(null);
   const [busy, setBusy] = useState(false);
   const scanning = useRef(false); // the camera can report twice before React re-renders, and a QR scans only once
@@ -19,6 +22,7 @@ export function ScanScreen({ locked }: { locked: boolean }) {
   const [result, setResult] = useState<Result>(null);
   const [selling, setSelling] = useState(false);
   const [granting, setGranting] = useState(false);
+  const [cashing, setCashing] = useState(false);
   const [manual, setManual] = useState('');
   const [needPhoto, setNeedPhoto] = useState(false);
   const [photo, setPhoto] = useState<File | null>(null);
@@ -57,6 +61,8 @@ export function ScanScreen({ locked }: { locked: boolean }) {
 
   if (selling && card) return <Sell card={card} onDone={(text, queued) => { setSelling(false); setCard(null); if (text) setResult({ kind: queued ? 'queued' : 'ok', text }); }} />;
 
+  if (card && (cashOut || cashing)) return <CashOut card={card} onDone={(text) => { setCashing(false); if (text || cashOut) setCard(null); if (text) setResult({ kind: 'ok', text }); }} />;
+
   if (granting && card) return <ManualGrant card={card} onDone={(text) => { setGranting(false); if (text) { setCard(null); setResult({ kind: 'queued', text }); } }} />;
 
   return (
@@ -66,7 +72,10 @@ export function ScanScreen({ locked }: { locked: boolean }) {
       {!card ? (
         locked ? <Notice kind="error">الجهاز مقفل حتى تتم المزامنة.</Notice> : (
           <>
+            {cashOut && <div className="card tight"><h2 style={{ margin: 0 }}><Banknote {...ic} /> سحب مال لسائق</h2><p className="muted small" style={{ margin: '.3rem 0 0' }}>امسح رمز السائق ليظهر رصيده المتاح للسحب.</p></div>}
+            {!cashOut && <Link className="btn block" to="/cash-out"><Banknote {...ic} />سحب مال لسائق</Link>}
             <Camera onCode={onCode} paused={busy} />
+            {cashOut && <Link className="btn ghost block" to="/"><ArrowRight {...ic} />رجوع للمسح العادي</Link>}
             <details>
               <summary className="muted">إدخال الرمز يدوياً</summary>
               <form className="row" onSubmit={(e) => { e.preventDefault(); void onCode(manual.trim()); setManual(''); }}>
@@ -108,6 +117,7 @@ export function ScanScreen({ locked }: { locked: boolean }) {
             </>
           )}
           <button className="btn secondary block" disabled={busy} onClick={() => setSelling(true)}><ShoppingCart {...ic} />بيع من الاستراحة</button>
+          {!card.offline && !companion && <button className="btn block" disabled={busy} onClick={() => setCashing(true)}><Banknote {...ic} />سحب مال</button>}
           {!card.offline && <button className="btn ghost block" disabled={busy} onClick={() => setGranting(true)}><HandCoins {...ic} />إضافة رصيد يدوياً (بموافقة الإدارة)</button>}
           <button className="btn ghost block" disabled={busy} onClick={() => { setCard(null); setError(undefined); }}><X {...ic} />إنهاء</button>
         </div>
