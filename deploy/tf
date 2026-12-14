@@ -169,6 +169,7 @@ case "${1:-help}" in
   restore)       shift; cmd_restore "$@" ;;
   setup-code)    cmd_setup_code ;;
   reset-login)   shift; "${C[@]}" run --rm -T --no-deps api node dist/cli/reset-login.js "$@" ;;
+  price-list)    shift; "${C[@]}" run --rm -T --no-deps api node dist/cli/price-list.js "$@" ;;
   create-owner)  shift; "${C[@]}" run --rm -T --no-deps api node dist/cli/create-owner.js "$@" ;;
   sms)           shift; cmd_sms "$@" ;;
   sms-test)      shift; cmd_sms_test "$@" ;;
@@ -187,6 +188,7 @@ tf update /root/takefive-deploy.tar.gz   تحديث النظام لنسخة جد
 tf backup-now                 نسخة احتياطية فورية
 tf restore <file.dump>        استعادة نسخة احتياطية
 tf reset-login --email E --password P   استرداد دخول المالك أو مدير
+tf price-list [apply]         إدخال كشف الإكراميات 18/8/2026 (بدون apply معاينة فقط)
 tf set-domain example.com     الانتقال إلى نطاق حقيقي
 tf restart [service]          إعادة تشغيل خدمة
 TXT

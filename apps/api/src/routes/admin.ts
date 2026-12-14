@@ -13,6 +13,7 @@ import { approveDevice, changeDriverStatus, memberTypeOf, registerDriver, revoke
 import { emitRealtime, notifyUser } from '../services/notify.js';
 import { config } from '../config.js';
 import { normalizePhone } from '../services/otp.js';
+import { snapshotRules } from '../services/reward-table.js';
 import { getRest } from '../services/settings.js';
 import { resolveFlagged } from '../services/sync.js';
 import { decideGrant, listGrantRequests } from '../services/grant-requests.js';
@@ -137,15 +138,6 @@ adminRouter.post('/driver-devices/:id/revoke', h(async (req, res) => {
 }));
 
 // ───────── Vehicle classes (BR-4) ─────────
-async function snapshotRules(c: Db, by: string | undefined) {
-  const rows = await many(c, `SELECT id, reward_points, active FROM vehicle_classes`);
-  const rates = await many(c, `SELECT vehicle_class_id, nationality_id, cash_minor, active FROM vehicle_nationality_rates`);
-  const snap = {
-    ...Object.fromEntries(rows.map((r) => [r.id, { reward_points: r.reward_points, active: r.active }])),
-    rates: Object.fromEntries(rates.map((r) => [`${r.vehicle_class_id}:${r.nationality_id}`, { cash_minor: r.cash_minor, active: r.active }])),
-  };
-  await c.query(`INSERT INTO rules_versions (snapshot, created_by) VALUES ($1, $2)`, [JSON.stringify(snap), by ?? null]);
-}
 const vcSchema = z.object({
   code: z.string().trim().min(1).max(30),
   name_ar: z.string().trim().min(1).max(60),

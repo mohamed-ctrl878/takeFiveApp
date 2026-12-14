@@ -68,3 +68,9 @@ Everything else in docs 01–06 is implemented as specified.
 - Audit action `withdrawal.counter` (cashier, device, amount, method, reference). The driver is notified.
 - There is no per-cashier daily limit on withdrawals.
 - The scan response now includes the driver's phone and the minimum withdrawal.
+
+## Tips list of 18/8/2026
+
+- `tf price-list [apply]` (`services/price-list.ts`) enters the list: 6 vehicles, 10 nationalities, 20 trip amounts. It previews by default, can be run again, is audited, and only reports what is not in the list.
+- The list gives each person one meal: sandwich 30 + hot drink 15 + water 5 = 50 points. Everyone collects on their own account, so every vehicle and every companion type is worth 50 points per visit.
+- The owner asked to follow the list for "Hiace, mixed nationalities" (4 people). With one account per person it needs no separate vehicle: four people scan four codes.

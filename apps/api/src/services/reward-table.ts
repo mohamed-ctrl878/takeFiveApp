@@ -17,3 +17,14 @@ export async function tripRate(c: Db, vehicleClassId: string, nationalityId: str
     `SELECT r.cash_minor, r.active AND n.active AS active FROM vehicle_nationality_rates r JOIN nationalities n ON n.id = r.nationality_id
      WHERE r.vehicle_class_id = $1 AND r.nationality_id = $2`, [vehicleClassId, nationalityId]);
 }
+
+/** Every change to the reward table creates a version; offline events cite it. */
+export async function snapshotRules(c: Db, by: string | undefined) {
+  const rows = await many(c, `SELECT id, reward_points, active FROM vehicle_classes`);
+  const rates = await many(c, `SELECT vehicle_class_id, nationality_id, cash_minor, active FROM vehicle_nationality_rates`);
+  const snap = {
+    ...Object.fromEntries(rows.map((r) => [r.id, { reward_points: r.reward_points, active: r.active }])),
+    rates: Object.fromEntries(rates.map((r) => [`${r.vehicle_class_id}:${r.nationality_id}`, { cash_minor: r.cash_minor, active: r.active }])),
+  };
+  await c.query(`INSERT INTO rules_versions (snapshot, created_by) VALUES ($1, $2)`, [JSON.stringify(snap), by ?? null]);
+}
