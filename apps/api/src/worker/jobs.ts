@@ -74,6 +74,7 @@ export async function cleanup(c: Db) {
   await c.query(`DELETE FROM otp_codes WHERE created_at < now() - interval '1 day'`);
   // keep nonces for the full offline window so late-synced events are still replay-checked
   await c.query(`DELETE FROM qr_nonce_uses WHERE used_at < now() - make_interval(hours => $1 + 1)`, [settings.offline.maxOfflineHours]);
+  await c.query(`DELETE FROM qr_scans WHERE scanned_at < now() - make_interval(hours => $1 + 2)`, [settings.offline.maxOfflineHours]);
   const r = await one(c, `SELECT count(*)::int AS n FROM outbox_events WHERE processed_at IS NULL AND attempts >= 10`);
   if (r.n > 0) logger.warn({ dead_letters: r.n }, 'outbox has dead letters');
 }

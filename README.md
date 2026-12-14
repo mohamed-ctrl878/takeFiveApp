@@ -1,7 +1,7 @@
 # Take Five: driver wallet and rewards for a rest stop
 
 Digital, auditable replacement for manual tips and free food/water at a highway rest stop.
-Drivers show a rotating signed QR; staff scan it to grant points (driver present) or points + cash
+Drivers show a signed single-use QR; staff scan it to grant points (driver present) or points + cash
 (passengers on board), and to charge purchases. Every balance change is a double-entry ledger record.
 
 **Scope:** one rest per deployment; no SaaS, no subscriptions. See [docs/12-scope-changes.md](docs/12-scope-changes.md)
@@ -12,9 +12,9 @@ for how the code differs from the original design package in [docs/](docs/README
 | Part | State |
 |---|---|
 | `packages/domain`: business rules (rewards, cooldown, caps, pricing, withdrawals, clock) | Done, unit-tested |
-| `packages/qr-protocol`: ECDSA P-256 rotating QR, sign/verify shared by phone, scanner and server | Done, unit-tested |
+| `packages/qr-protocol`: ECDSA P-256 single-use QR, sign/verify shared by phone, scanner and server | Done, unit-tested |
 | `apps/api`: REST API, ledger, auth, offline sync, admin, realtime, worker | Done, integration-tested against PostgreSQL |
-| `apps/web-driver`: driver PWA (OTP login, registration, rotating QR, order confirmation, withdrawals) | Done |
+| `apps/web-driver`: driver PWA (OTP login, registration, single-use QR, order confirmation, withdrawals) | Done |
 | `apps/web-scanner`: staff PWA (camera scan, rewards, sales, full offline mode with sync queue) | Done |
 | `apps/web-admin`: admin console (approvals, withdrawals, flagged events, fraud alerts, catalog, staff, devices, settings, audit, reports) | Done |
 | `packages/web-common`: shared API client, Arabic RTL styles, formatting, components | Done |

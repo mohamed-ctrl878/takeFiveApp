@@ -75,7 +75,7 @@ const SETTINGS: { key: string; label: string; unit?: string; offline?: boolean }
 function changedSettings(d: Record<string, any>): Row[] {
   const b = d.before ?? {}, a = d.after ?? {};
   const show = (v: unknown, unit = '') => typeof v === 'boolean' ? (v ? 'نعم' : 'لا') : v == null ? '—'
-    : unit === 'money' ? fmtMoney(Number(v)) : `${fmtNum(Number(v))} ${UNIT[unit] ?? ''}`.trim();
+    : unit === 'money' ? fmtMoney(Number(v)) : `${fmtNum(Number(v) / (unit === 'sec60' ? 60 : 1))} ${UNIT[unit] ?? ''}`.trim();
   const rows: Row[] = [];
   if (a.name && a.name !== b.name) rows.push(['اسم الاستراحة', change(b.name ?? '—', a.name)]);
   for (const f of SETTINGS) {

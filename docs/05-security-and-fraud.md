@@ -61,7 +61,7 @@ Payload:
   "ts": 1765461802, "n": "<8 random bytes, base64url>" }
 ```
 
-QR text: `base64url(payload) + "." + base64url(signature)`, with the signature over the payload bytes. Size is roughly 200 characters, a mid-density QR that scans quickly. The driver app regenerates it every **30 seconds**.
+QR text: `base64url(payload) + "." + base64url(signature)`, with the signature over the payload bytes. Size is roughly 200 characters, a mid-density QR that scans quickly. The driver app keeps the same code until it is **scanned once or one hour passes** (`qrWindowSec`).
 
 ### 4.3 Verification steps (scanner, online or offline)
 
@@ -69,8 +69,8 @@ QR text: `base64url(payload) + "." + base64url(signature)`, with the signature o
 2. Look up `mid` in the cached driver directory; require status `approved`.
 3. Look up `kid`; require the key is not revoked.
 4. Verify the ECDSA signature with the cached public key.
-5. Check freshness: `|now_corrected - ts| <= 60 s`, where `now_corrected` uses the offset learned at the last sync.
-6. Reject if `(mid, n)` was already accepted in the last 2 minutes (local replay cache).
+5. Check freshness: `now_corrected - ts <= qrWindowSec` (3600 s) and at most 120 s in the future, where `now_corrected` uses the offset learned at the last sync.
+6. Reject if `(mid, n)` was already scanned (`qr_scans` on the server, local cache on the scanner).
 7. Online only: the server repeats checks 1 to 6 and adds cooldown, caps and subscription.
 
 ### 4.4 Known limits and mitigations

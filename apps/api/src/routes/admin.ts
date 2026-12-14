@@ -605,7 +605,7 @@ adminRouter.post('/adjustments', ownerOnly, h(async (req, res) => {
 // ───────── Settings ─────────
 const settingsSchema = z.object({
   cooldownMinutes: z.number().int().min(0).max(7 * 24 * 60),
-  qrWindowSec: z.number().int().min(15).max(600),
+  qrWindowSec: z.number().int().min(60).max(3600),
   qrReplayWindowSec: z.number().int().min(30).max(3600),
   rewardOverrideMaxPct: z.number().int().min(0).max(100),
   scannerDailyGrantCap: z.number().int().min(0).max(100_000),

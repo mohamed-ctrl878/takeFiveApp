@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Car, CircleSlash, CloudOff, HandCoins, IdCard, ShoppingCart, User, X } from 'lucide-react';
 import { ErrorBox, errorText, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
 import { reward, scan, type DriverCard, type Trip } from '../lib/actions';
@@ -14,6 +14,7 @@ type Result = { kind: 'ok' | 'queued'; text: string } | null;
 export function ScanScreen({ locked }: { locked: boolean }) {
   const [card, setCard] = useState<DriverCard | null>(null);
   const [busy, setBusy] = useState(false);
+  const scanning = useRef(false); // the camera can report twice before React re-renders, and a QR scans only once
   const [error, setError] = useState<unknown>();
   const [result, setResult] = useState<Result>(null);
   const [selling, setSelling] = useState(false);
@@ -25,9 +26,9 @@ export function ScanScreen({ locked }: { locked: boolean }) {
   useEffect(() => { void getSnapshot().then((s) => setNeedPhoto(!!s?.settings.requirePlatePhotoForCash)); }, []);
 
   const onCode = async (qr: string) => {
-    if (busy || card) return;
-    setBusy(true); setError(undefined); setResult(null);
-    try { setCard(await scan(qr)); } catch (e) { setError(e); } finally { setBusy(false); }
+    if (scanning.current || busy || card) return;
+    scanning.current = true; setBusy(true); setError(undefined); setResult(null);
+    try { setCard(await scan(qr)); } catch (e) { setError(e); } finally { scanning.current = false; setBusy(false); }
   };
 
   const doReward = async (outcome: 'NONE' | 'POINTS' | 'POINTS_AND_CASH', trip: Trip = {}) => {

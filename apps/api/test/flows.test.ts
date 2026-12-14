@@ -109,7 +109,7 @@ describe('rewards', () => {
 
   it('rejects an expired QR and a forged one', async () => {
     const { scanner, driver } = await world();
-    const old = await reward(scanner.token, await driver.qr(Date.now() / 1000 - 120));
+    const old = await reward(scanner.token, await driver.qr(Date.now() / 1000 - 3700));
     expect(old.body.code).toBe('QR_EXPIRED');
     const qr = await driver.qr();
     const [p, s] = qr.split('.');

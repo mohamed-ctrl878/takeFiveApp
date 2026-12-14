@@ -61,7 +61,7 @@ describe('kitchen cashier', () => {
     expect((await sell(w)).body).toMatchObject({ code: 'INSUFFICIENT_FUNDS', points: 30, total: 60 });
     const one = { items: [{ item_id: w.tea, qty: 1 }], expected_total: 9 };
     expect((await sell(w, one)).body.code).toBe('PRICE_CHANGED');
-    expect((await sell(w, { ...one, expected_total: 10, qr: await w.driver.qr(Date.now() / 1000 - 600) })).body.code).toBe('QR_EXPIRED');
+    expect((await sell(w, { ...one, expected_total: 10, qr: await w.driver.qr(Date.now() / 1000 - 3700) })).body.code).toBe('QR_EXPIRED');
     const cashOnly = await makeItem(w.boss.token, null, 500, 'ماء');
     expect((await sell(w, { items: [{ item_id: cashOnly, qty: 1 }], expected_total: 5 })).status).toBeGreaterThanOrEqual(400);
     // Two sales at the same moment cannot overdraw.

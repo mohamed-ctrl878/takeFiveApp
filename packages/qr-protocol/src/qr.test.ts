@@ -22,6 +22,15 @@ describe('qr protocol', () => {
     const qr = await createQr(s.privateKey, { memberId: 'm1', kid: 'k1', nowSec: 1000 });
     expect(await code(verifyQr(qr, { nowSec: 1061, windowSec: 60, lookupDriver: s.lookupDriver }))).toBe('QR_EXPIRED');
   });
+  it('lives for the whole window but cannot be post-dated', async () => {
+    const s = await setup();
+    const qr = await createQr(s.privateKey, { memberId: 'm1', kid: 'k1', nowSec: 10_000 });
+    const at = (nowSec: number) => code(verifyQr(qr, { nowSec, windowSec: 3600, lookupDriver: s.lookupDriver }));
+    expect(await at(13_600)).toBe('OK');
+    expect(await at(13_601)).toBe('QR_EXPIRED');
+    expect(await at(9_900)).toBe('OK');
+    expect(await at(9_800)).toBe('QR_EXPIRED');
+  });
   it('rejects tampered payload', async () => {
     const s = await setup();
     const qr = await createQr(s.privateKey, { memberId: 'm1', kid: 'k1', nowSec: 1000 });

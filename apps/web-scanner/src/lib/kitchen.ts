@@ -1,5 +1,5 @@
 import { ApiError, uuidv7 } from '@tf/web-common';
-import { offlinePurchase, scan, type CartLine } from './actions';
+import { localCard, markUsed, offlinePurchase, type CartLine } from './actions';
 import { db, getSnapshot } from './db';
 import { api, staff } from './session';
 import { now } from './sync';
@@ -19,12 +19,14 @@ export interface Receipt {
 export async function sell(saleId: string, qr: string, lines: CartLine[], total: number): Promise<Receipt> {
   if (navigator.onLine) {
     try {
-      return await api.post<Receipt>('/v1/scanner/kitchen/sales', {
+      const r = await api.post<Receipt>('/v1/scanner/kitchen/sales', {
         client_event_id: saleId, qr, expected_total: total, items: lines.map((l) => ({ item_id: l.itemId, qty: l.qty })),
       });
+      await markUsed(qr, 'PURCHASE');
+      return r;
     } catch (e) { if (!(e instanceof ApiError && e.isNetwork)) throw e; }
   }
-  const card = await scan(qr, true);
+  const card = await localCard(qr);
   const p = await offlinePurchase(card, lines, 'POINTS', saleId);
   return {
     receipt_no: null, offline_code: saleId.slice(-6).toUpperCase(), rest_name: (await getSnapshot())?.rest_name ?? 'Take 5', at: new Date(now()).toISOString(),

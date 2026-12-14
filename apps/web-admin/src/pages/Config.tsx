@@ -186,7 +186,7 @@ function Pairing({ created, onDone }: { created: { id: string; device_secret: st
 }
 
 // ───────── Settings ─────────
-type Num = { key: string; label: string; unit?: 'min' | 'sec' | 'h' | 'pct' | 'money' | 'count'; offline?: boolean };
+type Num = { key: string; label: string; unit?: 'min' | 'sec' | 'sec60' | 'h' | 'pct' | 'money' | 'count'; offline?: boolean };
 export const FIELDS: Num[] = [
   { key: 'cooldownMinutes', label: 'فترة الانتظار بين مكافأتين', unit: 'min' },
   { key: 'scannerDailyGrantCap', label: 'حد المكافآت اليومي لكل ماسح', unit: 'count' },
@@ -195,14 +195,14 @@ export const FIELDS: Num[] = [
   { key: 'minWithdrawalMinor', label: 'الحد الأدنى للسحب', unit: 'money' },
   { key: 'newDestinationCooldownHours', label: 'فترة الأمان لوجهة سحب جديدة', unit: 'h' },
   { key: 'orderConfirmTimeoutSec', label: 'مهلة تأكيد السائق للطلب', unit: 'sec' },
-  { key: 'qrWindowSec', label: 'صلاحية رمز QR', unit: 'sec' },
+  { key: 'qrWindowSec', label: 'صلاحية رمز QR إذا لم يُمسح', unit: 'sec60' },
   { key: 'maxOfflineHours', label: 'أقصى مدة عمل بدون إنترنت', unit: 'h', offline: true },
   { key: 'maxGrantsPerDevice', label: 'أقصى مكافآت بدون إنترنت لكل جهاز', unit: 'count', offline: true },
   { key: 'maxCashPerDeviceMinor', label: 'أقصى نقدي بدون إنترنت لكل جهاز', unit: 'money', offline: true },
   { key: 'purchaseCapPointsPerDriver', label: 'أقصى مشتريات بالنقاط بدون إنترنت لكل سائق', unit: 'count', offline: true },
   { key: 'purchaseCapCashMinorPerDriver', label: 'أقصى مشتريات نقدية بدون إنترنت لكل سائق', unit: 'money', offline: true },
 ];
-export const UNIT: Record<string, string> = { min: 'دقيقة', sec: 'ثانية', h: 'ساعة', pct: '٪', money: 'ج.م', count: '' };
+export const UNIT: Record<string, string> = { min: 'دقيقة', sec: 'ثانية', sec60: 'دقيقة', h: 'ساعة', pct: '٪', money: 'ج.م', count: '' };
 
 export function Settings() {
   const r = useLoad(() => api.get('/v1/admin/settings'));
@@ -218,7 +218,7 @@ export function Settings() {
     setName(r.data.name);
     setForm(Object.fromEntries(FIELDS.map((f) => {
       const v = f.offline ? s.offline[f.key] : s[f.key];
-      return [f.key, String(f.unit === 'money' ? v / 100 : v)];
+      return [f.key, String(f.unit === 'money' ? v / 100 : f.unit === 'sec60' ? Math.round(v / 60) : v)];
     })));
     setFlags({ requirePlatePhotoForCash: s.requirePlatePhotoForCash, cashPurchasesEnabled: s.offline.cashPurchasesEnabled });
   }, [r.data]);
@@ -227,7 +227,7 @@ export function Settings() {
     setError(undefined);
     const settings: any = { requirePlatePhotoForCash: flags.requirePlatePhotoForCash, offline: { cashPurchasesEnabled: flags.cashPurchasesEnabled } };
     for (const f of FIELDS) {
-      const v = f.unit === 'money' ? toMinor(form[f.key] ?? '0') : Math.round(Number(form[f.key]));
+      const v = f.unit === 'money' ? toMinor(form[f.key] ?? '0') : Math.round(Number(form[f.key]) * (f.unit === 'sec60' ? 60 : 1));
       if (f.offline) settings.offline[f.key] = v; else settings[f.key] = v;
     }
     try { await api.patch('/v1/admin/settings', { name, settings }); toast('تم حفظ الإعدادات'); await r.reload(); } catch (e) { setError(e); }

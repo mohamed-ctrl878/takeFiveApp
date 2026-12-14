@@ -21,7 +21,7 @@ export function App() {
 function Authed() {
   const me = useLoad(() => api.get<Me>('/v1/driver/me'));
   const [key, setKey] = useState<DeviceKey | undefined | null>(null);
-  useEffect(() => { void syncClock(); keystore.get().then((k) => setKey(k ?? undefined)); }, []);
+  useEffect(() => { void Promise.race([syncClock(), new Promise((r) => setTimeout(r, 2000))]).then(() => keystore.get()).then((k) => setKey(k ?? undefined)); }, []);
 
   const companion = isCompanion(me.data?.member_type);
   const logout = async () => { await api.logout(); };

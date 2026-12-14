@@ -153,7 +153,7 @@ describe('offline sync — validation and safety valves', () => {
     const future = await rewardEvent(s1, driver, new Date(Date.now() + 10 * 60_000), 'POINTS');
     const ancient = await rewardEvent(s1, driver, minutesAgo(48 * 60), 'POINTS');
     const ev = await rewardEvent(s1, driver, minutesAgo(30), 'POINTS');
-    const mismatch = { ...ev, client_event_id: uuid(), occurred_at: minutesAgo(10).toISOString() }; // QR ts 20 min off
+    const mismatch = { ...(await rewardEvent(s1, driver, minutesAgo(90), 'POINTS')), occurred_at: minutesAgo(10).toISOString() }; // QR 80 min old
     const reused = { ...ev, client_event_id: uuid() };
     const r = await upload(s1, [future, ancient, ev, mismatch, reused]);
     const byId = Object.fromEntries(r.body.results.map((x: { client_event_id: string }) => [x.client_event_id, x]));

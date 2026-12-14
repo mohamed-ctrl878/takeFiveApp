@@ -137,7 +137,7 @@ sequenceDiagram
   participant SA as Scanner PWA
   participant API as API
   participant DB as PostgreSQL
-  DA->>DA: Sign payload (member, ts, nonce) every 30 s
+  DA->>DA: Sign payload (member, ts, nonce), kept until scanned or 1 h
   Dr->>Sc: Show QR
   Sc->>SA: Scan
   SA->>API: POST scanner/scan {qr}

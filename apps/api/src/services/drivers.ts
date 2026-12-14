@@ -1,11 +1,11 @@
-import { DomainError, MEMBER_TYPE_AR, type CompanionType, type MemberType } from '@tf/domain';
-import { verifyQr, type DriverDirectoryEntry, type QrPayload } from '@tf/qr-protocol';
+import { DomainError, MEMBER_TYPE_AR, QR_FINISH_SEC, type CompanionType, type MemberType } from '@tf/domain';
+import { parseQr, verifyQr, type DriverDirectoryEntry, type QrPayload } from '@tf/qr-protocol';
 import { many, one, type Db } from '../db.js';
 import { encryptField, lookupHash } from '../lib/crypto.js';
 import { objectExists } from '../lib/storage.js';
 import { ensureDriverWallets } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
-import { notifyUser } from './notify.js';
+import { notifyUser, type RealtimeEvent } from './notify.js';
 import { rewardOptions } from './reward-table.js';
 import { getRest } from './settings.js';
 
@@ -204,10 +204,38 @@ export async function directoryEntryAsOf(c: Db, driverId: string, at: Date): Pro
   };
 }
 
-/** Verifies a QR against the current directory (no nonce consumption). */
-export async function verifyDriverQr(c: Db, qr: string, now = new Date()): Promise<QrPayload> {
+const verifyNow = async (c: Db, qr: string, extraSec = 0): Promise<QrPayload> => {
   const { settings } = await getRest(c);
-  return verifyQr(qr, { nowSec: now.getTime() / 1000, windowSec: settings.qrWindowSec, lookupDriver: (id) => directoryEntry(c, id) });
+  return verifyQr(qr, { nowSec: Date.now() / 1000, windowSec: settings.qrWindowSec + extraSec, lookupDriver: (id) => directoryEntry(c, id) });
+};
+
+/** Marks the QR as scanned. Returns false when it already was. */
+export async function markScanned(c: Db, p: QrPayload, scannerId: string): Promise<boolean> {
+  const r = await c.query(`INSERT INTO qr_scans (driver_id, nonce, scanner_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, [p.mid, p.n, scannerId]);
+  return r.rowCount === 1;
+}
+
+/** Tells the driver's phone to show a new code. Emit after commit. */
+export const qrUsed = (p: QrPayload): RealtimeEvent => ({ userId: p.mid, event: 'qr.used', data: { n: p.n } });
+
+/** A cashier scans a driver: this is what ends the QR's life. */
+export async function scanDriverQr(c: Db, qr: string, scannerId: string): Promise<QrPayload> {
+  const p = await verifyNow(c, qr);
+  if (!(await markScanned(c, p, scannerId))) throw new DomainError('QR_REPLAYED', 'This QR was already scanned');
+  return p;
+}
+
+/**
+ * Uses a QR for one operation. Either this cashier scanned it before (and gets a little longer to finish), or this is its first
+ * scan. A code that another cashier scanned is refused.
+ */
+export async function useDriverQr(c: Db, qr: string, a: { scannerId: string; purpose: 'REWARD' | 'PURCHASE'; clientEventId: string }): Promise<QrPayload> {
+  const { payload } = parseQr(qr);
+  const mine = await one(c, `SELECT 1 FROM qr_scans WHERE driver_id::text = $1 AND nonce = $2 AND scanner_id = $3`, [payload.mid, payload.n, a.scannerId]);
+  const p = await verifyNow(c, qr, mine ? QR_FINISH_SEC : 0);
+  if (!mine && !(await markScanned(c, p, a.scannerId))) throw new DomainError('QR_REPLAYED', 'This QR was already scanned');
+  await consumeNonce(c, p, a.purpose, a.clientEventId);
+  return p;
 }
 
 /** Records (driver, nonce, purpose); throws QR_REPLAYED if already used. */

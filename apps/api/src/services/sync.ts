@@ -1,9 +1,9 @@
-import { assertPlausibleOccurredAt, DomainError, type ErrorCode, type OrderLineInput, type RewardOutcome } from '@tf/domain';
+import { assertPlausibleOccurredAt, DomainError, QR_FINISH_SEC, type ErrorCode, type OrderLineInput, type RewardOutcome } from '@tf/domain';
 import { verifyQr } from '@tf/qr-protocol';
 import { many, one, savepoint, type Db } from '../db.js';
 import type { AuditActor } from './audit.js';
 import { audit } from './audit.js';
-import { consumeNonce, directoryEntryAsOf } from './drivers.js';
+import { consumeNonce, directoryEntryAsOf, markScanned, qrUsed } from './drivers.js';
 import type { RealtimeEvent } from './notify.js';
 import { postOfflinePurchase } from './orders.js';
 import { grantReward } from './rewards.js';
@@ -130,7 +130,7 @@ export async function processEvents(
         let payload;
         try {
           payload = await verifyQr(ev.driver_proof.qr, {
-            nowSec: occurredAt.getTime() / 1000, windowSec: settings.qrWindowSec,
+            nowSec: occurredAt.getTime() / 1000, windowSec: settings.qrWindowSec + QR_FINISH_SEC,
             lookupDriver: (mid) => directoryEntryAsOf(c, mid, occurredAt),
           });
         } catch (e) {
@@ -139,6 +139,8 @@ export async function processEvents(
         }
         driverId = payload.mid;
         await consumeNonce(c, payload, ev.type, id);
+        // The driver's phone could not know about an offline scan, so a scan elsewhere is not a reason to flag.
+        if (await markScanned(c, payload, ctx.userId)) realtime.push(qrUsed(payload));
 
         if (ctx.station === 'kitchen' && (ev.type === 'REWARD' || ev.payload.pay_asset === 'EGP')) {
           throw new DomainError('FORBIDDEN', 'Kitchen cashiers can only sell for points');

@@ -2,7 +2,7 @@
 export interface RestSettings {
   /** BR-5: minimum minutes between two rewards for the same driver. */
   cooldownMinutes: number;
-  /** QR freshness tolerance in seconds (doc 05 §4.3 step 5). */
+  /** Seconds a driver's QR lives if nobody scans it. The first scan ends it earlier. */
   qrWindowSec: number;
   /** Seconds a (mid, nonce) pair is remembered for replay detection. */
   qrReplayWindowSec: number;
@@ -31,9 +31,12 @@ export interface RestSettings {
   maxClockSkewSec: number;
 }
 
+/** After a scan the cashier has this much longer to finish, even if the QR's hour ends meanwhile. */
+export const QR_FINISH_SEC = 600;
+
 export const DEFAULT_SETTINGS: RestSettings = {
   cooldownMinutes: 360,
-  qrWindowSec: 60,
+  qrWindowSec: 3600,
   qrReplayWindowSec: 120,
   rewardOverrideMaxPct: 0,
   scannerDailyGrantCap: 300,

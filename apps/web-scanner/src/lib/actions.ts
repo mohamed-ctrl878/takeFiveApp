@@ -1,4 +1,4 @@
-import { computeReward, priceOrder, type Asset, type CatalogItemPrice, type RewardOutcome } from '@tf/domain';
+import { computeReward, priceOrder, QR_FINISH_SEC, type Asset, type CatalogItemPrice, type RewardOutcome } from '@tf/domain';
 import { parseQr, verifyQr } from '@tf/qr-protocol';
 import { ApiError, isCompanion, uuidv7, type MemberType } from '@tf/web-common';
 import { db, getSnapshot, type CachedDriver, type CachedNationality, type CachedRate } from './db';
@@ -48,15 +48,17 @@ async function lookup(id: string) {
 }
 
 /** Local QR verification with the shared protocol package (doc 05 §4.3 steps 1–6). */
-async function verifyLocal(qr: string, consume?: { purpose: 'REWARD' | 'PURCHASE' }) {
+async function verifyLocal(qr: string, purpose: 'SCAN' | 'REWARD' | 'PURCHASE') {
   const s = await offlineSnapshot();
-  const p = await verifyQr(qr, { nowSec: now() / 1000, windowSec: s.settings.qrWindowSec, lookupDriver: lookup });
-  if (consume) {
-    const key = `${p.mid}:${p.n}:${consume.purpose}`;
-    if (await db.nonces.get(key)) throw new LocalError('QR_REPLAYED');
-    await db.nonces.put({ key, at: Date.now() });
-  }
+  const p = await verifyQr(qr, { nowSec: now() / 1000, windowSec: s.settings.qrWindowSec + (purpose === 'SCAN' ? 0 : QR_FINISH_SEC), lookupDriver: lookup });
+  if (await db.nonces.get(`${p.mid}:${p.n}:${purpose}`)) throw new LocalError('QR_REPLAYED');
   return { payload: p, snapshot: s };
+}
+
+/** Remembers on this device that a QR was scanned (and what it was used for), so it is refused next time even offline. */
+export async function markUsed(qr: string, purpose?: 'REWARD' | 'PURCHASE') {
+  const { mid, n } = parseQr(qr).payload;
+  await db.nonces.bulkPut(['SCAN', ...(purpose ? [purpose] : [])].map((x) => ({ key: `${mid}:${n}:${x}`, at: Date.now() })));
 }
 
 async function localLastReward(driverId: string): Promise<number | null> {
@@ -96,15 +98,23 @@ async function cardFromCache(qr: string, d: CachedDriver): Promise<DriverCard> {
   };
 }
 
-/** FR-5: scan → driver card. Online first; falls back to the local cache. */
-export async function scan(qr: string, local = false): Promise<DriverCard> {
-  if (navigator.onLine && !local) {
+/** FR-5: scan → driver card. Online first; falls back to the local cache. The scan ends the QR. */
+export async function scan(qr: string): Promise<DriverCard> {
+  if (navigator.onLine) {
     try {
       const c = await api.post('/v1/scanner/scan', { qr });
+      await markUsed(qr);
       return { ...c, offline: false, qr };
     } catch (e) { if (!isNetwork(e)) throw e; }
   }
-  const { payload } = await verifyLocal(qr);
+  const card = await localCard(qr);
+  await markUsed(qr);
+  return card;
+}
+
+/** Card from the cache without ending the QR: the kitchen ends it only when the sale is saved. */
+export async function localCard(qr: string): Promise<DriverCard> {
+  const { payload } = await verifyLocal(qr, 'SCAN');
   return cardFromCache(qr, (await db.drivers.get(payload.mid))!);
 }
 
@@ -128,7 +138,7 @@ export async function reward(card: DriverCard, outcome: RewardOutcome, trip: Tri
       return { granted: r.granted, queued: false };
     } catch (e) { if (!isNetwork(e)) throw e; }
   }
-  const { payload, snapshot: s } = await verifyLocal(card.qr, { purpose: 'REWARD' });
+  const { payload, snapshot: s } = await verifyLocal(card.qr, 'REWARD');
   const d = (await db.drivers.get(payload.mid))!;
   const classId = isCompanion(d.member_type) ? d.vehicle_class_id : trip.vehicleId;
   const vc = classId ? await db.vehicleClasses.get(classId) : undefined;
@@ -151,6 +161,7 @@ export async function reward(card: DriverCard, outcome: RewardOutcome, trip: Tri
     client_event_id: clientEventId, type: 'REWARD', status: 'queued', driver_id: d.driver_id, driver_name: d.name,
     created_at: Date.now(), body, points: amounts.points, cash_minor: amounts.cashMinor,
   });
+  await markUsed(card.qr, 'REWARD');
   void syncNow();
   return { granted: { points: amounts.points, cash_minor: amounts.cashMinor }, queued: true };
 }
@@ -166,7 +177,7 @@ export async function createOrder(card: DriverCard, lines: CartLine[], payAsset:
 
 /** Offline purchase: no driver confirmation, bounded by last-known balance and per-driver caps. */
 export async function offlinePurchase(card: DriverCard, lines: CartLine[], payAsset: Asset, clientEventId?: string) {
-  const { payload, snapshot: s } = await verifyLocal(card.qr, { purpose: 'PURCHASE' });
+  const { payload, snapshot: s } = await verifyLocal(card.qr, 'PURCHASE');
   if (payAsset === 'EGP' && !s.settings.offline.cashPurchasesEnabled) throw new LocalError('CAP_EXCEEDED', 'Offline cash purchases are disabled');
   const items = await db.catalog.toArray();
   const catalog = new Map<string, CatalogItemPrice>(items.map((i) => [i.id, { id: i.id, nameAr: i.name_ar, pricePoints: i.price_points, priceCashMinor: i.price_cash_minor, active: i.active }]));
@@ -185,6 +196,7 @@ export async function offlinePurchase(card: DriverCard, lines: CartLine[], payAs
     client_event_id: body.client_event_id, type: 'PURCHASE', status: 'queued', driver_id: payload.mid, driver_name: d?.name ?? '',
     created_at: Date.now(), body, points: payAsset === 'POINTS' ? priced.total : 0, cash_minor: payAsset === 'EGP' ? priced.total : 0,
   });
+  await markUsed(card.qr, 'PURCHASE');
   void syncNow();
   return priced;
 }

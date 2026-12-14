@@ -4,7 +4,7 @@ import { b64urlDecode, b64urlEncode, utf8 } from './b64.js';
 export { b64urlDecode, b64urlEncode } from './b64.js';
 
 /**
- * Rotating driver QR (doc 05 §4). Single-rest deployment, so no rest id in the payload.
+ * Signed driver QR (doc 05 §4): single use, with a limited life. Single-rest deployment, so no rest id in the payload.
  * QR text = base64url(payload JSON) "." base64url(ECDSA P-256 / SHA-256 signature, IEEE P1363).
  */
 export interface QrPayload {
@@ -97,6 +97,9 @@ export interface ReplayCache {
   checkAndAdd(mid: string, nonce: string, nowSec: number): boolean | Promise<boolean>;
 }
 
+/** A code dated further ahead than this is refused, so a phone cannot stretch a QR's life by post-dating it. */
+const MAX_AHEAD_SEC = 120;
+
 export interface VerifyOptions {
   nowSec: number;
   windowSec: number;
@@ -118,7 +121,8 @@ export async function verifyQr(qr: string, opts: VerifyOptions): Promise<QrPaylo
   if (key.revoked) throw new DomainError('DEVICE_REVOKED', 'Device key revoked');
   const pub = await importPublicKey(key.publicJwk);
   if (!(await verifyBytes(pub, utf8.encode(signedPart), signature))) throw new DomainError('QR_SIGNATURE_INVALID');
-  if (Math.abs(opts.nowSec - payload.ts) > opts.windowSec) throw new DomainError('QR_EXPIRED');
+  const age = opts.nowSec - payload.ts;
+  if (age > opts.windowSec || -age > Math.min(opts.windowSec, MAX_AHEAD_SEC)) throw new DomainError('QR_EXPIRED');
   if (opts.replayCache && (await opts.replayCache.checkAndAdd(payload.mid, payload.n, opts.nowSec))) {
     throw new DomainError('QR_REPLAYED');
   }

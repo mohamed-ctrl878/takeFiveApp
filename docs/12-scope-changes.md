@@ -51,3 +51,12 @@ Everything else in docs 01–06 is implemented as specified.
 - If the connection fails, the same `client_event_id` goes through the offline queue, so a sale whose response was lost is not charged twice. The offline spending cap applies.
 - `orders.receipt_no` is given by a trigger when an order becomes paid. Receipts print from the browser on 58 mm paper; `GET /v1/scanner/orders/:id/receipt` reprints the cashier's own sales.
 - There is no refund endpoint; corrections are balance adjustments by the owner.
+
+## QR lives until scanned or one hour (migration 007)
+
+- The driver's code no longer rotates every 30 s. It ends at the first scan, or after `qrWindowSec` (default and maximum 3600).
+- `/scanner/scan` records the scan in `qr_scans`; a second scan by anyone returns `QR_REPLAYED`. The cashier who scanned may finish the reward or sale for `QR_FINISH_SEC` (10 min) beyond the hour. This replaces the earlier note that `/scan` does not consume the code.
+- A kitchen sale that is refused (points short, price changed) does not end the code.
+- The phone is told with the realtime event `qr.used`, with `GET /v1/driver/qr/:nonce` every 5 s as a backup. If the phone is offline the driver taps «رمز جديد».
+- Offline scans are remembered per device. Two devices that are both offline cannot see each other's scans; a second purchase with the same code is flagged on sync.
+- Accepted risk: a photo of a code that has not been scanned can be used until its time is over. The owner can shorten the time in Settings.

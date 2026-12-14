@@ -7,7 +7,7 @@ import { actorOf, uuidParam } from '../http/ctx.js';
 import { auth, requireAuth, requireStation } from '../auth/middleware.js';
 import { newObjectKey, signedUrl } from '../lib/storage.js';
 import { emitRealtime } from '../services/notify.js';
-import { consumeNonce, driverCard, verifyDriverQr } from '../services/drivers.js';
+import { driverCard, qrUsed, scanDriverQr, useDriverQr } from '../services/drivers.js';
 import { cancelOrder, createOnlineOrder, orderReceipt, orderView, sellByQr } from '../services/orders.js';
 import { grantReward } from '../services/rewards.js';
 import { listGrantRequests, requestGrant } from '../services/grant-requests.js';
@@ -17,7 +17,7 @@ export const scannerRouter = Router();
 scannerRouter.use(requireAuth(['scanner']));
 
 // ───────── Kitchen / cafe: menu → scan → points deducted → receipt ─────────
-/** The fresh signed QR is the driver's consent, so there is no second confirmation. Idempotent on client_event_id. */
+/** The signed, single-use QR is the driver's consent, so there is no second confirmation. Idempotent on client_event_id. */
 scannerRouter.post('/kitchen/sales', requireStation('kitchen'), h(async (req, res) => {
   const b = z.object({
     client_event_id: z.string().uuid(),
@@ -27,12 +27,12 @@ scannerRouter.post('/kitchen/sales', requireStation('kitchen'), h(async (req, re
   }).parse(req.body);
   const a = auth(req);
   const r = await tx(async (c) => {
-    const p = await verifyDriverQr(c, b.qr);
-    await consumeNonce(c, p, 'PURCHASE', b.client_event_id);
-    return sellByQr(c, {
+    const p = await useDriverQr(c, b.qr, { scannerId: a.userId, purpose: 'PURCHASE', clientEventId: b.client_event_id });
+    const sale = await sellByQr(c, {
       driverId: p.mid, kid: p.kid, scannerId: a.userId, deviceId: a.deviceId ?? null, expectedTotal: b.expected_total,
       items: b.items.map((i) => ({ itemId: i.item_id, qty: i.qty })), clientEventId: b.client_event_id, actor: actorOf(req),
     });
+    return { ...sale, realtime: [...sale.realtime, qrUsed(p)] };
   });
   emitRealtime(r.realtime);
   res.status(r.replayed ? 200 : 201).json(r.receipt);
@@ -51,14 +51,15 @@ scannerRouter.get('/kitchen/sales', requireStation('kitchen'), h(async (req, res
 // Everything below (rewards, withdrawals, additions, confirmed orders) is for gate cashiers.
 scannerRouter.use(requireStation('gate'));
 
-/** FR-5: verify QR (no nonce consumed) and return the driver card with eligibility. */
+/** FR-5: the scan. Ends the QR for everyone else and returns the driver card with eligibility. */
 scannerRouter.post('/scan', h(async (req, res) => {
   const b = z.object({ qr: z.string().max(1024) }).parse(req.body);
-  const card = await tx(async (c) => {
-    const p = await verifyDriverQr(c, b.qr);
-    return driverCard(c, p.mid);
+  const r = await tx(async (c) => {
+    const p = await scanDriverQr(c, b.qr, auth(req).userId);
+    return { card: await driverCard(c, p.mid), used: qrUsed(p) };
   });
-  res.json(card);
+  emitRealtime(r.used);
+  res.json(r.card);
 }));
 
 scannerRouter.post('/uploads/evidence', h(async (_req, res) => {
@@ -79,8 +80,7 @@ scannerRouter.post('/rewards', h(async (req, res) => {
   }).parse(req.body);
   const a = auth(req);
   const r = await tx(async (c) => {
-    const p = await verifyDriverQr(c, b.qr);
-    await consumeNonce(c, p, 'REWARD', b.client_event_id);
+    const p = await useDriverQr(c, b.qr, { scannerId: a.userId, purpose: 'REWARD', clientEventId: b.client_event_id });
     return grantReward(c, {
       driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, outcome: b.outcome, vehicleClassId: b.vehicle_class_id, nationalityId: b.nationality_id,
       override: b.override ? { points: b.override.points, cashMinor: b.override.cash_minor } : undefined,
@@ -130,8 +130,7 @@ scannerRouter.post('/orders', h(async (req, res) => {
   }).parse(req.body);
   const a = auth(req);
   const r = await tx(async (c) => {
-    const p = await verifyDriverQr(c, b.qr);
-    await consumeNonce(c, p, 'PURCHASE', b.client_event_id);
+    const p = await useDriverQr(c, b.qr, { scannerId: a.userId, purpose: 'PURCHASE', clientEventId: b.client_event_id });
     return createOnlineOrder(c, {
       driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, payAsset: b.pay_asset,
       items: b.items.map((i) => ({ itemId: i.item_id, qty: i.qty })), clientEventId: b.client_event_id, actor: actorOf(req),

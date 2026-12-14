@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Car, CheckCircle2, IdCard, ShoppingBag, X } from 'lucide-react';
+import { Car, CheckCircle2, IdCard, RefreshCw, ShoppingBag, X } from 'lucide-react';
 import { ErrorBox, fmtAsset, fmtMoney, fmtPoints, ic, isCompanion, MEMBER_TYPE_AR, toast, useInterval, useLoad, useRealtime } from '@tf/web-common';
-import { api, makeQr, nowSec, signText, type DeviceKey, type Me } from '../lib';
-
-const ROTATE_SEC = 30;
+import { api, currentQr, qrLeft, signText, type DeviceKey, type Me, type ShownQr } from '../lib';
 
 interface Order {
   order_id: string; status: string; pay_asset: 'POINTS' | 'EGP'; total: number; expires_at: string; confirm_message: string;
@@ -14,24 +12,30 @@ interface Order {
 export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
   const wallet = useLoad(() => api.get<{ points: number; cash_minor: number }>('/v1/driver/wallet'));
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [left, setLeft] = useState(ROTATE_SEC);
+  const [left, setLeft] = useState(me.qr_window_sec);
   const [qrError, setQrError] = useState<unknown>();
   const [order, setOrder] = useState<Order | null>(null);
 
-  const render = useCallback(async () => {
+  const shown = useRef<ShownQr | null>(null);
+  const life = me.qr_window_sec;
+
+  const render = useCallback(async (fresh = false) => {
     try {
-      const text = await makeQr(deviceKey);
-      if (canvas.current) await QRCode.toCanvas(canvas.current, text, { errorCorrectionLevel: 'M', margin: 1, scale: 8, color: { dark: '#141b5e', light: '#ffffff' } });
+      const q = await currentQr(deviceKey, life, fresh);
+      shown.current = q; setLeft(qrLeft(q, life));
+      if (canvas.current) await QRCode.toCanvas(canvas.current, q.text, { errorCorrectionLevel: 'M', margin: 1, scale: 8, color: { dark: '#141b5e', light: '#ffffff' } });
       setQrError(undefined);
     } catch (e) { setQrError(e); }
-  }, [deviceKey]);
+  }, [deviceKey, life]);
+  const scanned = useCallback(() => { toast('تم مسح رمزك. هذا رمز جديد للمرة القادمة'); void render(true); }, [render]);
 
-  // Rotate on the 30 s boundary of corrected time.
+  // The same code stays until it is scanned or its time is over.
   useEffect(() => { void render(); }, [render]);
   useInterval(() => {
-    const remaining = ROTATE_SEC - (Math.floor(nowSec()) % ROTATE_SEC);
-    setLeft(remaining);
-    if (remaining === ROTATE_SEC) void render();
+    if (!shown.current) return;
+    const s = qrLeft(shown.current, life);
+    setLeft(s);
+    if (s === 0) void render(true);
   }, 1000);
 
   // Keep the screen on while the QR is shown (where supported).
@@ -49,9 +53,16 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
   }, []);
   useEffect(() => { void checkPending(); }, [checkPending]);
   useInterval(checkPending, 5000);
+  /** Backup when the realtime message was missed (phone asleep, weak signal). */
+  useInterval(async () => {
+    const n = shown.current?.nonce;
+    if (!n || document.hidden) return;
+    try { if ((await api.get<{ used: boolean }>(`/v1/driver/qr/${n}`)).used && shown.current?.nonce === n) scanned(); } catch { /* offline */ }
+  }, 5000);
 
   useRealtime(api.tokens?.access_token, {
     'wallet.updated': (d) => { wallet.setData(d.balance); if (d.reason === 'reward') flash('تمت إضافة مكافأة 🎉'); },
+    'qr.used': (d: { n: string }) => { if (d.n === shown.current?.nonce) scanned(); },
     'order.confirmation_requested': (o: Order) => setOrder(o),
     'order.cancelled': (o: Order) => setOrder((cur) => (cur?.order_id === o.order_id ? null : cur)),
   });
@@ -69,11 +80,12 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
       </div>
       <div className="qr-box">
         <div className="qr-frame"><canvas ref={canvas} aria-label="رمز QR الخاص بك" /></div>
-        <div className="qr-timer" aria-hidden><div style={{ width: `${(left / ROTATE_SEC) * 100}%` }} /></div>
+        <div className="qr-timer" aria-hidden><div style={{ width: `${(left / life) * 100}%` }} /></div>
         <div className="row between" style={{ width: '100%', marginTop: '.5rem' }}>
-          <span className="muted small">اعرض الرمز على موظف الاستراحة</span>
-          <span className="chip">يتجدد خلال {left} ث</span>
+          <span className="muted small">صالح لمسح واحد، لمدة {Math.ceil(left / 60)} دقيقة</span>
+          <button className="btn small ghost" onClick={() => void render(true)}><RefreshCw {...ic} />رمز جديد</button>
         </div>
+        <p className="muted small center" style={{ margin: '.4rem 0 0' }}>لا ترسل صورة الرمز لأحد: من يحملها يستطيع استخدام نقاطك.</p>
         <ErrorBox error={qrError} />
       </div>
       <div className="card tight row">

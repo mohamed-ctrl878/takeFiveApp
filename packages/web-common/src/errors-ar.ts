@@ -9,7 +9,7 @@ const AR: Record<string, string> = {
   FORBIDDEN: 'غير مسموح بهذا الإجراء',
   NOT_FOUND: 'غير موجود',
   QR_MALFORMED: 'رمز QR غير صالح',
-  QR_EXPIRED: 'رمز QR منتهي، اطلب من السائق تحديث الشاشة',
+  QR_EXPIRED: 'انتهت صلاحية الرمز. اطلب من صاحبه الضغط على «رمز جديد»',
   QR_SIGNATURE_INVALID: 'رمز QR غير موثّق أو مزوّر',
   QR_REPLAYED: 'تم استخدام هذا الرمز من قبل، اطلب رمزاً جديداً',
   QR_PROOF_INVALID: 'إثبات الحضور غير صالح',

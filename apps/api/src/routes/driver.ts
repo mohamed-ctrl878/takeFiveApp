@@ -87,8 +87,14 @@ driverRouter.get('/me', onboarding, h(async (req, res) => {
      FROM users u LEFT JOIN driver_profiles p ON p.user_id = u.id
      WHERE u.id = $1`, [a.userId]);
   const devices = await many(pool, `SELECT id, kid, status, registered_at FROM driver_devices WHERE user_id = $1 ORDER BY registered_at DESC`, [a.userId]);
-  const { name } = await tx((c) => getRest(c));
-  res.json({ ...me, devices, rest_name: name });
+  const { name, settings } = await tx((c) => getRest(c));
+  res.json({ ...me, devices, rest_name: name, qr_window_sec: settings.qrWindowSec });
+}));
+
+/** Backup for the `qr.used` event: was the code on this phone's screen scanned? */
+driverRouter.get('/qr/:nonce', active, h(async (req, res) => {
+  const n = z.string().max(32).parse(req.params.nonce);
+  res.json({ used: !!(await one(pool, `SELECT 1 FROM qr_scans WHERE driver_id = $1 AND nonce = $2`, [auth(req).userId, n])) });
 }));
 
 driverRouter.get('/wallet', active, h(async (req, res) => {
