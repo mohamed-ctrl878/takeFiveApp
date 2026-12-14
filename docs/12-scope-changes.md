@@ -43,3 +43,11 @@ Everything else in docs 01–06 is implemented as specified.
 
 - Cashiers approve, pay and reject withdrawals of every method (`/v1/scanner/withdrawals`), online only, with the same state machine and new-destination cooldown as admins. Audit rows carry the cashier and device.
 - Cashiers may ask to add points or cash by hand (`grant_requests`). The ledger is posted only when an owner/admin approves, once, as an `ADJUSTMENT` with source `grant_request`.
+
+## Kitchen/cafe cashier (migration 006)
+
+- `users.station` is `gate` (default) or `kitchen`. Kitchen cashiers can only sell menu items for points, print, and see their own sales; every other scanner endpoint returns 403, and offline rewards or cash sales from them are flagged `FORBIDDEN`.
+- `POST /v1/scanner/kitchen/sales` `{client_event_id, qr, items, expected_total}` charges at once: the fresh, single-use QR is the consent, so there is no confirmation on the driver's phone (this differs from the gate sale). The driver is notified. `PRICE_CHANGED` (409) is returned instead of charging a total the cashier did not see.
+- If the connection fails, the same `client_event_id` goes through the offline queue, so a sale whose response was lost is not charged twice. The offline spending cap applies.
+- `orders.receipt_no` is given by a trigger when an order becomes paid. Receipts print from the browser on 58 mm paper; `GET /v1/scanner/orders/:id/receipt` reprints the cashier's own sales.
+- There is no refund endpoint; corrections are balance adjustments by the owner.

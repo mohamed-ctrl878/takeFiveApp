@@ -321,3 +321,30 @@ dl.kv dd { margin: 0; font-weight: 700; }
 .install-banner { position: fixed; z-index: 90; inset-inline: .75rem; bottom: calc(.75rem + env(safe-area-inset-bottom)); max-width: 520px; margin-inline: auto; display: flex; align-items: center; gap: .7rem; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: .7rem .8rem; box-shadow: var(--shadow-lg); animation: rise .2s ease-out; }
 .install-banner img { border-radius: 10px; flex: none; }
 .install-banner .small { color: var(--muted); margin-top: .1rem; }
+
+/* ───── Kitchen menu and 58 mm receipt ───── */
+.cats { display: flex; gap: .4rem; overflow-x: auto; padding-bottom: .2rem; }
+.cats button { flex: none; border: 1px solid var(--line); background: var(--surface); color: var(--navy); border-radius: 999px; padding: .5rem 1.1rem; font: inherit; font-weight: 700; cursor: pointer; }
+.cats button.on { background: var(--navy); color: #fff; border-color: var(--navy); }
+.menu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: .7rem; }
+.menu-item { position: relative; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: .2rem; min-height: 92px; padding: .7rem .5rem; border: 2px solid var(--line);
+  border-radius: 16px; background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; touch-action: manipulation; }
+.menu-item > span { color: var(--muted); font-size: .85rem; }
+.menu-item.on { border-color: var(--navy); background: var(--navy-soft); }
+.menu-item > .count { position: absolute; top: 6px; inset-inline-start: 6px; min-width: 26px; line-height: 26px; border-radius: 999px; background: var(--red); color: #fff; font-weight: 800; text-align: center; }
+.receipt { width: 48mm; margin: 0 auto; background: #fff; color: #000; font-size: 10.5pt; line-height: 1.45; font-weight: 600; }
+.receipt img { display: block; width: 26mm; margin: 0 auto 1mm; filter: grayscale(1) contrast(1.6); }
+.receipt hr { border: 0; border-top: 1px dashed #000; margin: 1.5mm 0; }
+.receipt .r-c { text-align: center; }
+.receipt .r-b, .receipt b { font-weight: 800; }
+.receipt .r-l { display: flex; justify-content: space-between; gap: 2mm; }
+.receipt .r-l > :last-child { text-align: end; }
+.receipt .r-item { break-inside: avoid; }
+.receipt .r-total { font-size: 13pt; font-weight: 800; }
+.receipt-preview { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 1rem 0; box-shadow: var(--shadow-sm); }
+.receipt-sheet { position: absolute; inset-inline-start: 0; top: 0; visibility: hidden; pointer-events: none; z-index: -1; }
+@media print {
+  html:has(.receipt-sheet), body:has(> .receipt-sheet) { background: #fff; margin: 0; min-height: 0; }
+  body:has(> .receipt-sheet) > :not(.receipt-sheet) { display: none !important; }
+  .receipt-sheet { position: static; visibility: visible; width: 58mm; padding: 2mm 0 0; }
+}

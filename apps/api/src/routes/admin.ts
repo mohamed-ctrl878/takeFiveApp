@@ -301,7 +301,7 @@ adminRouter.patch('/catalog-items/:id', h(async (req, res) => {
 // ───────── Staff and scanner devices (FR-4) ─────────
 adminRouter.get('/staff', h(async (_req, res) => {
   res.json(await many(pool,
-    `SELECT u.id, u.name, u.phone, u.email, u.role, u.status, u.totp_enabled, u.created_at,
+    `SELECT u.id, u.name, u.phone, u.email, u.role, u.station, u.status, u.totp_enabled, u.created_at,
        COALESCE(json_agg(json_build_object('id', d.id, 'name', d.name)) FILTER (WHERE d.id IS NOT NULL), '[]') AS devices
      FROM users u LEFT JOIN staff_device_bindings b ON b.user_id = u.id LEFT JOIN scanner_devices d ON d.id = b.device_id
      WHERE u.role IN ('owner','admin','scanner') GROUP BY u.id ORDER BY u.role, u.name`));
@@ -310,6 +310,7 @@ adminRouter.post('/staff', h(async (req, res) => {
   const b = z.object({
     name: z.string().trim().min(2).max(100),
     role: z.enum(['scanner', 'admin']),
+    station: z.enum(['gate', 'kitchen']).default('gate'),
     phone: z.string().optional(),
     email: z.string().email().optional(),
     password: z.string().min(8).max(200),
@@ -318,11 +319,11 @@ adminRouter.post('/staff', h(async (req, res) => {
   if (!b.phone && !b.email) throw new DomainError('VALIDATION_FAILED', 'Phone or email required');
   const row = await tx(async (c) => {
     const r = await one(c,
-      `INSERT INTO users (role, name, phone, email, password_hash) VALUES ($1,$2,$3,$4,$5)
-       RETURNING id, role, name, phone, email, status`,
-      [b.role, b.name, b.phone ? normalizePhone(b.phone) : null, b.email?.toLowerCase() ?? null, await hashPassword(b.password)]);
+      `INSERT INTO users (role, name, phone, email, password_hash, station) VALUES ($1,$2,$3,$4,$5,$6)
+       RETURNING id, role, station, name, phone, email, status`,
+      [b.role, b.name, b.phone ? normalizePhone(b.phone) : null, b.email?.toLowerCase() ?? null, await hashPassword(b.password), b.role === 'scanner' ? b.station : 'gate']);
     await c.query(`INSERT INTO user_status_events (user_id, status, by_user_id) VALUES ($1,'active',$2)`, [r.id, auth(req).userId]);
-    await audit(c, actorOf(req), 'staff.create', 'user', r.id, { role: b.role, name: b.name });
+    await audit(c, actorOf(req), 'staff.create', 'user', r.id, { role: b.role, name: b.name, ...(b.role === 'scanner' ? { station: b.station } : {}) });
     return r;
   });
   res.status(201).json(row);
@@ -332,26 +333,28 @@ adminRouter.patch('/staff/:id', h(async (req, res) => {
     status: z.enum(['active', 'suspended']).optional(),
     password: z.string().min(8).max(200).optional(),
     name: z.string().trim().min(2).optional(),
+    station: z.enum(['gate', 'kitchen']).optional(),
   }).parse(req.body);
   const id = uuidParam(req);
   const row = await tx(async (c) => {
     const u = await one(c, `SELECT id, role FROM users WHERE id = $1 AND role IN ('owner','admin','scanner') FOR UPDATE`, [id]);
     if (!u) throw new DomainError('NOT_FOUND');
     if (u.role === 'owner' || (u.role === 'admin' && auth(req).role !== 'owner')) throw new DomainError('FORBIDDEN');
+    if (b.station && u.role !== 'scanner') throw new DomainError('VALIDATION_FAILED', 'Only cashiers have a station');
     const r = await one(c,
-      `UPDATE users SET status = COALESCE($2, status), name = COALESCE($3, name), password_hash = COALESCE($4, password_hash),
+      `UPDATE users SET station = COALESCE($5, station), status = COALESCE($2, status), name = COALESCE($3, name), password_hash = COALESCE($4, password_hash),
          failed_logins = CASE WHEN $4 IS NULL THEN failed_logins ELSE 0 END,
          locked_until = CASE WHEN $4 IS NULL THEN locked_until ELSE NULL END
-       WHERE id = $1 RETURNING id, name, role, status`,
-      [id, b.status ?? null, b.name ?? null, b.password ? await hashPassword(b.password) : null]);
+       WHERE id = $1 RETURNING id, name, role, station, status`,
+      [id, b.status ?? null, b.name ?? null, b.password ? await hashPassword(b.password) : null, b.station ?? null]);
     if (b.status) {
       await c.query(`INSERT INTO user_status_events (user_id, status, by_user_id) VALUES ($1,$2,$3)`, [id, b.status, auth(req).userId]);
     }
-    // Suspension or a password reset ends every existing session (the old password may be compromised).
-    if (b.status === 'suspended' || b.password) {
+    // A new station, suspension or a password reset ends every existing session (the old password may be compromised).
+    if (b.status === 'suspended' || b.password || b.station) {
       await c.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [id]);
     }
-    await audit(c, actorOf(req), 'staff.update', 'user', id, { status: b.status, name: b.name, password_reset: !!b.password });
+    await audit(c, actorOf(req), 'staff.update', 'user', id, { status: b.status, name: b.name, station: b.station, password_reset: !!b.password });
     return r;
   });
   res.json(row);
@@ -518,7 +521,8 @@ adminRouter.get('/visits', h(async (req, res) => {
 adminRouter.get('/orders', h(async (req, res) => {
   const q = z.object({ limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(req.query);
   res.json(await many(pool,
-    `SELECT o.id, o.created_at, o.status, o.pay_asset, o.total, o.source, d.name AS driver_name, s.name AS scanner_name
+    `SELECT o.id, o.created_at, o.status, o.pay_asset, o.total, o.source, o.receipt_no, d.name AS driver_name, s.name AS scanner_name,
+       (SELECT string_agg(i.name_snapshot || ' × ' || i.qty, '، ' ORDER BY i.name_snapshot) FROM order_items i WHERE i.order_id = o.id) AS items
      FROM orders o JOIN users d ON d.id = o.driver_id JOIN users s ON s.id = o.scanner_id
      ORDER BY o.created_at DESC LIMIT $1`, [q.limit]));
 }));

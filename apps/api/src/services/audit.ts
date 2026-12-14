@@ -32,7 +32,7 @@ export function listAudit(c: Db | pg.Pool, q: { cursor?: number; entityType?: st
          'staff', (SELECT jsonb_agg(x.name ORDER BY x.name) FROM users x WHERE a.diff->'staff_ids' ? x.id::text),
          'asset', COALESCE(o.pay_asset, CASE WHEN w.id IS NOT NULL THEN 'EGP' END, g.asset, al.details->>'asset'),
          'amount', COALESCE(o.total, w.amount_minor, g.amount, CASE WHEN al.details ? 'asset' THEN (al.details->>'amount')::bigint END),
-         'method', w.method, 'reference', COALESCE(w.paid_reference, w.reference), 'bank_reference', w.bank_reference, 'grant_reason', g.reason,
+         'receipt_no', o.receipt_no, 'method', w.method, 'reference', COALESCE(w.paid_reference, w.reference), 'bank_reference', w.bank_reference, 'grant_reason', g.reason,
          'items', (SELECT jsonb_agg(jsonb_build_object('name', i.name_snapshot, 'qty', i.qty)) FROM order_items i WHERE i.order_id = o.id),
          'rule', al.rule, 'flag_type', f.type, 'flag_reason', f.reason_code,
          'flag_outcome', f.payload->'payload'->>'outcome', 'flag_asset', f.payload->'payload'->>'pay_asset')) AS about

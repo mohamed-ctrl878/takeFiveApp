@@ -256,10 +256,10 @@ export function Activity() {
         <h2>آخر المبيعات</h2>
         <ErrorBox error={orders.error} />
         <div className="table-wrap"><table>
-          <thead><tr><th>الوقت</th><th>السائق</th><th>الموظف</th><th className="num">المبلغ</th><th>الحالة</th></tr></thead>
+          <thead><tr><th>الوقت</th><th>السائق</th><th>الموظف</th><th>الأصناف</th><th className="num">المبلغ</th><th>الإيصال</th><th>الحالة</th></tr></thead>
           <tbody>{orders.data?.map((o: any) => (
-            <tr key={o.id}><td>{fmtDateTime(o.created_at)}</td><td>{o.driver_name}</td><td>{o.scanner_name}</td>
-              <td className="num">{fmtAsset(o.total, o.pay_asset)}</td><td><Badge status={o.status} /></td></tr>
+            <tr key={o.id}><td>{fmtDateTime(o.created_at)}</td><td>{o.driver_name}</td><td>{o.scanner_name}</td><td>{o.items}</td>
+              <td className="num">{fmtAsset(o.total, o.pay_asset)}</td><td>{o.receipt_no ?? '—'}</td><td><Badge status={o.status} /></td></tr>
           ))}</tbody>
         </table></div>
       </div>

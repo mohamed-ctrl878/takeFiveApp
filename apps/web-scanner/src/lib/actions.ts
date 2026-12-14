@@ -97,8 +97,8 @@ async function cardFromCache(qr: string, d: CachedDriver): Promise<DriverCard> {
 }
 
 /** FR-5: scan → driver card. Online first; falls back to the local cache. */
-export async function scan(qr: string): Promise<DriverCard> {
-  if (navigator.onLine) {
+export async function scan(qr: string, local = false): Promise<DriverCard> {
+  if (navigator.onLine && !local) {
     try {
       const c = await api.post('/v1/scanner/scan', { qr });
       return { ...c, offline: false, qr };
@@ -165,7 +165,7 @@ export async function createOrder(card: DriverCard, lines: CartLine[], payAsset:
 }
 
 /** Offline purchase: no driver confirmation, bounded by last-known balance and per-driver caps. */
-export async function offlinePurchase(card: DriverCard, lines: CartLine[], payAsset: Asset) {
+export async function offlinePurchase(card: DriverCard, lines: CartLine[], payAsset: Asset, clientEventId?: string) {
   const { payload, snapshot: s } = await verifyLocal(card.qr, { purpose: 'PURCHASE' });
   if (payAsset === 'EGP' && !s.settings.offline.cashPurchasesEnabled) throw new LocalError('CAP_EXCEEDED', 'Offline cash purchases are disabled');
   const items = await db.catalog.toArray();
@@ -179,7 +179,7 @@ export async function offlinePurchase(card: DriverCard, lines: CartLine[], payAs
     .reduce((a, e) => a + (payAsset === 'POINTS' ? e.points : e.cash_minor), 0);
   const cap = payAsset === 'POINTS' ? s.settings.offline.purchaseCapPointsPerDriver : s.settings.offline.purchaseCapCashMinorPerDriver;
   if (spentOffline + priced.total > cap) throw new LocalError('CAP_EXCEEDED');
-  const body = { ...baseEvent('PURCHASE', card.qr, s), payload: { items: lines.map((l) => ({ item_id: l.itemId, qty: l.qty })), pay_asset: payAsset } };
+  const body = { ...baseEvent('PURCHASE', card.qr, s), ...(clientEventId ? { client_event_id: clientEventId } : {}), payload: { items: lines.map((l) => ({ item_id: l.itemId, qty: l.qty })), pay_asset: payAsset } };
   const d = await db.drivers.get(payload.mid);
   await db.events.put({
     client_event_id: body.client_event_id, type: 'PURCHASE', status: 'queued', driver_id: payload.mid, driver_name: d?.name ?? '',

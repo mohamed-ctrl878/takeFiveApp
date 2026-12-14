@@ -13,7 +13,7 @@ export function Login({ onReset }: { onReset: () => void }) {
     try {
       const d = device.get()!;
       const r = await api.post('/v1/auth/staff/login', { login, password, device_id: d.device_id, device_secret: d.device_secret });
-      staff.set({ id: r.user.id, name: r.user.name });
+      staff.set({ id: r.user.id, name: r.user.name, station: r.user.station });
       api.setTokens(r);
     } catch (err) { setError(err); } finally { setBusy(false); }
   };

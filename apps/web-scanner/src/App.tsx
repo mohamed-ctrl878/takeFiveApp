@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { Activity as ActivityIcon, Banknote, CloudOff, CloudUpload, Lock, LogOut, RefreshCw, ScanLine } from 'lucide-react';
+import { Activity as ActivityIcon, Banknote, CloudOff, CloudUpload, Lock, LogOut, ReceiptText, RefreshCw, ScanLine, UtensilsCrossed } from 'lucide-react';
 import { askConfirm, ic, InstallBanner, Logo, SecureContextNotice, secureContextOk, UiHost, useInterval, useOnline } from '@tf/web-common';
 import { getSnapshot, type Snapshot } from './lib/db';
 import { api, device, staff } from './lib/session';
@@ -10,6 +10,7 @@ import { Login } from './screens/Login';
 import { ScanScreen } from './screens/Scan';
 import { QueueScreen } from './screens/Queue';
 import { Activity } from './screens/Activity';
+import { Kitchen, KitchenSales } from './screens/Kitchen';
 import { Withdrawals } from './screens/Withdrawals';
 
 export function App() {
@@ -24,6 +25,7 @@ export function App() {
 function Main() {
   const online = useOnline();
   const [pending, setPending] = useState(0);
+  const kitchen = staff.get()?.station === 'kitchen';
   const [toPay, setToPay] = useState(0);
   const [snap, setSnap] = useState<Snapshot | undefined>();
   const refresh = async () => { setPending(await pendingCount()); setSnap(await getSnapshot()); };
@@ -43,7 +45,7 @@ function Main() {
   useInterval(() => { if (navigator.onLine) void syncNow().catch(() => undefined); }, 30_000);
   useInterval(() => { if (navigator.onLine) void bootstrap().catch(() => undefined); }, 5 * 60_000);
 
-  const countWithdrawals = () => { if (navigator.onLine) void api.get<{ withdrawals: number }>('/v1/scanner/pending').then((r) => setToPay(r.withdrawals)).catch(() => undefined); };
+  const countWithdrawals = () => { if (navigator.onLine && !kitchen) void api.get<{ withdrawals: number }>('/v1/scanner/pending').then((r) => setToPay(r.withdrawals)).catch(() => undefined); };
   useEffect(countWithdrawals, [online]);
   useInterval(countWithdrawals, 30_000);
 
@@ -69,18 +71,18 @@ function Main() {
       ) : null}
       <main>
         <Routes>
-          <Route path="/" element={<ScanScreen locked={!!locked} />} />
+          <Route path="/" element={kitchen ? <Kitchen locked={!!locked} /> : <ScanScreen locked={!!locked} />} />
           <Route path="/queue" element={<QueueScreen />} />
-          <Route path="/withdrawals" element={<Withdrawals onChange={countWithdrawals} />} />
-          <Route path="/activity" element={<Activity />} />
+          {!kitchen && <Route path="/withdrawals" element={<Withdrawals onChange={countWithdrawals} />} />}
+          <Route path="/activity" element={kitchen ? <KitchenSales /> : <Activity />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </main>
       <nav className="tabs">
-        <NavLink to="/" end><ScanLine {...ic} />مسح</NavLink>
-        <NavLink to="/withdrawals"><Banknote {...ic} />السحوبات{toPay ? <span className="dot-count">{toPay}</span> : null}</NavLink>
+        <NavLink to="/" end>{kitchen ? <><UtensilsCrossed {...ic} />المنيو</> : <><ScanLine {...ic} />مسح</>}</NavLink>
+        {!kitchen && <NavLink to="/withdrawals"><Banknote {...ic} />السحوبات{toPay ? <span className="dot-count">{toPay}</span> : null}</NavLink>}
         <NavLink to="/queue"><RefreshCw {...ic} />المزامنة{pending ? <span className="dot-count">{pending}</span> : null}</NavLink>
-        <NavLink to="/activity"><ActivityIcon {...ic} />نشاطي</NavLink>
+        <NavLink to="/activity">{kitchen ? <><ReceiptText {...ic} />مبيعاتي</> : <><ActivityIcon {...ic} />نشاطي</>}</NavLink>
       </nav>
       <UiHost />
       <InstallBanner />

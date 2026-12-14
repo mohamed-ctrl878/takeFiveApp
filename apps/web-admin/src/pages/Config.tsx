@@ -59,12 +59,13 @@ export function Catalog() {
 }
 
 // ───────── Staff and scanner devices (FR-4) ─────────
+export const STATION_AR: Record<string, string> = { gate: 'كاشير', kitchen: 'كاشير المطبخ والمقهى' };
 export const ROLE_AR: Record<string, string> = { owner: 'المالك', admin: 'مدير', scanner: 'كاشير' };
 
 export function Staff() {
   const staff = useLoad(() => api.get('/v1/admin/staff'));
   const devices = useLoad(() => api.get('/v1/admin/scanner-devices'));
-  const [s, setS] = useState({ name: '', role: 'scanner', phone: '', email: '', password: '' });
+  const [s, setS] = useState({ name: '', role: 'scanner', station: 'gate', phone: '', email: '', password: '' });
   const [d, setD] = useState({ name: '', staff_ids: [] as string[] });
   const [created, setCreated] = useState<{ id: string; device_secret: string; name: string } | null>(null);
   const [error, setError] = useState<unknown>();
@@ -77,8 +78,8 @@ export function Staff() {
         <div className="card">
           <div className="card-head"><h2><UserPlus {...ic} />موظف جديد</h2></div>
           <Field label="الاسم"><input value={s.name} onChange={(e) => setS({ ...s, name: e.target.value })} /></Field>
-          <Field label="الدور"><select value={s.role} onChange={(e) => setS({ ...s, role: e.target.value })}>
-            <option value="scanner">كاشير</option>{isOwner() && <option value="admin">مدير (لوحة الإدارة)</option>}
+          <Field label="الدور"><select value={s.role === 'admin' ? 'admin' : s.station} onChange={(e) => setS({ ...s, ...(e.target.value === 'admin' ? { role: 'admin', station: 'gate' } : { role: 'scanner', station: e.target.value }) })}>
+            <option value="gate">كاشير (مسح ومكافآت وسحوبات)</option><option value="kitchen">كاشير المطبخ والمقهى (بيع وطباعة فقط)</option>{isOwner() && <option value="admin">مدير (لوحة الإدارة)</option>}
           </select></Field>
           <Field label="الهاتف"><input type="tel" value={s.phone} onChange={(e) => setS({ ...s, phone: e.target.value })} /></Field>
           {s.role === 'admin' && <Field label="البريد الإلكتروني"><input type="email" value={s.email} onChange={(e) => setS({ ...s, email: e.target.value })} /></Field>}
@@ -86,8 +87,8 @@ export function Staff() {
           <ActionButton disabled={!s.name || s.password.length < 8 || (!s.phone && !s.email)} done="تمت إضافة الموظف" onClick={async () => {
             setError(undefined);
             try {
-              await api.post('/v1/admin/staff', { name: s.name, role: s.role, password: s.password, ...(s.phone ? { phone: s.phone } : {}), ...(s.email ? { email: s.email } : {}) });
-              setS({ name: '', role: 'scanner', phone: '', email: '', password: '' }); await staff.reload();
+              await api.post('/v1/admin/staff', { name: s.name, role: s.role, ...(s.role === 'scanner' ? { station: s.station } : {}), password: s.password, ...(s.phone ? { phone: s.phone } : {}), ...(s.email ? { email: s.email } : {}) });
+              setS({ name: '', role: 'scanner', station: 'gate', phone: '', email: '', password: '' }); await staff.reload();
             } catch (e) { setError(e); throw e; }
           }}><Plus {...ic} />إضافة الموظف</ActionButton>
         </div>
@@ -120,7 +121,7 @@ export function Staff() {
             <tbody>{staff.data?.map((u: any) => (
               <tr key={u.id}>
                 <td><div className="row" style={{ flexWrap: 'nowrap' }}><CircleUserRound {...ic} color="var(--muted)" /><b>{u.name}</b></div></td>
-                <td><span className={`chip ${u.role === 'owner' ? 'red' : ''}`}>{ROLE_AR[u.role]}</span></td>
+                <td><span className={`chip ${u.role === 'owner' ? 'red' : ''}`}>{u.role === 'scanner' ? STATION_AR[u.station] : ROLE_AR[u.role]}</span></td>
                 <td className="ltr">{u.email ?? u.phone}</td><td>{u.devices.map((x: any) => x.name).join('، ') || '—'}</td><td><Badge status={u.status} /></td>
                 <td>{u.role !== 'owner' && (u.role === 'scanner' || isOwner()) && <div className="row" style={{ flexWrap: 'nowrap' }}>
                   <ActionButton className={`btn small ${u.status === 'active' ? 'danger' : 'secondary'}`}
@@ -128,6 +129,9 @@ export function Staff() {
                     done={u.status === 'active' ? 'تم إيقاف الموظف' : 'تم تفعيل الموظف'}
                     onClick={async () => { await api.patch(`/v1/admin/staff/${u.id}`, { status: u.status === 'active' ? 'suspended' : 'active' }); await staff.reload(); }}>
                     {u.status === 'active' ? 'إيقاف' : 'تفعيل'}</ActionButton>
+                  {u.role === 'scanner' && <ActionButton className="btn small ghost" confirm={`تحويل ${u.name} إلى «${STATION_AR[u.station === 'kitchen' ? 'gate' : 'kitchen']}»؟`}
+                    confirmBody="تتغير صلاحياته فوراً، ويحتاج إلى تسجيل الخروج ثم الدخول من جديد في تطبيقه." done="تم تغيير نوع الكاشير"
+                    onClick={async () => { await api.patch(`/v1/admin/staff/${u.id}`, { station: u.station === 'kitchen' ? 'gate' : 'kitchen' }); await staff.reload(); }}>{u.station === 'kitchen' ? 'تحويل لكاشير عادي' : 'تحويل للمطبخ'}</ActionButton>}
                   <ActionButton className="btn small ghost" onClick={async () => {
                     const p = await askText(`كلمة مرور جديدة لـ ${u.name}`, { label: 'كلمة المرور الجديدة', type: 'password', minLength: 8, body: 'ستُلغى جلساته الحالية ويدخل بكلمة المرور الجديدة.' });
                     if (p) { await api.patch(`/v1/admin/staff/${u.id}`, { password: p }); toast('تم تغيير كلمة المرور'); }

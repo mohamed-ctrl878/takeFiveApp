@@ -4,17 +4,52 @@ import { DomainError } from '@tf/domain';
 import { many, pool, tx } from '../db.js';
 import { h } from '../http/async.js';
 import { actorOf, uuidParam } from '../http/ctx.js';
-import { auth, requireAuth } from '../auth/middleware.js';
+import { auth, requireAuth, requireStation } from '../auth/middleware.js';
 import { newObjectKey, signedUrl } from '../lib/storage.js';
 import { emitRealtime } from '../services/notify.js';
 import { consumeNonce, driverCard, verifyDriverQr } from '../services/drivers.js';
-import { cancelOrder, createOnlineOrder, orderView } from '../services/orders.js';
+import { cancelOrder, createOnlineOrder, orderReceipt, orderView, sellByQr } from '../services/orders.js';
 import { grantReward } from '../services/rewards.js';
 import { listGrantRequests, requestGrant } from '../services/grant-requests.js';
 import { withdrawalRoutes } from './withdrawals.js';
 
 export const scannerRouter = Router();
 scannerRouter.use(requireAuth(['scanner']));
+
+// ───────── Kitchen / cafe: menu → scan → points deducted → receipt ─────────
+/** The fresh signed QR is the driver's consent, so there is no second confirmation. Idempotent on client_event_id. */
+scannerRouter.post('/kitchen/sales', requireStation('kitchen'), h(async (req, res) => {
+  const b = z.object({
+    client_event_id: z.string().uuid(),
+    qr: z.string().max(1024),
+    items: z.array(z.object({ item_id: z.string().uuid(), qty: z.number().int().min(1).max(100) })).min(1).max(50),
+    expected_total: z.number().int().positive(),
+  }).parse(req.body);
+  const a = auth(req);
+  const r = await tx(async (c) => {
+    const p = await verifyDriverQr(c, b.qr);
+    await consumeNonce(c, p, 'PURCHASE', b.client_event_id);
+    return sellByQr(c, {
+      driverId: p.mid, kid: p.kid, scannerId: a.userId, deviceId: a.deviceId ?? null, expectedTotal: b.expected_total,
+      items: b.items.map((i) => ({ itemId: i.item_id, qty: i.qty })), clientEventId: b.client_event_id, actor: actorOf(req),
+    });
+  });
+  emitRealtime(r.realtime);
+  res.status(r.replayed ? 200 : 201).json(r.receipt);
+}));
+/** Reprint: own paid sales only. */
+scannerRouter.get('/orders/:id/receipt', h(async (req, res) => {
+  res.json(await tx((c) => orderReceipt(c, uuidParam(req), auth(req).userId)));
+}));
+scannerRouter.get('/kitchen/sales', requireStation('kitchen'), h(async (req, res) => {
+  res.json(await many(pool,
+    `SELECT o.id, o.receipt_no, o.occurred_at, o.pay_asset, o.total, o.source, u.name AS driver_name,
+       (SELECT string_agg(i.name_snapshot || ' × ' || i.qty, '، ' ORDER BY i.name_snapshot) FROM order_items i WHERE i.order_id = o.id) AS items
+     FROM orders o JOIN users u ON u.id = o.driver_id WHERE o.scanner_id = $1 AND o.status = 'paid' ORDER BY o.occurred_at DESC LIMIT 100`, [auth(req).userId]));
+}));
+
+// Everything below (rewards, withdrawals, additions, confirmed orders) is for gate cashiers.
+scannerRouter.use(requireStation('gate'));
 
 /** FR-5: verify QR (no nonce consumed) and return the driver card with eligibility. */
 scannerRouter.post('/scan', h(async (req, res) => {

@@ -13,7 +13,7 @@ export const device = {
   clear: () => localStorage.removeItem(CREDS),
 };
 
-export interface StaffUser { id: string; name: string }
+export interface StaffUser { id: string; name: string; station?: 'gate' | 'kitchen' }
 export const staff = {
   get: (): StaffUser | null => JSON.parse(localStorage.getItem(USER) ?? 'null'),
   set: (u: StaffUser) => localStorage.setItem(USER, JSON.stringify(u)),

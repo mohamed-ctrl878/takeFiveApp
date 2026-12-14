@@ -94,7 +94,7 @@ authRouter.post('/staff/login', limitBy(loginLimiter, (r) => `staff:${r.ip}`), h
     await c.query(`UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1`, [u.id]);
     await audit(c, { userId: u.id, role, ip: req.ip, deviceId: did }, 'auth.staff_login', 'user', u.id, { scope });
     const tokens = await issueTokens(c, { sub: u.id, role, scope, did });
-    return { ...tokens, scope, user: { id: u.id, role, name: u.name } };
+    return { ...tokens, scope, user: { id: u.id, role, name: u.name, ...(role === 'scanner' ? { station: u.station as string } : {}) } };
   });
   res.json(out);
 }));

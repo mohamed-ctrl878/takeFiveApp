@@ -5,7 +5,7 @@ import {
   Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, fmtNum, fmtPoints, ic, MEMBER_TYPE_AR, type MemberType, outcomeText, PageHead, reasonText, Spinner, statusText, useLoad,
 } from '@tf/web-common';
 import { api } from '../lib';
-import { FIELDS, ROLE_AR, UNIT } from './Config';
+import { FIELDS, ROLE_AR, STATION_AR, UNIT } from './Config';
 import { METHODS, RULES } from './Queues';
 
 type Asset = 'POINTS' | 'EGP';
@@ -14,7 +14,7 @@ interface Entry {
   actor_name: string | null; actor_role: string | null; diff: Record<string, any>;
   target: { id: string; name: string | null; role: string; type: MemberType | null } | null;
   about: {
-    cashier?: string; device?: string; kid?: string; item?: string; vehicle_class?: string; nationality?: string; bank_reference?: string; staff?: string[]; grant_reason?: string;
+    cashier?: string; device?: string; kid?: string; item?: string; vehicle_class?: string; nationality?: string; bank_reference?: string; staff?: string[]; grant_reason?: string; receipt_no?: number;
     asset?: Asset; amount?: number; method?: string; reference?: string; items?: { name: string; qty: number }[];
     rule?: string; flag_type?: string; flag_reason?: string; flag_outcome?: string; flag_asset?: string;
   };
@@ -29,7 +29,7 @@ const ACTION_AR: Record<string, string> = {
   'driver.pii_read': 'اطّلع على بيانات', 'driver.register': 'أرسل طلب تسجيل', 'driver.register_by_staff': 'سجّل من الإدارة', 'driver.resubmit': 'أعاد إرسال بيانات التسجيل',
   'driver.approve': 'قبل حساب', 'driver.reject': 'رفض حساب', 'driver.suspend': 'أوقف حساب', 'driver.reinstate': 'أعاد تفعيل حساب',
   'driver_device.register': 'سجّل هاتفاً جديداً', 'driver_device.first_activate': 'فعّل أول هاتف له', 'driver_device.approve': 'وافق على هاتف', 'driver_device.revoke': 'ألغى هاتف',
-  'ledger.adjustment': 'عدّل رصيد', 'ledger.grant': 'منح', 'order.create': 'أنشأ طلب بيع لـ', 'order.confirm': 'أكّد الدفع للاستراحة', 'order.offline': 'باع بدون إنترنت لـ',
+  'ledger.adjustment': 'عدّل رصيد', 'ledger.grant': 'منح', 'order.create': 'أنشأ طلب بيع لـ', 'order.confirm': 'أكّد الدفع للاستراحة', 'order.offline': 'باع بدون إنترنت لـ', 'order.sale': 'باع من المطبخ لـ',
   'order.decline': 'رفض طلب الدفع', 'order.cancel': 'ألغى طلب بيع لـ', 'visit.record': 'سجّل زيارة لـ',
   'scanner_device.create': 'أنشأ جهاز كاشير', 'scanner_device.bind': 'غيّر موظفي جهاز', 'scanner_device.revoke': 'ألغى جهاز كاشير',
   'settings.update': 'غيّر الإعدادات', 'staff.create': 'أضاف الموظف', 'staff.update': 'عدّل حساب الموظف',
@@ -125,11 +125,11 @@ function rowsFor(e: Entry): Row[] {
       return [['من', cashier], ['إلى', target], ['النتيجة', outcomeText(d.outcome)], ...trip, d.points > 0 && ['النقاط', fmtPoints(d.points)], d.cash_minor > 0 && ['النقدي', fmtMoney(d.cash_minor)],
         ['المصدر', SOURCE_AR[d.source] ?? '—'], d.skip_checks && ['اعتمدها', actor], device];
 
-    case 'order.create': case 'order.cancel': case 'order.confirm': case 'order.offline': case 'order.decline': {
+    case 'order.create': case 'order.cancel': case 'order.confirm': case 'order.offline': case 'order.decline': case 'order.sale': {
       const items: Row = !!b.items?.length && ['الأصناف', b.items.map((i) => `${i.name} × ${fmtNum(i.qty)}`).join('، ')];
-      const paid = e.action === 'order.confirm' || e.action === 'order.offline';
+      const paid = e.action === 'order.confirm' || e.action === 'order.offline' || e.action === 'order.sale';
       const fromDriver = paid || e.action === 'order.decline';
-      return [['من', fromDriver ? target : cashier], ['إلى', paid ? 'الاستراحة' : fromDriver ? cashier : target], paid && ['الكاشير', b.cashier ?? '—'], items, amount, device];
+      return [['من', fromDriver ? target : cashier], ['إلى', paid ? 'الاستراحة' : fromDriver ? cashier : target], paid && ['الكاشير', b.cashier ?? '—'], items, amount, paid && b.receipt_no && ['رقم الإيصال', b.receipt_no], device];
     }
 
     case 'driver.pii_read': return [['من اطّلع', actor], ['صاحب البيانات', target]];
@@ -144,9 +144,9 @@ function rowsFor(e: Entry): Row[] {
     case 'auth.staff_login': return [['الحساب', target], d.scope === 'mfa_setup' && ['المرحلة', 'إعداد المصادقة الثنائية'], network];
     case 'auth.mfa_enabled': case 'setup.owner_created': return [['الحساب', target], network];
     case 'auth.reset_login': return [['من', 'أمر على الخادم'], ['إلى', target], ['تغيير كلمة المرور', d.password_reset ? 'نعم' : 'لا']];
-    case 'staff.create': return [['من', actor], ['إلى', target]];
+    case 'staff.create': return [['من', actor], ['إلى', target], d.station && ['النوع', STATION_AR[d.station]]];
     case 'staff.update':
-      return [['من', actor], ['إلى', target], d.name && ['الاسم الجديد', d.name], d.status && ['الحالة الجديدة', statusText(d.status)], d.password_reset && ['كلمة المرور', 'تم تغييرها']];
+      return [['من', actor], ['إلى', target], d.name && ['الاسم الجديد', d.name], d.status && ['الحالة الجديدة', statusText(d.status)], d.station && ['النوع الجديد', STATION_AR[d.station]], d.password_reset && ['كلمة المرور', 'تم تغييرها']];
 
     case 'scanner_device.create': case 'scanner_device.bind': return [['من', actor], ['الجهاز', b.device ?? d.name], ['الموظفون', b.staff?.join('، ') || 'لا أحد']];
     case 'scanner_device.revoke': return [['من', actor], device];
@@ -172,7 +172,7 @@ function rowsFor(e: Entry): Row[] {
 }
 
 /** Actions whose title reads naturally with the other person's name after it. */
-const NAMES_TARGET = /^(ledger|driver\.(pii|approve|reject|suspend|reinstate|register_by)|driver_device\.(approve|revoke)|staff|auth\.reset|withdrawal\.(approve|pay|reject)|grant_request|visit|order\.(create|cancel|offline))/;
+const NAMES_TARGET = /^(ledger|driver\.(pii|approve|reject|suspend|reinstate|register_by)|driver_device\.(approve|revoke)|staff|auth\.reset|withdrawal\.(approve|pay|reject)|grant_request|visit|order\.(create|cancel|offline|sale))/;
 
 const auditIcon = (action: string) => {
   if (action === 'ledger.grant' || action.startsWith('grant_request')) return <Gift {...ic} />;

@@ -24,6 +24,7 @@ const AR: Record<string, string> = {
   ORDER_NOT_PENDING: 'الطلب لم يعد بانتظار التأكيد',
   ITEM_NOT_PRICED_IN_ASSET: 'هذا الصنف لا يُدفع بالنقاط',
   ITEM_UNAVAILABLE: 'الصنف غير متاح',
+  PRICE_CHANGED: 'تغيّرت الأسعار. راجع الطلب بالأسعار الجديدة ثم أعد المسح',
   RATE_NOT_SET: 'لم تحدد الإدارة سعراً لهذه المركبة مع جنسية الركاب',
   OVERRIDE_OUT_OF_BOUNDS: 'القيمة خارج الحدود المسموحة',
   AMOUNT_BELOW_MINIMUM: 'المبلغ أقل من الحد الأدنى',
@@ -57,6 +58,7 @@ export function errorText(e: unknown): string {
     let msg = AR[e.code] ?? e.message ?? e.code;
     if (e.code === 'UNAUTHENTICATED' && e.body.reason && LOGIN_AR[e.body.reason]) msg = LOGIN_AR[e.body.reason]!;
     if (e.code === 'RATE_LIMITED' && /locked/i.test(e.body.detail ?? '')) msg = 'تم إيقاف الدخول مؤقتاً بعد عدة محاولات خاطئة. حاول بعد قليل.';
+    if (e.code === 'INSUFFICIENT_FUNDS' && e.body.points != null) msg += `. رصيده ${e.body.points} نقطة والمطلوب ${e.body.total}`;
     if (e.code === 'DUPLICATE' && e.body.field) msg = `${FIELD_AR[e.body.field] ?? e.body.field} مسجّل من قبل`;
     if (e.code === 'DUPLICATE' && CONSTRAINT_AR[e.body.constraint]) msg = CONSTRAINT_AR[e.body.constraint]!;
     if (e.code === 'VALIDATION_FAILED' && e.body.field === 'vehicle_class_id') msg = 'المركبة غير متاحة، اختر مركبة أخرى';

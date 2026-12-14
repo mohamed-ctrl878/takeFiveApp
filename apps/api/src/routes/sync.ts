@@ -38,7 +38,7 @@ syncRouter.post('/events', requireAuth(['scanner'], { allowRevokedDevice: true }
   const b = z.object({ events: z.array(eventSchema).min(1).max(200) }).parse(req.body);
   const a = auth(req);
   const r = await tx((c) => processEvents(c, {
-    userId: a.userId, deviceId: a.deviceId!, deviceRevokedAt: a.deviceRevoked ? a.deviceRevokedAt ?? new Date(0) : null, actor: actorOf(req),
+    userId: a.userId, deviceId: a.deviceId!, deviceRevokedAt: a.deviceRevoked ? a.deviceRevokedAt ?? new Date(0) : null, station: a.station, actor: actorOf(req),
   }, b.events as SyncEvent[]));
   emitRealtime(r.realtime);
   const summary = { accepted: 0, flagged: 0, retry: 0 };

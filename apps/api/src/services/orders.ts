@@ -165,3 +165,59 @@ export async function postOfflinePurchase(c: Db, a: {
   return { order: await orderView(c, id), replayed: false,
     realtime: [{ userId: a.driverId, event: 'wallet.updated', data: { balance: bal, reason: 'purchase' } }] as RealtimeEvent[] };
 }
+
+const itemsText = (lines: { name_snapshot: string; qty: number }[]) => lines.map((l) => `${l.name_snapshot} × ${l.qty}`).join('، ');
+
+/** What is printed. `scannerId` limits it to the cashier's own sales. */
+export async function orderReceipt(c: Db, orderId: string, scannerId: string) {
+  const o = await one(c,
+    `SELECT o.id, o.receipt_no, o.status, o.pay_asset, o.total, o.source, o.occurred_at, o.driver_id, d.name AS driver_name, s.name AS cashier_name
+     FROM orders o JOIN users d ON d.id = o.driver_id JOIN users s ON s.id = o.scanner_id WHERE o.id = $1 AND o.scanner_id = $2`, [orderId, scannerId]);
+  if (!o) throw new DomainError('NOT_FOUND', 'Order not found');
+  if (o.status !== 'paid') throw new DomainError('INVALID_STATE', 'Only paid orders have a receipt');
+  const items = await many(c, `SELECT name_snapshot, qty, unit_price, line_total FROM order_items WHERE order_id = $1 ORDER BY name_snapshot`, [orderId]);
+  const { name } = await getRest(c);
+  return {
+    order_id: o.id as string, receipt_no: o.receipt_no as number, rest_name: name, at: o.occurred_at as string, cashier_name: o.cashier_name as string,
+    driver_id: o.driver_id as string, driver_name: o.driver_name as string, pay_asset: o.pay_asset as Asset, total: o.total as number,
+    items: items as { name_snapshot: string; qty: number; unit_price: number; line_total: number }[],
+  };
+}
+
+/**
+ * Kitchen sale: points are taken at once, the QR (signed by the driver's phone, valid for seconds, single use) is the consent.
+ * `expectedTotal` is what the cashier saw; a price edited in between stops the sale instead of charging another amount.
+ */
+export async function sellByQr(c: Db, a: {
+  driverId: string; kid: string; scannerId: string; deviceId: string | null; items: OrderLineInput[]; expectedTotal: number;
+  clientEventId: string; actor: AuditActor;
+}) {
+  const ex = await one(c, `SELECT id, driver_id FROM orders WHERE client_event_id = $1`, [a.clientEventId]);
+  if (ex) {
+    if (ex.driver_id !== a.driverId) throw new DomainError('CONFLICT', 'This sale was already charged to another account');
+    return { receipt: await orderReceipt(c, ex.id, a.scannerId), realtime: [] as RealtimeEvent[], replayed: true };
+  }
+  const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId)), 'POINTS');
+  if (priced.total !== a.expectedTotal) throw new DomainError('PRICE_CHANGED', 'Prices changed', { total: priced.total });
+  const { points } = await balances(c, a.driverId);
+  if (points < priced.total) throw new DomainError('INSUFFICIENT_FUNDS', 'Balance too low', { points, total: priced.total });
+  const now = new Date();
+  const id = await insertOrder(c, {
+    driverId: a.driverId, scannerId: a.scannerId, deviceId: a.deviceId, payAsset: 'POINTS', total: priced.total,
+    status: 'paid', source: 'online', clientEventId: a.clientEventId, expiresAt: null, occurredAt: now, lines: priced.lines,
+  });
+  const r = await post(c, {
+    kind: 'PURCHASE', idempotencyKey: `purchase:${a.clientEventId}`, actorId: a.scannerId, deviceId: a.deviceId ?? undefined,
+    sourceType: 'order', sourceId: id, occurredAt: now, meta: { confirmed_by: 'qr', kid: a.kid },
+    legs: [{ driver: a.driverId, asset: 'POINTS', amount: -priced.total }, { system: 'SALES_POINTS', asset: 'POINTS', amount: priced.total }],
+  });
+  await c.query(`UPDATE orders SET txn_id = $2, confirmed_at = now() WHERE id = $1`, [id, r.txnId]);
+  await audit(c, a.actor, 'order.sale', 'order', id, { driver_id: a.driverId, total: priced.total, pay_asset: 'POINTS' });
+  const receipt = await orderReceipt(c, id, a.scannerId);
+  await notifyUser(c, a.driverId, 'purchase', `تم خصم ${priced.total} نقطة`, `إيصال ${receipt.receipt_no}: ${itemsText(receipt.items)}`, { order_id: id });
+  const balance = await balances(c, a.driverId);
+  return {
+    receipt: { ...receipt, balance_after: balance.points }, replayed: false,
+    realtime: [{ userId: a.driverId, event: 'wallet.updated', data: { balance, reason: 'purchase' } }] as RealtimeEvent[],
+  };
+}
