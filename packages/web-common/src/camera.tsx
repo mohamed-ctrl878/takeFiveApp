@@ -49,7 +49,7 @@ export function Camera({ onCode, paused, hint = 'وجّه الكاميرا إل�
     navigator.mediaDevices?.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
       .then((s) => {
         stream = s;
-        if (video.current) { video.current.srcObject = s; void video.current.play(); }
+        if (video.current) { video.current.srcObject = s; video.current.play().catch(() => undefined); }
         void loop();
       })
       .catch(() => setError('تعذّر فتح الكاميرا. اسمح بالوصول إلى الكاميرا، أو أدخل الرمز يدوياً.'));

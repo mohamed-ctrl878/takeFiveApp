@@ -238,7 +238,7 @@ export function Activity() {
   const visits = useLoad(() => api.get('/v1/admin/visits?limit=100'));
   const orders = useLoad(() => api.get('/v1/admin/orders?limit=100'));
   return (
-    <div className="grid-2">
+    <div className="stack">
       <div className="card">
         <h2>آخر الزيارات</h2>
         <ErrorBox error={visits.error} />

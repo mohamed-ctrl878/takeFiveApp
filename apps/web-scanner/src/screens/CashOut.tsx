@@ -55,7 +55,7 @@ export function CashOut({ card, onDone }: { card: DriverCard; onDone: (text?: st
           {value > balance && <Notice kind="error">المبلغ أكبر من الرصيد المتاح.</Notice>}
           <div className="field">
             <span className="field-label">طريقة السحب</span>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '.5rem' }}>
+            <div className="choice-grid">
               {METHODS.map(([k, I]) => <button key={k} type="button" className={`btn ${method === k ? '' : 'ghost'}`} onClick={() => setMethod(k)}><I {...ic} />{WITHDRAWAL_METHODS[k]}</button>)}
             </div>
           </div>

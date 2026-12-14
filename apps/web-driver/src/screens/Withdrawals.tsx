@@ -40,7 +40,7 @@ export function Withdrawals({ me }: { me: Me }) {
           <Field label="المبلغ (ج.م)"><input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} required /></Field>
           <div className="field">
             <span className="field-label">طريقة الاستلام</span>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '.5rem' }}>
+            <div className="choice-grid">
               {Object.entries(METHODS).map(([k, v]) => {
                 const I = METHOD_ICON[k] ?? Wallet;
                 return <button key={k} type="button" className={`btn ${f.method === k ? '' : 'ghost'}`} onClick={() => setF({ ...f, method: k })}><I {...ic} />{v}</button>;
