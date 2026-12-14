@@ -29,6 +29,7 @@ describe('tips list of 18/8/2026', () => {
     const add = (path: string, body: object) => api().post(`/v1/admin/${path}`).set(bearer(boss.token)).send(body).expect(201);
     await add('vehicle-classes', { code: 'MMM', name_ar: 'ميكروباص', reward_points: 90 });
     await add('vehicle-classes', { code: 'HIACE', name_ar: 'هايس', reward_points: 90 });
+    await add('vehicle-classes', { code: 'B', name_ar: 'اوتوبيس', reward_points: 50 });
     await add('nationalities', { name_ar: 'ايطالي' });
     await makeItem(boss.token, 20, null, 'سندوتش');
     await makeItem(boss.token, 10, null, 'كوباية شاي');
@@ -36,6 +37,7 @@ describe('tips list of 18/8/2026', () => {
     const r = await load();
     expect(r.changes).toEqual(expect.arrayContaining(['هايس: 90 ← 50 نقطة', 'سندوتش: 20 ← 30 نقطة', 'كوباية شاي: 10 ← 15 نقطة', 'صنف جديد: مياه 1 لتر (5 نقطة)']));
     expect(r.changes).not.toContain('جنسية جديدة: إيطالي');
+    expect(r.changes).toContain('سعر جديد: اوتوبيس + عرب 48 = 500 ج.م'); // not a second bus
     expect(r.notInList).toEqual(['مركبة: ميكروباص (90 نقطة)', 'صنف: مياه غازية (12 نقطة)']);
   });
 

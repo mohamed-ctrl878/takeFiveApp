@@ -11,7 +11,7 @@ export const ITEM_POINTS = { sandwich: 30, hot: 15, water: 5 };
 export const MEAL_POINTS = ITEM_POINTS.sandwich + ITEM_POINTS.hot + ITEM_POINTS.water;
 
 export const TRIPS: { code: string; name: string; match: RegExp; cash: Record<string, number> }[] = [
-  { code: 'BUS', name: 'أتوبيس سياحي', match: /اتوبيس/, cash: {
+  { code: 'BUS', name: 'أتوبيس سياحي', match: /او?توبيس/, cash: {
     'متعدد الجنسيات': 200, 'أتراك': 250, 'أمريكي': 250, 'إيطالي': 250, 'إندونيسي': 200, 'عرب 48': 500, 'أردني': 350, 'إسرائيلي': 350 } },
   { code: 'COASTER', name: 'كوستر', match: /كوستر/, cash: { 'عرب 48': 250, 'أردني': 170, 'إسرائيلي': 170, 'متعدد الجنسيات': 120 } },
   { code: 'HIACE', name: 'هايس', match: /هايس/, cash: { 'عرب 48': 150, 'إيطالي': 100, 'متعدد الجنسيات': 100 } },
