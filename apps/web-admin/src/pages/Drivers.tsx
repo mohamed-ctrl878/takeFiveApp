@@ -6,6 +6,7 @@ import {
 } from '@tf/web-common';
 import { ArrowRight, Car, Check, Eye, Gift, IdCard, Image as ImageIcon, Scale, Smartphone, UserPlus, X } from 'lucide-react';
 import { api, isOwner, latinNumber } from '../lib';
+import { MemberCard } from './Cards';
 
 export function Drivers() {
   const [params, setParams] = useSearchParams();
@@ -197,6 +198,7 @@ export function DriverDetail() {
         </div>
       </div>
       {x.verification_status === 'approved' && <Grant id={x.id} name={x.name} typeAr={typeAr} pointsOnly={companion} onDone={d.reload} />}
+      {x.verification_status === 'approved' && <MemberCard userId={x.id} name={x.name} />}
       <div className="card stack">
         <div className="card-head"><h2><Scale {...ic} />القرار</h2></div>
         <Field label="السبب (اختياري هنا)" hint="مطلوب للرفض والإيقاف، ويظهر لصاحب الحساب عند الرفض. إن تركته فارغاً سيُطلب عند الرفض"><input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>

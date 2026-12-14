@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Minus, Plus, QrCode, ReceiptText, ShoppingCart, Trash2, UtensilsCrossed } from 'lucide-react';
-import { ActionButton, Empty, ErrorBox, fmtDateTime, fmtNum, fmtPoints, ic, Notice, Spinner, useLoad } from '@tf/web-common';
+import { Camera, ActionButton, Empty, ErrorBox, fmtDateTime, fmtNum, fmtPoints, ic, Notice, Spinner, useLoad } from '@tf/web-common';
 import type { CachedItem } from '../lib/db';
 import { menu, newSaleId, sell, type Receipt } from '../lib/kitchen';
 import { api } from '../lib/session';
 import { bootstrap, onSyncChange } from '../lib/sync';
-import { Camera } from './Camera';
 import { ReceiptView } from './Receipt';
 
 /** Kitchen/cafe counter: pick items → scan the driver → points taken → receipt printed → next customer. */

@@ -1,5 +1,5 @@
 import { computeReward, priceOrder, QR_FINISH_SEC, type Asset, type CatalogItemPrice, type RewardOutcome } from '@tf/domain';
-import { parseQr, verifyQr } from '@tf/qr-protocol';
+import { isCardCode, parseQr, verifyQr } from '@tf/qr-protocol';
 import { ApiError, isCompanion, uuidv7, type MemberType } from '@tf/web-common';
 import { db, getSnapshot, type CachedDriver, type CachedNationality, type CachedRate } from './db';
 import { api, device, staff } from './session';
@@ -25,6 +25,8 @@ export interface DriverCard {
   balance: { points: number; cash_minor: number };
   /** true when built from the local cache (balances are "last known") */
   offline: boolean;
+  /** Set when a printed card was scanned, not the phone. */
+  card_serial?: number | null;
   qr: string;
 }
 
@@ -51,6 +53,7 @@ async function lookup(id: string) {
 
 /** Local QR verification with the shared protocol package (doc 05 §4.3 steps 1–6). */
 async function verifyLocal(qr: string, purpose: 'SCAN' | 'REWARD' | 'PURCHASE') {
+  if (isCardCode(qr)) throw new LocalError('CARD_OFFLINE'); // only the server knows whose card it is, or that it was cancelled
   const s = await offlineSnapshot();
   const p = await verifyQr(qr, { nowSec: now() / 1000, windowSec: s.settings.qrWindowSec + (purpose === 'SCAN' ? 0 : QR_FINISH_SEC), lookupDriver: lookup });
   if (await db.nonces.get(`${p.mid}:${p.n}:${purpose}`)) throw new LocalError('QR_REPLAYED');
@@ -59,6 +62,7 @@ async function verifyLocal(qr: string, purpose: 'SCAN' | 'REWARD' | 'PURCHASE') 
 
 /** Remembers on this device that a QR was scanned (and what it was used for), so it is refused next time even offline. */
 export async function markUsed(qr: string, purpose?: 'REWARD' | 'PURCHASE') {
+  if (isCardCode(qr)) return; // permanent
   const { mid, n } = parseQr(qr).payload;
   await db.nonces.bulkPut(['SCAN', ...(purpose ? [purpose] : [])].map((x) => ({ key: `${mid}:${n}:${x}`, at: Date.now() })));
 }
@@ -170,10 +174,10 @@ export async function reward(card: DriverCard, outcome: RewardOutcome, trip: Tri
 
 export interface CartLine { itemId: string; qty: number }
 
-/** Online order: needs the driver's confirmation on their phone. Returns the pending order. */
-export async function createOrder(card: DriverCard, lines: CartLine[], payAsset: Asset) {
+/** Online order: needs the driver's confirmation on their phone, except with a printed card, which pays at once. */
+export async function createOrder(card: DriverCard, lines: CartLine[], payAsset: Asset, clientEventId = uuidv7()) {
   return api.post('/v1/scanner/orders', {
-    client_event_id: uuidv7(), qr: card.qr, pay_asset: payAsset, items: lines.map((l) => ({ item_id: l.itemId, qty: l.qty })),
+    client_event_id: clientEventId, qr: card.qr, pay_asset: payAsset, items: lines.map((l) => ({ item_id: l.itemId, qty: l.qty })),
   });
 }
 

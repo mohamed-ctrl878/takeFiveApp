@@ -45,9 +45,10 @@ export async function orderView(c: Db, orderId: string) {
 /** FR-10/FR-11: scanner creates an order; the driver confirms the exact total on their phone. */
 export async function createOnlineOrder(c: Db, a: {
   driverId: string; scannerId: string; deviceId: string | null; items: OrderLineInput[]; payAsset: Asset;
-  clientEventId: string; actor: AuditActor;
+  clientEventId: string; actor: AuditActor; /** Paid by printed card: no confirmation on the phone. */ card?: string;
 }): Promise<{ order: Awaited<ReturnType<typeof orderView>>; realtime: RealtimeEvent[]; replayed: boolean }> {
-  const ex = await one(c, `SELECT id FROM orders WHERE client_event_id = $1`, [a.clientEventId]);
+  const ex = await one(c, `SELECT id, driver_id FROM orders WHERE client_event_id = $1`, [a.clientEventId]);
+  if (ex && ex.driver_id !== a.driverId) throw new DomainError('CONFLICT', 'This sale was already charged to another account');
   if (ex) return { order: await orderView(c, ex.id), realtime: [], replayed: true };
   const { settings } = await getRest(c);
   const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId)), a.payAsset);
@@ -60,6 +61,10 @@ export async function createOnlineOrder(c: Db, a: {
     status: 'pending_confirmation', source: 'online', clientEventId: a.clientEventId, expiresAt, occurredAt: new Date(), lines: priced.lines,
   });
   await audit(c, a.actor, 'order.create', 'order', id, { driver_id: a.driverId, total: priced.total, pay_asset: a.payAsset });
+  if (a.card) {
+    const o = await one(c, `SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [id]);
+    return { ...(await payOrder(c, o, { kid: a.card, signature: null }, a.actor)), replayed: false };
+  }
   const order = await orderView(c, id);
   return { order, realtime: [{ userId: a.driverId, event: 'order.confirmation_requested', data: order }], replayed: false };
 }
@@ -79,27 +84,32 @@ export async function confirmOrder(c: Db, a: { driverId: string; orderId: string
   const msg = orderConfirmationMessage({ orderId: o.id, payAsset: o.pay_asset, total: o.total });
   const ok = await verifyBytes(await importPublicKey(key.public_jwk), new Uint8Array(new TextEncoder().encode(msg)), a.signature);
   if (!ok) throw new DomainError('QR_SIGNATURE_INVALID', 'Confirmation signature invalid');
+  return payOrder(c, o, a, a.actor);
+}
 
+/** Charges a pending order (row already locked). */
+async function payOrder(c: Db, o: any, a: { kid: string; signature: string | null }, actor: AuditActor) {
+  const driverId: string = o.driver_id;
   const r = await post(c, {
     kind: 'PURCHASE', idempotencyKey: `purchase:${o.client_event_id}`, actorId: o.scanner_id, deviceId: o.device_id,
-    sourceType: 'order', sourceId: o.id, occurredAt: new Date(o.occurred_at), meta: { confirmed_by: a.driverId, kid: a.kid },
+    sourceType: 'order', sourceId: o.id, occurredAt: new Date(o.occurred_at), meta: { confirmed_by: a.signature ? driverId : 'card', kid: a.kid },
     legs: o.pay_asset === 'POINTS'
-      ? [{ driver: a.driverId, asset: 'POINTS', amount: -o.total }, { system: 'SALES_POINTS', asset: 'POINTS', amount: o.total }]
-      : [{ driver: a.driverId, asset: 'EGP', amount: -o.total }, { system: 'SALES_EGP', asset: 'EGP', amount: o.total }],
+      ? [{ driver: driverId, asset: 'POINTS', amount: -o.total }, { system: 'SALES_POINTS', asset: 'POINTS', amount: o.total }]
+      : [{ driver: driverId, asset: 'EGP', amount: -o.total }, { system: 'SALES_EGP', asset: 'EGP', amount: o.total }],
   });
   await c.query(
     `UPDATE orders SET status='paid', confirmed_at=now(), confirmation_kid=$2, confirmation_sig=$3, txn_id=$4 WHERE id=$1`,
     [o.id, a.kid, a.signature, r.txnId]);
-  await audit(c, a.actor, 'order.confirm', 'order', o.id, { total: o.total, pay_asset: o.pay_asset });
+  await audit(c, actor, 'order.confirm', 'order', o.id, { total: o.total, pay_asset: o.pay_asset });
   const order = await orderView(c, o.id);
-  const bal = await balances(c, a.driverId);
-  await notifyUser(c, a.driverId, 'purchase', 'تم الدفع', `${o.total} ${o.pay_asset === 'POINTS' ? 'نقطة' : 'قرش'}`, { order_id: o.id });
+  const bal = await balances(c, driverId);
+  await notifyUser(c, driverId, 'purchase', 'تم الدفع', o.pay_asset === 'POINTS' ? `${o.total} نقطة` : `${(o.total / 100).toFixed(2)} ج.م`, { order_id: o.id });
   return {
     order,
     realtime: [
       { userId: o.scanner_id, event: 'order.paid', data: order },
-      { userId: a.driverId, event: 'wallet.updated', data: { balance: bal, reason: 'purchase' } },
-    ],
+      { userId: driverId, event: 'wallet.updated', data: { balance: bal, reason: 'purchase' } },
+    ] as RealtimeEvent[],
   };
 }
 

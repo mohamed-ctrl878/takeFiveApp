@@ -17,6 +17,7 @@ import { snapshotRules } from '../services/reward-table.js';
 import { getRest } from '../services/settings.js';
 import { resolveFlagged } from '../services/sync.js';
 import { decideGrant, listGrantRequests } from '../services/grant-requests.js';
+import { cancelCard, cardsForPrint, createCards, linkCard } from '../services/cards.js';
 import { withdrawalRoutes } from './withdrawals.js';
 
 export const adminRouter = Router();
@@ -632,6 +633,39 @@ adminRouter.patch('/settings', ownerOnly, h(async (req, res) => {
     return getRest(c);
   });
   res.json(out);
+}));
+
+// ───────── Printed cards ─────────
+adminRouter.get('/cards', h(async (req, res) => {
+  const q = z.object({ status: z.enum(['blank', 'linked', 'cancelled']).optional(), user_id: z.string().uuid().optional(), q: z.string().max(50).optional() }).parse(req.query);
+  res.json(await many(pool,
+    `SELECT k.id, k.serial, k.status, k.user_id, u.name, p.member_type, k.created_at, k.linked_at, l.name AS linked_by_name, k.cancelled_at, x.name AS cancelled_by_name, k.cancel_reason
+     FROM cards k LEFT JOIN users u ON u.id = k.user_id LEFT JOIN driver_profiles p ON p.user_id = k.user_id
+     LEFT JOIN users l ON l.id = k.linked_by LEFT JOIN users x ON x.id = k.cancelled_by
+     WHERE ($1::text IS NULL OR k.status = $1) AND ($2::uuid IS NULL OR k.user_id = $2)
+       AND ($3::text IS NULL OR u.name ILIKE '%' || $3 || '%' OR k.serial::text = ltrim($3, '0'))
+     ORDER BY k.serial DESC LIMIT 500`, [q.status ?? null, q.user_id ?? null, q.q?.trim() || null]));
+}));
+adminRouter.post('/cards', h(async (req, res) => {
+  const b = z.object({ count: z.number().int().min(1).max(100) }).parse(req.body);
+  res.status(201).json(await tx((c) => createCards(c, b.count, actorOf(req))));
+}));
+adminRouter.post('/cards/print', h(async (req, res) => {
+  const b = z.object({ ids: z.array(z.string().uuid()).min(1).max(100) }).parse(req.body);
+  res.json(await tx((c) => cardsForPrint(c, b.ids, actorOf(req))));
+}));
+adminRouter.post('/cards/:id/cancel', h(async (req, res) => {
+  const b = z.object({ reason: z.string().trim().max(300).optional() }).parse(req.body ?? {});
+  await tx((c) => cancelCard(c, { id: uuidParam(req), reason: b.reason || undefined, actor: actorOf(req) }));
+  res.json({ ok: true });
+}));
+/** Links a printed blank card by its number, or makes a new one for this account when no number is given. */
+adminRouter.post('/drivers/:id/card', h(async (req, res) => {
+  const b = z.object({ serial: z.number().int().positive().max(2_000_000_000).optional() }).parse(req.body ?? {});
+  const actor = actorOf(req);
+  res.status(201).json(await tx(async (c) => linkCard(c, {
+    ...(b.serial ? { key: 'serial' as const, value: b.serial } : { key: 'id' as const, value: (await createCards(c, 1, actor))[0]!.id }), userId: uuidParam(req), actor,
+  })));
 }));
 
 // ───────── Audit, alerts, reconciliation ─────────

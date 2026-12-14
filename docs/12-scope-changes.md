@@ -74,3 +74,9 @@ Everything else in docs 01–06 is implemented as specified.
 - `tf price-list [apply]` (`services/price-list.ts`) enters the list: 6 vehicles, 10 nationalities, 20 trip amounts. It previews by default, can be run again, is audited, and only reports what is not in the list.
 - The list gives each person one meal: sandwich 30 + hot drink 15 + water 5 = 50 points. Everyone collects on their own account, so every vehicle and every companion type is worth 50 points per visit.
 - The owner asked to follow the list for "Hiace, mixed nationalities" (4 people). With one account per person it needs no separate vehicle: four people scan four codes.
+
+## Printed cards
+
+- Permanent QR on paper (`T5C1.` + 128 random bits, migration 009). One card belongs to one account for life; an account has one working card. blank -> linked -> cancelled, and cancelled is final.
+- Linked by the member (scan in the driver app, signed by the approved phone key) or by an admin (printed number, or issue and print). Cancelled by either.
+- Owner's decision: no PIN. The card does everything the phone QR does, including withdrawals, and gate sales are paid without confirmation on the phone. Online only. Each operation records `card_serial` in the audit log, and the cashier sees the owner's name.

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Asset } from '@tf/domain';
 import { ArrowRight, Hourglass, Minus, Plus, ShoppingCart, Smartphone } from 'lucide-react';
-import { ErrorBox, fmtAsset, ic, isCompanion, Notice, useInterval, useRealtime } from '@tf/web-common';
+import { ErrorBox, fmtAsset, ic, isCompanion, Notice, useInterval, useRealtime, uuidv7 } from '@tf/web-common';
 import { createOrder, offlinePurchase, type DriverCard } from '../lib/actions';
 import { db, type CachedItem } from '../lib/db';
 import { api } from '../lib/session';
@@ -15,6 +15,7 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
   const [error, setError] = useState<unknown>();
   const [order, setOrder] = useState<{ order_id: string; total: number; expires_at: string; status: string } | null>(null);
   const [secs, setSecs] = useState(0);
+  const cardSale = useRef(uuidv7()); // a printed card pays at once, so a retry after a lost answer must be the same sale
 
   useEffect(() => { void db.catalog.toArray().then((x) => setItems(x.filter((i) => i.active))); }, []);
   const price = (i: CachedItem) => (asset === 'POINTS' ? i.price_points : i.price_cash_minor);
@@ -45,7 +46,8 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
     try {
       if (navigator.onLine && !card.offline) {
         try {
-          const o = await createOrder(card, lines, asset);
+          const o = await createOrder(card, lines, asset, card.card_serial ? cardSale.current : undefined);
+          if (o.status === 'paid') { onDone(`تم الدفع بالكارت: ${fmtAsset(o.total, o.pay_asset)}`); return; }
           setOrder(o); setSecs(Math.round((Date.parse(o.expires_at) - Date.now()) / 1000));
           return;
         } catch (e: any) { if (!e?.isNetwork) throw e; }

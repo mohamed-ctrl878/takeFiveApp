@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Banknote, Car, Cog, Gift, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, ShoppingBag, WifiOff } from 'lucide-react';
+import { Banknote, Car, Cog, CreditCard, Gift, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, ShoppingBag, WifiOff } from 'lucide-react';
 import {
   Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, fmtNum, fmtPoints, ic, MEMBER_TYPE_AR, type MemberType, outcomeText, PageHead, reasonText, Spinner, statusText, useLoad,
 } from '@tf/web-common';
 import { api } from '../lib';
 import { FIELDS, ROLE_AR, STATION_AR, UNIT } from './Config';
 import { METHODS, RULES } from './Queues';
+import { serialText } from '../card-image';
 
 type Asset = 'POINTS' | 'EGP';
 interface Entry {
@@ -29,6 +30,7 @@ const ACTION_AR: Record<string, string> = {
   'driver.pii_read': 'اطّلع على بيانات', 'driver.register': 'أرسل طلب تسجيل', 'driver.register_by_staff': 'سجّل من الإدارة', 'driver.resubmit': 'أعاد إرسال بيانات التسجيل',
   'driver.approve': 'قبل حساب', 'driver.reject': 'رفض حساب', 'driver.suspend': 'أوقف حساب', 'driver.reinstate': 'أعاد تفعيل حساب',
   'driver_device.register': 'سجّل هاتفاً جديداً', 'driver_device.first_activate': 'فعّل أول هاتف له', 'driver_device.approve': 'وافق على هاتف', 'driver_device.revoke': 'ألغى هاتف',
+  'card.create': 'أنشأ كروتاً مطبوعة', 'card.print': 'طبع كروتاً', 'card.link': 'ربط كارتاً بحساب', 'card.cancel': 'ألغى كارتاً',
   'ledger.adjustment': 'عدّل رصيد', 'ledger.grant': 'منح', 'order.create': 'أنشأ طلب بيع لـ', 'order.confirm': 'أكّد الدفع للاستراحة', 'order.offline': 'باع بدون إنترنت لـ', 'order.sale': 'باع من المطبخ لـ',
   'order.decline': 'رفض طلب الدفع', 'order.cancel': 'ألغى طلب بيع لـ', 'visit.record': 'سجّل زيارة لـ',
   'scanner_device.create': 'أنشأ جهاز كاشير', 'scanner_device.bind': 'غيّر موظفي جهاز', 'scanner_device.revoke': 'ألغى جهاز كاشير',
@@ -40,7 +42,7 @@ const ACTION_AR: Record<string, string> = {
   'alert.ack': 'راجع تنبيهاً', 'alert.dismiss': 'تجاهل تنبيهاً',
 };
 const ENTITY_AR: Record<string, string> = {
-  visit: 'الزيارات', order: 'المبيعات', withdrawal: 'السحوبات', grant_request: 'طلبات إضافة الرصيد', driver: 'السائقون والمرافقون', driver_device: 'الهواتف', user: 'الموظفون والدخول',
+  visit: 'الزيارات', order: 'المبيعات', withdrawal: 'السحوبات', grant_request: 'طلبات إضافة الرصيد', driver: 'السائقون والمرافقون', driver_device: 'الهواتف', card: 'الكروت المطبوعة', user: 'الموظفون والدخول',
   scanner_device: 'أجهزة الكاشير', catalog_item: 'الأصناف', vehicle_class: 'المركبات والنقاط', nationality: 'الجنسيات', vehicle_rate: 'أسعار الرحلات', flagged_event: 'العمليات المُحالة', rest_settings: 'الإعدادات', anomaly_alert: 'التنبيهات',
 };
 const SOURCE_AR: Record<string, string> = { online: 'مباشر', offline: 'بدون إنترنت', admin: 'إداري' };
@@ -141,6 +143,9 @@ function rowsFor(e: Entry): Row[] {
     case 'driver_device.register': case 'driver_device.first_activate': return [['صاحب الهاتف', target], ['معرّف الهاتف', ltr(b.kid ?? d.kid)]];
     case 'driver_device.approve': case 'driver_device.revoke': return [['من', actor], ['إلى', target], ['معرّف الهاتف', ltr(b.kid)]];
 
+    case 'card.create': case 'card.print': return [['من', actor], ['العدد', fmtNum(d.count)], ['الأرقام', ltr(d.from === d.to ? serialText(d.from) : `${serialText(d.from)} – ${serialText(d.to)}`)], t && ['صاحب الكارت', target]];
+    case 'card.link': case 'card.cancel': return [['من', actor], ['صاحب الكارت', target], ['رقم الكارت', ltr(serialText(d.serial))], reason];
+
     case 'auth.otp_login': return [['الحساب', target], ['حساب جديد', d.new ? 'نعم' : 'لا'], network];
     case 'auth.staff_login': return [['الحساب', target], d.scope === 'mfa_setup' && ['المرحلة', 'إعداد المصادقة الثنائية'], network];
     case 'auth.mfa_enabled': case 'setup.owner_created': return [['الحساب', target], network];
@@ -180,6 +185,7 @@ const auditIcon = (action: string) => {
   if (action.startsWith('visit')) return <Car {...ic} />;
   if (action.startsWith('order')) return <ShoppingBag {...ic} />;
   if (action.startsWith('withdrawal')) return <Banknote {...ic} />;
+  if (action.startsWith('card.')) return <CreditCard {...ic} />;
   if (action.startsWith('settings')) return <Settings2 {...ic} />;
   if (action.includes('device')) return <MonitorSmartphone {...ic} />;
   if (action.startsWith('auth')) return <ShieldCheck {...ic} />;
@@ -214,8 +220,8 @@ export function Audit() {
       <div className="card">
         {first.loading && !items.length ? <Spinner /> : !items.length ? <Empty icon={<ScrollText {...ic} />}>لا توجد سجلات</Empty> : (
           <ul className="timeline">{items.map((e) => {
-            const red = /reject|revoke|suspend|adjustment|write_off|flagged|pii_read/.test(e.action);
-            const rows = rowsFor(e).filter((r): r is [string, ReactNode] => Array.isArray(r));
+            const red = /reject|revoke|card.cancel|suspend|adjustment|write_off|flagged|pii_read/.test(e.action);
+            const rows = [...rowsFor(e), e.diff?.card_serial && ['بالكارت المطبوع رقم', serialText(e.diff.card_serial)]].filter((r): r is [string, ReactNode] => Array.isArray(r));
             return (
               <li key={e.id}>
                 <span className={`t-ic ${red ? 'red' : ''}`}>{auditIcon(e.action)}</span>

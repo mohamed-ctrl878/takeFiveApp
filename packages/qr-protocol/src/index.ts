@@ -67,6 +67,12 @@ export async function createQr(
   return `${p}.${s}`;
 }
 
+/** Printed cards: a permanent random code (no signature, no expiry). Only the server knows whose it is, so they need internet. */
+export const CARD_PREFIX = 'T5C1.';
+export const isCardCode = (s: string) => /^T5C1\.[A-Za-z0-9_-]{22}$/.test(s);
+/** What the driver's phone signs to link a card to its account. */
+export const cardLinkMessage = (code: string) => `card-link:${code}`;
+
 /** Parses without verifying. Throws QR_MALFORMED. */
 export function parseQr(qr: string): { payload: QrPayload; signedPart: string; signature: string } {
   if (typeof qr !== 'string' || qr.length > 1024) throw new DomainError('QR_MALFORMED');

@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
-  Activity as ActivityIcon, Banknote, Car, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
+  Activity as ActivityIcon, Banknote, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
   ShieldAlert, Smartphone, Users, UserCog,
 } from 'lucide-react';
 import { askConfirm, fmtNum, ic, InstallBanner, Logo, Notice, UiHost, useInterval, useLoad } from '@tf/web-common';
@@ -12,6 +12,7 @@ import { Drivers, DriverDetail } from './pages/Drivers';
 import { Activity, Alerts, DeviceApprovals, Flagged, GrantRequests, Withdrawals } from './pages/Queues';
 import { Audit } from './pages/Audit';
 import { Catalog, Settings, Staff } from './pages/Config';
+import { Cards } from './pages/Cards';
 import { Vehicles } from './pages/Vehicles';
 
 export function App() {
@@ -46,6 +47,7 @@ function Shell() {
         {link('/', 'الرئيسية', LayoutDashboard)}
         <div className="group">المهام</div>
         {link('/drivers', 'السائقون والمرافقون', Users, p.drivers)}
+        {link('/cards', 'الكروت المطبوعة', CreditCard)}
         {link('/device-approvals', 'أجهزة السائقين', Smartphone, p.devices)}
         {link('/withdrawals', 'طلبات السحب', Banknote, p.withdrawals)}
         {link('/grant-requests', 'طلبات إضافة الرصيد', HandCoins, p.grant_requests)}
@@ -75,6 +77,7 @@ function Shell() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/drivers" element={<Drivers />} />
           <Route path="/drivers/:id" element={<DriverDetail />} />
+          <Route path="/cards" element={<Cards />} />
           <Route path="/device-approvals" element={<DeviceApprovals />} />
           <Route path="/withdrawals" element={<Withdrawals />} />
           <Route path="/grant-requests" element={<GrantRequests />} />

@@ -13,6 +13,7 @@ import { cancelOrder, confirmOrder, orderView } from '../services/orders.js';
 import { verifyOtp } from '../services/otp.js';
 import { transitionWithdrawal, requestWithdrawal, withdrawalView } from '../services/withdrawals.js';
 import { getRest } from '../services/settings.js';
+import { cancelCard, cardOf, linkOwnCard } from '../services/cards.js';
 import { config } from '../config.js';
 
 export const driverRouter = Router();
@@ -100,6 +101,20 @@ driverRouter.get('/qr/:nonce', active, h(async (req, res) => {
 driverRouter.get('/wallet', active, h(async (req, res) => {
   const c = await pool.connect();
   try { res.json(await balances(c, auth(req).userId)); } finally { c.release(); }
+}));
+
+/** The printed card of this account, if any. */
+driverRouter.get('/card', active, h(async (req, res) => {
+  res.json(await tx(async (c) => (await cardOf(c, auth(req).userId)) ?? null));
+}));
+driverRouter.post('/card', active, h(async (req, res) => {
+  const b = z.object({ code: z.string().max(200), kid: z.string().max(64), signature: z.string().max(200) }).parse(req.body);
+  res.status(201).json(await tx((c) => linkOwnCard(c, { ...b, userId: auth(req).userId, actor: actorOf(req) })));
+}));
+/** Stolen or damaged: works from any logged-in phone, because stopping a card is always safe. */
+driverRouter.post('/card/:id/cancel', active, h(async (req, res) => {
+  await tx((c) => cancelCard(c, { id: uuidParam(req), ownerId: auth(req).userId, actor: actorOf(req) }));
+  res.json({ ok: true });
 }));
 
 driverRouter.get('/transactions', active, h(async (req, res) => {

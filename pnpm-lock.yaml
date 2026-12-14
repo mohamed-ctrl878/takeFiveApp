@@ -209,9 +209,6 @@ importers:
       dexie:
         specifier: ^4.0.10
         version: 4.4.7
-      jsqr:
-        specifier: ^1.4.0
-        version: 1.4.0
       lucide-react:
         specifier: ^0.460.0
         version: 0.460.0(react@18.3.1)
@@ -260,6 +257,9 @@ importers:
       '@fontsource/cairo':
         specifier: ^5.1.0
         version: 5.3.1
+      jsqr:
+        specifier: ^1.4.0
+        version: 1.4.0
       lucide-react:
         specifier: ^0.460.0
         version: 0.460.0(react@18.3.1)

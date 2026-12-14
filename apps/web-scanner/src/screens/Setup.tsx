@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { KeyRound, QrCode } from 'lucide-react';
-import { Field, ic, Logo, Notice } from '@tf/web-common';
+import { Camera, Field, ic, Logo, Notice } from '@tf/web-common';
 import { device } from '../lib/session';
-import { Camera } from './Camera';
 
 /** Pairing payload shown as a QR in the admin console when a scanner device is created. */
 const PAIR = /^tf-device:v1:([0-9a-fA-F-]{36}):([A-Za-z0-9_-]{16,})$/;

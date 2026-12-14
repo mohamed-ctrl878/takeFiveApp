@@ -7,7 +7,7 @@ import { actorOf, uuidParam } from '../http/ctx.js';
 import { auth, requireAuth, requireStation } from '../auth/middleware.js';
 import { newObjectKey, signedUrl } from '../lib/storage.js';
 import { emitRealtime } from '../services/notify.js';
-import { driverCard, qrUsed, scanDriverQr, useDriverQr } from '../services/drivers.js';
+import { driverCard, scanDriverQr, useDriverQr } from '../services/drivers.js';
 import { cancelOrder, createOnlineOrder, orderReceipt, orderView, sellByQr } from '../services/orders.js';
 import { grantReward } from '../services/rewards.js';
 import { listGrantRequests, requestGrant } from '../services/grant-requests.js';
@@ -31,9 +31,9 @@ scannerRouter.post('/kitchen/sales', requireStation('kitchen'), h(async (req, re
     const p = await useDriverQr(c, b.qr, { scannerId: a.userId, purpose: 'PURCHASE', clientEventId: b.client_event_id });
     const sale = await sellByQr(c, {
       driverId: p.mid, kid: p.kid, scannerId: a.userId, deviceId: a.deviceId ?? null, expectedTotal: b.expected_total,
-      items: b.items.map((i) => ({ itemId: i.item_id, qty: i.qty })), clientEventId: b.client_event_id, actor: actorOf(req),
+      items: b.items.map((i) => ({ itemId: i.item_id, qty: i.qty })), clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial },
     });
-    return { ...sale, realtime: [...sale.realtime, qrUsed(p)] };
+    return { ...sale, realtime: [...sale.realtime, ...p.realtime] };
   });
   emitRealtime(r.realtime);
   res.status(r.replayed ? 200 : 201).json(r.receipt);
@@ -57,7 +57,7 @@ scannerRouter.post('/scan', h(async (req, res) => {
   const b = z.object({ qr: z.string().max(1024) }).parse(req.body);
   const r = await tx(async (c) => {
     const p = await scanDriverQr(c, b.qr, auth(req).userId);
-    return { card: await driverCard(c, p.mid), used: qrUsed(p) };
+    return { card: { ...(await driverCard(c, p.mid)), card_serial: p.cardSerial ?? null }, used: p.realtime };
   });
   emitRealtime(r.used);
   res.json(r.card);
@@ -85,7 +85,7 @@ scannerRouter.post('/rewards', h(async (req, res) => {
     return grantReward(c, {
       driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, outcome: b.outcome, vehicleClassId: b.vehicle_class_id, nationalityId: b.nationality_id,
       override: b.override ? { points: b.override.points, cashMinor: b.override.cash_minor } : undefined,
-      occurredAt: new Date(), clientEventId: b.client_event_id, source: 'online', evidenceKey: b.evidence_key, actor: actorOf(req),
+      occurredAt: new Date(), clientEventId: b.client_event_id, source: 'online', evidenceKey: b.evidence_key, actor: { ...actorOf(req), cardSerial: p.cardSerial },
     });
   });
   emitRealtime(r.realtime);
@@ -105,9 +105,9 @@ scannerRouter.post('/cash-outs', h(async (req, res) => {
   const r = await tx(async (c) => {
     const p = await useDriverQr(c, b.qr, { scannerId: auth(req).userId, purpose: 'WITHDRAW', clientEventId: b.client_event_id });
     const w = await counterWithdrawal(c, {
-      driverId: p.mid, amountMinor: b.amount_minor, method: b.method, bankReference: b.bank_reference, clientEventId: b.client_event_id, actor: actorOf(req),
+      driverId: p.mid, amountMinor: b.amount_minor, method: b.method, bankReference: b.bank_reference, clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial },
     });
-    return { ...w, realtime: [...w.realtime, qrUsed(p)] };
+    return { ...w, realtime: [...w.realtime, ...p.realtime] };
   });
   emitRealtime(r.realtime);
   res.status(r.replayed ? 200 : 201).json(r.withdrawal);
@@ -141,7 +141,7 @@ scannerRouter.get('/catalog', h(async (_req, res) => {
   res.json(await many(pool, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor FROM catalog_items WHERE active ORDER BY category, name_ar`));
 }));
 
-/** FR-10: create an order; the driver confirms on their phone. */
+/** FR-10: create an order; the driver confirms on their phone. A printed card pays at once: its owner may have no phone. */
 scannerRouter.post('/orders', h(async (req, res) => {
   const b = z.object({
     client_event_id: z.string().uuid(),
@@ -153,8 +153,8 @@ scannerRouter.post('/orders', h(async (req, res) => {
   const r = await tx(async (c) => {
     const p = await useDriverQr(c, b.qr, { scannerId: a.userId, purpose: 'PURCHASE', clientEventId: b.client_event_id });
     return createOnlineOrder(c, {
-      driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, payAsset: b.pay_asset,
-      items: b.items.map((i) => ({ itemId: i.item_id, qty: i.qty })), clientEventId: b.client_event_id, actor: actorOf(req),
+      card: p.cardSerial ? p.kid : undefined, driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, payAsset: b.pay_asset,
+      items: b.items.map((i) => ({ itemId: i.item_id, qty: i.qty })), clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial },
     });
   });
   emitRealtime(r.realtime);

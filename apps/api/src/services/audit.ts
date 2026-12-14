@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { many, type Db } from '../db.js';
 
-export interface AuditActor { userId?: string; role?: string; deviceId?: string; ip?: string; requestId?: string }
+export interface AuditActor { userId?: string; role?: string; deviceId?: string; ip?: string; requestId?: string; /** Printed card used for this operation. */ cardSerial?: number }
 
 /** Doc 05 §7: every state-changing action writes an append-only audit row. */
 export async function audit(
@@ -10,7 +10,7 @@ export async function audit(
   await c.query(
     `INSERT INTO audit_logs (actor_id, actor_role, action, entity_type, entity_id, diff, ip, device_id, request_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-    [actor.userId ?? null, actor.role ?? null, action, entityType, entityId, JSON.stringify(diff), actor.ip ?? null, actor.deviceId ?? null, actor.requestId ?? null],
+    [actor.userId ?? null, actor.role ?? null, action, entityType, entityId, JSON.stringify(actor.cardSerial ? { ...diff, card_serial: actor.cardSerial } : diff), actor.ip ?? null, actor.deviceId ?? null, actor.requestId ?? null],
   );
 }
 
@@ -42,6 +42,7 @@ export function listAudit(c: Db | pg.Pool, q: { cursor?: number; entityType?: st
      LEFT JOIN grant_requests g ON g.id = ${ref('grant_request')}
      LEFT JOIN orders o ON o.id = ${ref('order')}
      LEFT JOIN visits v ON v.id = ${ref('visit')}
+     LEFT JOIN cards k ON k.id = ${ref('card')}
      LEFT JOIN driver_devices dd ON dd.id = ${ref('driver_device')}
      LEFT JOIN flagged_events f ON f.id = ${ref('flagged_event')}
      LEFT JOIN anomaly_alerts al ON al.id = ${ref('anomaly_alert')}
@@ -52,7 +53,7 @@ export function listAudit(c: Db | pg.Pool, q: { cursor?: number; entityType?: st
      LEFT JOIN nationalities n ON n.id = COALESCE(${ref('nationality')}, vr.nationality_id, v.nationality_id, (f.payload->'payload'->>'nationality_id')::uuid)
      LEFT JOIN scanner_devices sd ON sd.id = COALESCE(${ref('scanner_device')}, o.device_id, v.device_id, f.device_id, g.device_id, CASE WHEN w.id IS NOT NULL THEN a.device_id END)
      LEFT JOIN users s ON s.id = COALESCE(o.scanner_id, v.scanner_id, f.scanner_id, g.requested_by)
-     LEFT JOIN users t ON t.id = COALESCE(${ref('driver')}, ${ref('user')}, w.driver_id, g.driver_id, o.driver_id, v.driver_id, dd.user_id, f.driver_id, al.subject_id)
+     LEFT JOIN users t ON t.id = COALESCE(${ref('driver')}, ${ref('user')}, w.driver_id, g.driver_id, o.driver_id, v.driver_id, dd.user_id, k.user_id, f.driver_id, al.subject_id)
      LEFT JOIN driver_profiles p ON p.user_id = t.id
      ORDER BY a.id DESC`,
     [q.cursor ?? null, q.entityType ?? null, q.action ?? null, q.limit]);

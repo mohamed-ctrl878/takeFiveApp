@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Banknote, Car, CircleSlash, CloudOff, HandCoins, IdCard, ShoppingCart, User, X } from 'lucide-react';
-import { ErrorBox, errorText, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
+import { Camera, ErrorBox, errorText, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
 import { reward, scan, type DriverCard, type Trip } from '../lib/actions';
 import { getSnapshot } from '../lib/db';
 import { api } from '../lib/session';
-import { Camera } from './Camera';
 import { CashOut } from './CashOut';
 import { ManualGrant } from './ManualGrant';
 import { Sell } from './Sell';
@@ -101,6 +100,7 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
               {!companion && <div><div className="k">النقدي{card.offline ? ' (آخر معروف)' : ''}</div><div className="v" style={{ fontSize: '1.4rem' }}>{fmtMoney(card.balance.cash_minor)}</div></div>}
             </div>
           </div>
+          {card.card_serial && <Notice kind="warn">كارت مطبوع رقم <b className="ltr">{String(card.card_serial).padStart(5, '0')}</b>. تأكد أن حامله هو <b>{card.name}</b>.</Notice>}
           {card.cooldown.active ? (
             <Notice kind="warn">حصل على مكافأة مؤخراً. متاح مرة أخرى الساعة <b>{fmtTime(card.cooldown.next_eligible_at!)}</b></Notice>
           ) : (

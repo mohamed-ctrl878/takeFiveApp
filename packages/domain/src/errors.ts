@@ -31,6 +31,11 @@ export type ErrorCode =
   | 'RATE_LIMITED'
   | 'DUPLICATE'
   | 'CONFLICT'
+  | 'CARD_UNKNOWN'
+  | 'CARD_NOT_LINKED'
+  | 'CARD_CANCELLED'
+  | 'CARD_TAKEN'
+  | 'CARD_EXISTS'
   | 'DELIVERY_FAILED';
 
 export class DomainError extends Error {

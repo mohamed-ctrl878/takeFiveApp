@@ -1,7 +1,8 @@
 import { DomainError, MEMBER_TYPE_AR, QR_FINISH_SEC, type CompanionType, type MemberType } from '@tf/domain';
-import { parseQr, verifyQr, type DriverDirectoryEntry, type QrPayload } from '@tf/qr-protocol';
+import { isCardCode, parseQr, verifyQr, type DriverDirectoryEntry, type QrPayload } from '@tf/qr-protocol';
 import { many, one, type Db } from '../db.js';
 import { encryptField, lookupHash } from '../lib/crypto.js';
+import { resolveCard } from './cards.js';
 import { objectExists } from '../lib/storage.js';
 import { ensureDriverWallets } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
@@ -218,24 +219,36 @@ export async function markScanned(c: Db, p: QrPayload, scannerId: string): Promi
 /** Tells the driver's phone to show a new code. Emit after commit. */
 export const qrUsed = (p: QrPayload): RealtimeEvent => ({ userId: p.mid, event: 'qr.used', data: { n: p.n } });
 
+/** Who was scanned, by phone QR or by printed card. `realtime` goes out after commit. */
+export interface Scanned { mid: string; kid: string; cardSerial?: number; realtime: RealtimeEvent[] }
+const fromQr = (p: QrPayload): Scanned => ({ mid: p.mid, kid: p.kid, realtime: [qrUsed(p)] });
+
+/** Printed cards are permanent, so there is nothing to consume: repeats are stopped by client_event_id and the reward cooldown. */
+async function fromCard(c: Db, code: string): Promise<Scanned> {
+  const k = await resolveCard(c, code);
+  return { mid: k.userId, kid: `card:${k.serial}`, cardSerial: k.serial, realtime: [] };
+}
+
 /** A cashier scans a driver: this is what ends the QR's life. */
-export async function scanDriverQr(c: Db, qr: string, scannerId: string): Promise<QrPayload> {
+export async function scanDriverQr(c: Db, qr: string, scannerId: string): Promise<Scanned> {
+  if (isCardCode(qr)) return fromCard(c, qr);
   const p = await verifyNow(c, qr);
   if (!(await markScanned(c, p, scannerId))) throw new DomainError('QR_REPLAYED', 'This QR was already scanned');
-  return p;
+  return fromQr(p);
 }
 
 /**
  * Uses a QR for one operation. Either this cashier scanned it before (and gets a little longer to finish), or this is its first
  * scan. A code that another cashier scanned is refused.
  */
-export async function useDriverQr(c: Db, qr: string, a: { scannerId: string; purpose: 'REWARD' | 'PURCHASE' | 'WITHDRAW'; clientEventId: string }): Promise<QrPayload> {
+export async function useDriverQr(c: Db, qr: string, a: { scannerId: string; purpose: 'REWARD' | 'PURCHASE' | 'WITHDRAW'; clientEventId: string }): Promise<Scanned> {
+  if (isCardCode(qr)) return fromCard(c, qr);
   const { payload } = parseQr(qr);
   const mine = await one(c, `SELECT 1 FROM qr_scans WHERE driver_id::text = $1 AND nonce = $2 AND scanner_id = $3`, [payload.mid, payload.n, a.scannerId]);
   const p = await verifyNow(c, qr, mine ? QR_FINISH_SEC : 0);
   if (!mine && !(await markScanned(c, p, a.scannerId))) throw new DomainError('QR_REPLAYED', 'This QR was already scanned');
   await consumeNonce(c, p, a.purpose, a.clientEventId);
-  return p;
+  return fromQr(p);
 }
 
 /** Records (driver, nonce, purpose); throws QR_REPLAYED if already used. */
