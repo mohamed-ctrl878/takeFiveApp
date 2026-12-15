@@ -38,7 +38,13 @@ function Main() {
     })();
     const off = onSyncChange(() => void refresh());
     // Background Sync is unreliable on iOS: sync on reconnect, on open, and periodically (doc 06 §10).
-    const onOnline = () => void syncNow().catch(() => undefined);
+    // The network is often not usable at the very moment of the event: try again shortly (null = no connection).
+    const onOnline = () => void (async () => {
+      for (const wait of [0, 2000, 4000, 8000]) {
+        await new Promise((r) => setTimeout(r, wait));
+        if ((await syncNow().catch(() => undefined)) !== null) return;
+      }
+    })();
     window.addEventListener('online', onOnline);
     return () => { off(); window.removeEventListener('online', onOnline); };
   }, []);
