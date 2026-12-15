@@ -29,9 +29,12 @@ export async function requestWithdrawal(c: Db, a: {
      VALUES ($1,$2,$3,$4,$5,$6,'pending',$7) RETURNING id`,
     [a.driverId, a.amountMinor, a.method, encryptField(a.destination), destHash, !prior, r.txnId]);
   await audit(c, a.actor, 'withdrawal.request', 'withdrawal', w.id, { amount_minor: a.amountMinor, method: a.method, new_destination: !prior });
-  const { rows: admins } = await c.query(`SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`);
-  for (const ad of admins) {
-    await notifyUser(c, ad.id, 'withdrawal.pending', 'طلب سحب جديد', `${(a.amountMinor / 100).toFixed(2)} ج.م`, { withdrawal_id: w.id });
+  // The administration and the gate cashiers can both handle it.
+  const { rows: staff } = await c.query(
+    `SELECT id FROM users WHERE status = 'active' AND (role IN ('owner','admin') OR (role = 'scanner' AND station = 'gate'))`);
+  const who = await one(c, `SELECT name FROM users WHERE id = $1`, [a.driverId]);
+  for (const s of staff) {
+    await notifyUser(c, s.id, 'withdrawal.pending', 'طلب سحب جديد', `${who?.name ?? 'سائق'}: ${(a.amountMinor / 100).toFixed(2)} ج.م`, { withdrawal_id: w.id });
   }
   return withdrawalView(c, w.id, false);
 }

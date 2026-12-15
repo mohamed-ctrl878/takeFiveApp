@@ -6,6 +6,18 @@ import type { PushSender } from '../worker/jobs.js';
 
 export const pushEnabled = () => !!(config.vapid.publicKey && config.vapid.privateKey);
 
+/** The page a tap opens. Admins and cashiers use the same paths for what they share (e.g. /withdrawals). */
+const PAGE: Record<string, string> = {
+  'withdrawal.pending': '/withdrawals', 'driver.pending': '/drivers?status=pending', 'device.pending': '/device-approvals',
+  'grant_request.pending': '/grant-requests', 'grant_request.approved': '/activity', 'grant_request.rejected': '/activity',
+  'alerts.new': '/alerts', 'flagged.new': '/flagged', test: '/',
+};
+/** Kinds that need someone to act: they stay on screen until seen, and vibrate longer. */
+const URGENT = new Set(['withdrawal.pending', 'driver.pending', 'device.pending', 'grant_request.pending', 'alerts.new', 'flagged.new']);
+export const pushPayload = (title: string, body: string, data: unknown, kind?: string) => JSON.stringify({
+  title, body, data, kind, url: (kind && PAGE[kind]) ?? '/notifications', urgent: !!kind && URGENT.has(kind),
+});
+
 /**
  * Web Push (RFC 8030 + VAPID): the browser's own push service delivers to the installed PWA, even when it is closed.
  * Expired subscriptions (404/410) are removed; other failures throw so the outbox retries with backoff.
@@ -13,9 +25,9 @@ export const pushEnabled = () => !!(config.vapid.publicKey && config.vapid.priva
 export function webPushSender(): PushSender {
   webpush.setVapidDetails(config.vapid.subject, config.vapid.publicKey, config.vapid.privateKey);
   return {
-    async send(userId, title, body, data) {
+    async send(userId, title, body, data, kind) {
       const subs = await many(pool, `SELECT id, endpoint, keys FROM push_subscriptions WHERE user_id = $1`, [userId]);
-      const payload = JSON.stringify({ title, body, data, url: '/notifications' });
+      const payload = pushPayload(title, body, data, kind);
       let failed: unknown;
       for (const s of subs) {
         try {

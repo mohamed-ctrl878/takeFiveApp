@@ -4,7 +4,7 @@ import { many, one, savepoint, type Db } from '../db.js';
 import type { AuditActor } from './audit.js';
 import { audit } from './audit.js';
 import { consumeNonce, directoryEntryAsOf, markScanned, qrUsed } from './drivers.js';
-import type { RealtimeEvent } from './notify.js';
+import { notifyUser, type RealtimeEvent } from './notify.js';
 import { postOfflinePurchase } from './orders.js';
 import { grantReward } from './rewards.js';
 import { rewardOptions, tripRate } from './reward-table.js';
@@ -104,6 +104,7 @@ export async function processEvents(
   const windowStart = new Date(dev.last_sync_at ?? dev.created_at);
   const now = new Date();
   const results: EventResult[] = [];
+  let newlyFlagged = 0;
   const realtime: RealtimeEvent[] = [];
 
   const ordered = [...events].sort((a, b) => Date.parse(a.occurred_at) - Date.parse(b.occurred_at));
@@ -189,7 +190,15 @@ export async function processEvents(
         [id, ev.type === 'PURCHASE' ? 'PURCHASE' : 'REWARD', reason, e.message, JSON.stringify(ev), ctx.deviceId, ctx.userId,
          driverId, isNaN(occurredAt.getTime()) ? now : occurredAt]);
       await audit(c, ctx.actor, 'sync.flagged', 'flagged_event', f.id, { reason, client_event_id: id });
+      newlyFlagged++;
       results.push({ client_event_id: id, status: 'flagged', reason_code: reason, detail: e.message, flagged_event_id: f.id });
+    }
+  }
+  if (newlyFlagged) {
+    const who = await one(c, `SELECT name FROM users WHERE id = $1`, [ctx.userId]);
+    const { rows: admins } = await c.query(`SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`);
+    for (const ad of admins) {
+      await notifyUser(c, ad.id, 'flagged.new', 'عمليات بدون إنترنت تحتاج مراجعتك', `${newlyFlagged} عملية من ${who?.name ?? 'الكاشير'} رفضها النظام عند المزامنة`);
     }
   }
   return { results, realtime };

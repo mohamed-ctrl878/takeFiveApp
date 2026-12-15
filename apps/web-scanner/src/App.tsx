@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { Activity as ActivityIcon, Banknote, CloudOff, CloudUpload, Lock, LogOut, ReceiptText, RefreshCw, ScanLine, UtensilsCrossed } from 'lucide-react';
-import { ApiError, askConfirm, fmtAsset, ic, InstallBanner, LiveDot, Logo, SecureContextNotice, secureContextOk, toast, UiHost, useInterval, useLive, useOnline, useRealtime } from '@tf/web-common';
+import { ApiError, askConfirm, ic, InstallBanner, LiveDot, Logo, SecureContextNotice, secureContextOk, toast, UiHost, useInterval, useLive, useNotifySound, useOnline } from '@tf/web-common';
 import { getSnapshot, type Snapshot } from './lib/db';
 import { api, device, staff } from './lib/session';
 import { bootstrap, loadOffset, now, onSyncChange, pendingCount, syncNow } from './lib/sync';
@@ -67,15 +67,8 @@ function Main() {
       }
     }
   });
-  // The administration decided on a balance this cashier asked to add.
-  useRealtime(api.live, {
-    live: async (d: { topic: string; id?: string }) => {
-      if (d.topic !== 'grant_requests' || !d.id) return;
-      const g = (await api.get<{ grants?: any[] }>('/v1/scanner/activity').catch(() => ({ grants: [] }))).grants?.find((x) => x.id === d.id);
-      if (g?.status === 'approved') toast(`وافقت الإدارة على إضافة ${fmtAsset(g.amount, g.asset)} إلى ${g.driver_name}`);
-      if (g?.status === 'rejected') toast(`رفضت الإدارة إضافة ${fmtAsset(g.amount, g.asset)} إلى ${g.driver_name}`, 'error');
-    },
-  }, !kitchen);
+  // New withdrawal requests and the administration's answers: chime and show.
+  useNotifySound(api);
 
   const locked = !online && snap && Date.parse(snap.offline_valid_until) < now();
   const logout = async () => {

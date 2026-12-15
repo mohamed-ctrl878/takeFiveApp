@@ -30,6 +30,8 @@ const AR: Record<string, string> = {
   AMOUNT_BELOW_MINIMUM: 'المبلغ أقل من الحد الأدنى',
   INVALID_STATE: 'لا يمكن تنفيذ هذا الإجراء في الحالة الحالية',
   DELIVERY_FAILED: 'تعذّر إرسال الرمز الآن. حاول مرة أخرى بعد قليل.',
+  PUSH_NOT_CONFIGURED: 'إشعارات الهاتف غير مفعّلة على السيرفر بعد. شغّل الأمر tf push على السيرفر.',
+  PUSH_NOT_SUBSCRIBED: 'فعّل الإشعارات على هذا الجهاز أولاً.',
   CARD_UNKNOWN: 'هذا ليس كارت Take 5 صالحاً',
   CARD_NOT_LINKED: 'هذا الكارت غير مربوط بأي حساب بعد',
   CARD_CANCELLED: 'هذا الكارت ملغى ولا يعمل',

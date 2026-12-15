@@ -111,6 +111,26 @@ cmd_sms_test() {
   "${C[@]}" run --rm -T --no-deps api node dist/cli/sms-test.js "$1"
 }
 
+cmd_push() {
+  # Device notifications (Web Push) need a VAPID key pair: make one if missing, then restart api and worker.
+  if [ -n "$(get_env VAPID_PUBLIC_KEY)" ] && [ -n "$(get_env VAPID_PRIVATE_KEY)" ]; then
+    ok "مفاتيح إشعارات الأجهزة موجودة"
+  else
+    docker image inspect takefive-api:latest >/dev/null 2>&1 || die "التطبيق غير مبني بعد"
+    say "إنشاء مفاتيح إشعارات الأجهزة"
+    local keys; keys=$(docker run --rm takefive-api:latest node dist/cli/gen-vapid.js)
+    set_env VAPID_PUBLIC_KEY "$(echo "$keys" | sed -n 's/^VAPID_PUBLIC_KEY=//p')"
+    set_env VAPID_PRIVATE_KEY "$(echo "$keys" | sed -n 's/^VAPID_PRIVATE_KEY=//p')"
+    "${C[@]}" up -d api worker; wait_api
+    ok "تم إنشاء المفاتيح وتشغيلها"
+  fi
+  if [ -z "$(get_env VAPID_SUBJECT)" ]; then set_env VAPID_SUBJECT "mailto:admin@$(get_env ADMIN_HOST)"; "${C[@]}" up -d api worker; wait_api; fi
+  local subs; subs=$("${C[@]}" exec -T db psql -U tf_owner -d takefive -tAc \
+    "SELECT u.role || ': ' || count(*) FROM push_subscriptions s JOIN users u ON u.id = s.user_id GROUP BY u.role ORDER BY 1" 2>/dev/null || true)
+  echo "الأجهزة المفعّل عليها الإشعارات:"; echo "${subs:-لا يوجد بعد}" | sed 's/^/  /; s/owner/المالك/; s/admin/مدير/; s/scanner/كاشير/; s/driver/سائق/'
+  echo "للتجربة: افتح أي تطبيق ← «التنبيهات والصوت» (أو «الإشعارات» عند السائق، «المزامنة» عند الكاشير) ← تفعيل ← تجربة"
+}
+
 cmd_update() {
   local archive="${1:-}"; [ -f "$archive" ] || die "استخدم: tf update /root/takefive-deploy.tar.gz"
   say "فك النسخة الجديدة"
@@ -174,6 +194,7 @@ case "${1:-help}" in
   sms)           shift; cmd_sms "$@" ;;
   sms-test)      shift; cmd_sms_test "$@" ;;
   otp-screen)    shift; cmd_otp_screen "$@" ;;
+  push)          cmd_push ;;
   set-domain)    shift; cmd_set_domain "$@" ;;
   urls)          for h in DRIVER_HOST CASHIER_HOST ADMIN_HOST; do echo "$h: https://$(get_env $h)"; done ;;
   help|*)        cat <<'TXT'
@@ -184,6 +205,7 @@ tf setup-code                 رمز إنشاء حساب المالك (أول م
 tf sms                        إعداد بوابة الرسائل المصرية
 tf sms-test 01xxxxxxxxx       إرسال رسالة تجريبية
 tf otp-screen on|off          وضع تجريبي: رمز السائق يظهر على الشاشة قبل الاشتراك في الرسائل
+tf push                       فحص إشعارات الأجهزة (بصوت) وتفعيلها، وعدد الأجهزة المشتركة
 tf update /root/takefive-deploy.tar.gz   تحديث النظام لنسخة جديدة
 tf backup-now                 نسخة احتياطية فورية
 tf restore <file.dump>        استعادة نسخة احتياطية

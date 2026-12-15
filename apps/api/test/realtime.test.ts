@@ -118,6 +118,12 @@ describe('live updates for open screens', () => {
     await a.settle();
     expect(a.got.filter((e) => e.topic === 'alerts')).toHaveLength(0);
 
+    // A new notification for the cashier says it is new, so the app can chime (and not for edits).
+    const n = (await owner.query(`INSERT INTO notifications (user_id, kind, title, body) VALUES ($1,'test','t','') RETURNING id`, [gate.id])).rows[0].id;
+    expect(await g.wait('notifications')).toEqual({ topic: 'notifications', id: n, op: 'new' });
+    await owner.query(`UPDATE notifications SET read_at = now() WHERE id = $1`, [n]);
+    expect(await g.wait('notifications')).toEqual({ topic: 'notifications', id: n });
+
     // Suspending a cashier tells that cashier's screen to check its session.
     await api().patch(`/v1/admin/staff/${kitchen.id}`).set(bearer(admin.token)).send({ status: 'suspended' }).expect(200);
     await k.wait('session');

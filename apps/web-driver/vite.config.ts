@@ -4,6 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import { devCerts } from '../../infra/dev-https';
 import { devClearSw } from '../../infra/dev-clear-sw';
+import { pushSw } from '../../infra/push-sw';
 
 const api = process.env.API_URL ?? 'http://localhost:4000';
 const certs = devCerts();
@@ -12,6 +13,7 @@ export default defineConfig({
   plugins: [
     react(),
     devClearSw(),
+    pushSw(),
     ...(certs ? [] : [basicSsl()]),
     VitePWA({
       registerType: 'autoUpdate',

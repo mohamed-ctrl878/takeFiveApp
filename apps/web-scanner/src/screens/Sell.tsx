@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Asset } from '@tf/domain';
 import { ArrowRight, Hourglass, Minus, Plus, ShoppingCart, Smartphone } from 'lucide-react';
-import { ErrorBox, fmtAsset, ic, isCompanion, Notice, useInterval, useRealtime, uuidv7 } from '@tf/web-common';
+import { ErrorBox, fmtAsset, ic, isCompanion, Notice, playSound, useInterval, useRealtime, uuidv7 } from '@tf/web-common';
 import { createOrder, offlinePurchase, type DriverCard } from '../lib/actions';
 import { db, type CachedItem } from '../lib/db';
 import { api } from '../lib/session';
@@ -25,6 +25,7 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
   const add = (id: string, d: number) => setCart((c) => ({ ...c, [id]: Math.max(0, (c[id] ?? 0) + d) }));
 
   const finish = (status: string) => {
+    if (status === 'paid') playSound('success');
     if (status === 'paid') onDone(`تم الدفع: ${fmtAsset(order!.total, asset)}`);
     else { setOrder(null); setError({ code: status === 'expired' ? 'ORDER_EXPIRED' : 'ORDER_NOT_PENDING' }); }
   };

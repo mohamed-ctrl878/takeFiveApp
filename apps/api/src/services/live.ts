@@ -8,15 +8,16 @@ import { config } from '../config.js';
  *
  * Rooms: `user:<id>`, `admins` (owner and admins), `scanners` (all cashiers), `gate` and `kitchen` (by station).
  */
-export interface Change { t: string; id?: string | null; u?: string | null; s?: string | null; st?: string | null; r?: string | null }
-export interface LiveSend { room: string; topic: string; id?: string }
+export interface Change { t: string; op?: string | null; id?: string | null; u?: string | null; s?: string | null; st?: string | null; r?: string | null }
+export interface LiveSend { room: string; topic: string; id?: string; op?: 'new' }
 
 const CONFIG = new Set(['catalog_items', 'vehicle_classes', 'nationalities', 'vehicle_nationality_rates', 'rest_settings']);
 
 export function routeChange(c: Change): LiveSend[] {
   const out: LiveSend[] = [];
   const id = c.id ?? undefined;
-  const to = (room: string | null | undefined, topic: string) => { if (room) out.push({ room, topic, id }); };
+  const op = c.op === 'INSERT' ? 'new' as const : undefined; // lets screens sound only for new items
+  const to = (room: string | null | undefined, topic: string) => { if (room) out.push({ room, topic, id, ...(op ? { op } : {}) }); };
   const user = (u: string | null | undefined, topic: string) => to(u && `user:${u}`, topic);
   switch (c.t) {
     case 'driver_profiles': to('admins', 'drivers'); user(c.u, 'account'); break;

@@ -36,7 +36,9 @@ export type ErrorCode =
   | 'CARD_CANCELLED'
   | 'CARD_TAKEN'
   | 'CARD_EXISTS'
-  | 'DELIVERY_FAILED';
+  | 'DELIVERY_FAILED'
+  | 'PUSH_NOT_CONFIGURED'
+  | 'PUSH_NOT_SUBSCRIBED';
 
 export class DomainError extends Error {
   constructor(

@@ -49,8 +49,10 @@ async function world() {
   return { admin, bus, ru, de, s, a, b, tea, coffee, get };
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
-const daysAgo = (n: number) => new Date(Date.now() - n * 86400_000).toISOString().slice(0, 10);
+// Dates as the rest's clock shows them (the reports count days in Africa/Cairo, not UTC).
+const cairoDay = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(ms);
+const today = () => cairoDay(Date.now());
+const daysAgo = (n: number) => cairoDay(Date.now() - n * 86400_000);
 
 describe('visits and sales reports', () => {
   beforeAll(async () => { w = await world(); });

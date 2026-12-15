@@ -41,6 +41,8 @@ const STATUS: Partial<Record<ErrorCode, number>> = {
   CARD_TAKEN: 409,
   CARD_EXISTS: 409,
   DELIVERY_FAILED: 503,
+  PUSH_NOT_CONFIGURED: 503,
+  PUSH_NOT_SUBSCRIBED: 409,
 };
 
 export const notFound = (what = 'Resource') => new DomainError('NOT_FOUND', `${what} not found`);

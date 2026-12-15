@@ -4,6 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import { devCerts } from '../../infra/dev-https';
 import { devClearSw } from '../../infra/dev-clear-sw';
+import { pushSw } from '../../infra/push-sw';
 
 const api = process.env.API_URL ?? 'http://localhost:4000';
 const certs = devCerts();
@@ -12,6 +13,7 @@ export default defineConfig({
   plugins: [
     react(),
     devClearSw(),
+    pushSw(),
     ...(certs ? [] : [basicSsl()]),
     VitePWA({
       registerType: 'autoUpdate',
@@ -26,7 +28,7 @@ export default defineConfig({
           { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
         ],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,webp,woff2,png}'], navigateFallbackDenylist: [/^\/v1\//], runtimeCaching: [] },
+      workbox: { importScripts: ['push-sw.js'], globPatterns: ['**/*.{js,css,html,svg,webp,woff2,png}'], navigateFallbackDenylist: [/^\/v1\//], runtimeCaching: [] },
     }),
   ],
   server: { port: 5175, https: certs, proxy: { '/v1': { target: api, ws: true, changeOrigin: true } } },

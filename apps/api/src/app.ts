@@ -10,6 +10,7 @@ import { logger } from './lib/logger.js';
 import { adminRouter } from './routes/admin.js';
 import { authRouter } from './routes/auth.js';
 import { driverRouter } from './routes/driver.js';
+import { meRouter } from './routes/me.js';
 import { filesRouter } from './routes/files.js';
 import { scannerRouter } from './routes/scanner.js';
 import { setupRouter } from './routes/setup.js';
@@ -36,6 +37,7 @@ export function buildApp() {
   app.use(express.json({ limit: '1mb' }));
   app.use('/v1/setup', setupRouter);
   app.use('/v1/auth', authRouter);
+  app.use('/v1/me', meRouter);
   app.use('/v1/driver', driverRouter);
   app.use('/v1/scanner', scannerRouter);
   app.use('/v1/sync', syncRouter);

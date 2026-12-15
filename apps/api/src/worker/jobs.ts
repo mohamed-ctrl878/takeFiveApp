@@ -5,7 +5,7 @@ import { expireOrders } from '../services/orders.js';
 import { getRest } from '../services/settings.js';
 
 /** Push delivery. The worker installs the Web Push sender when VAPID keys are configured; otherwise this logs. */
-export interface PushSender { send(userId: string, title: string, body: string, data: unknown): Promise<void> }
+export interface PushSender { send(userId: string, title: string, body: string, data: unknown, kind?: string): Promise<void> }
 export let pushSender: PushSender = { async send(userId, title) { logger.info({ userId, title }, 'push (no provider configured)'); } };
 export function setPushSender(s: PushSender) { pushSender = s; }
 
@@ -17,7 +17,7 @@ export async function processOutbox(c: Db, batch = 100): Promise<number> {
      ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED`, [batch]);
   for (const r of rows) {
     try {
-      if (r.topic === 'notify.push') await pushSender.send(r.payload.user_id, r.payload.title, r.payload.body, r.payload.data);
+      if (r.topic === 'notify.push') await pushSender.send(r.payload.user_id, r.payload.title, r.payload.body, r.payload.data, r.payload.kind);
       await c.query(`UPDATE outbox_events SET processed_at = now() WHERE id = $1`, [r.id]);
     } catch (e) {
       await c.query(

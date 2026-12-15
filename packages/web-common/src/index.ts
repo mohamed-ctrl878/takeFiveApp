@@ -4,6 +4,7 @@ export * from './format.js';
 export * from './ids.js';
 export * from './hooks.js';
 export * from './live.js';
+export * from './notify.js';
 export * from './components.js';
 export * from './camera.js';
 export * from './idb.js';

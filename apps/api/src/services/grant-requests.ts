@@ -70,5 +70,10 @@ export async function decideGrant(c: Db, a: { id: string; approve: boolean; reas
     await notifyUser(c, g.driver_id, 'grant', 'إضافة إلى رصيدك', `تمت إضافة ${amountText(asset, amount)} إلى رصيدك`, { asset, amount });
     realtime.push({ userId: g.driver_id, event: 'wallet.updated', data: { balance: await balances(c, g.driver_id), reason: 'grant' } });
   }
-  return { request: await one(c, `${SELECT} WHERE g.id = $1`, [g.id]), realtime };
+  const request = await one(c, `${SELECT} WHERE g.id = $1`, [g.id]);
+  // Tell the cashier who asked.
+  await notifyUser(c, g.requested_by, `grant_request.${to}`,
+    a.approve ? 'وافقت الإدارة على طلب إضافة الرصيد' : 'رفضت الإدارة طلب إضافة الرصيد',
+    `${amountText(asset, amount)} إلى ${request.driver_name}${a.approve ? '' : `. السبب: ${a.reason!.trim()}`}`, { grant_request_id: g.id });
+  return { request, realtime };
 }

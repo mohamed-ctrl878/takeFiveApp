@@ -71,39 +71,3 @@ export interface Me {
   devices: { id: string; kid: string; status: 'pending' | 'active' | 'revoked' }[];
 }
 
-// ───────── Web Push ─────────
-export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-
-function b64urlToBytes(s: string): Uint8Array<ArrayBuffer> {
-  const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
-  const out = new Uint8Array(new ArrayBuffer(b.length));
-  for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
-  return out;
-}
-
-/** 'on' | 'off' | 'denied' | 'unsupported' | 'unavailable' (server has no VAPID keys or no service worker yet). */
-export async function pushState(): Promise<string> {
-  if (!pushSupported()) return 'unsupported';
-  if (Notification.permission === 'denied') return 'denied';
-  const reg = await navigator.serviceWorker.getRegistration();
-  if (!reg) return 'unavailable';
-  return (await reg.pushManager.getSubscription()) ? 'on' : 'off';
-}
-
-export async function enablePush(): Promise<void> {
-  const { public_key } = await api.get<{ public_key: string | null }>('/v1/driver/push/key');
-  if (!public_key) throw new Error('الإشعارات غير مفعّلة على الخادم بعد');
-  if ((await Notification.requestPermission()) !== 'granted') throw new Error('لم يتم السماح بالإشعارات من إعدادات المتصفح');
-  const reg = await navigator.serviceWorker.ready;
-  const sub = (await reg.pushManager.getSubscription())
-    ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(public_key) }));
-  const j = sub.toJSON();
-  await api.post('/v1/driver/push/subscribe', { endpoint: j.endpoint, keys: j.keys });
-}
-
-export async function disablePush(): Promise<void> {
-  const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
-  if (!sub) return;
-  await api.post('/v1/driver/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => undefined);
-  await sub.unsubscribe();
-}

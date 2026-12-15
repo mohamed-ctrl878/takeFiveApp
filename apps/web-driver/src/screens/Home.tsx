@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { Car, CheckCircle2, IdCard, RefreshCw, ShoppingBag, X } from 'lucide-react';
-import { ErrorBox, fmtAsset, fmtMoney, fmtPoints, ic, isCompanion, MEMBER_TYPE_AR, toast, useInterval, useLive, useLoad, useRealtime } from '@tf/web-common';
+import { ErrorBox, fmtAsset, fmtMoney, fmtPoints, ic, isCompanion, MEMBER_TYPE_AR, playSound, toast, useInterval, useLive, useLoad, useRealtime } from '@tf/web-common';
 import { PrintedCard } from './PrintedCard';
 import { api, currentQr, qrLeft, signText, type DeviceKey, type Me, type ShownQr } from '../lib';
 
@@ -65,7 +65,7 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
   useRealtime(api.live, {
     'wallet.updated': (d) => { wallet.setData(d.balance); if (d.reason === 'reward') flash('تمت إضافة مكافأة 🎉'); },
     'qr.used': (d: { n: string }) => { if (d.n === shown.current?.nonce) scanned(); },
-    'order.confirmation_requested': (o: Order) => setOrder(o),
+    'order.confirmation_requested': (o: Order) => { setOrder(o); playSound('urgent'); },
     'order.cancelled': (o: Order) => setOrder((cur) => (cur?.order_id === o.order_id ? null : cur)),
   });
 

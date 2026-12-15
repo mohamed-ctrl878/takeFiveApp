@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { Bell, Clock, Hourglass, LogOut, QrCode, ShieldAlert, Smartphone, Wallet } from 'lucide-react';
-import { ErrorBox, ic, Logo, Spinner, UiHost, useLive, useLoad, isCompanion, MEMBER_TYPE_AR, SecureContextNotice, secureContextOk, InstallBanner } from '@tf/web-common';
+import { ErrorBox, ic, Logo, Spinner, UiHost, useLive, useLoad, useNotifySound, isCompanion, MEMBER_TYPE_AR, SecureContextNotice, secureContextOk, InstallBanner } from '@tf/web-common';
 import { api, keystore, syncClock, type DeviceKey, type Me } from './lib';
 import { Login } from './screens/Login';
 import { Register } from './screens/Register';
@@ -22,6 +22,8 @@ function Authed() {
   const me = useLoad(() => api.get<Me>('/v1/driver/me'));
   // Approval, rejection, suspension or a phone decision moves this screen at once.
   useLive(api.live, ['account'], me.reload);
+  // Rewards and payments already show their own message; every notification chimes.
+  useNotifySound(api, { toastFor: (k) => k !== 'reward' && k !== 'purchase' });
   const unread = useLoad(async () => (await api.get<{ read_at: string | null }[]>('/v1/driver/notifications')).filter((n) => !n.read_at).length);
   useLive(api.live, ['notifications'], unread.reload);
   const [key, setKey] = useState<DeviceKey | undefined | null>(null);

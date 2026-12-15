@@ -1,10 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
-  Activity as ActivityIcon, Banknote, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
+  Activity as ActivityIcon, Banknote, BellRing, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
   ShieldAlert, Smartphone, Users, UserCog,
 } from 'lucide-react';
-import { askConfirm, fmtNum, ic, InstallBanner, LiveDot, Logo, Notice, UiHost, useInterval, useLive, useLoad } from '@tf/web-common';
+import { askConfirm, fmtNum, ic, InstallBanner, LiveDot, Logo, NotifyPanel, PageHead, useNotifySound, Notice, UiHost, useInterval, useLive, useLoad } from '@tf/web-common';
 import { api, currentUser, isOwner } from './lib';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
@@ -25,6 +25,7 @@ export function App() {
 function Shell() {
   const summary = useLoad(() => api.get('/v1/admin/reports/summary'));
   useLive(api.live, ['drivers', 'devices', 'withdrawals', 'grant_requests', 'flagged', 'alerts'], summary.reload);
+  useNotifySound(api);
   useInterval(() => void summary.reload(), 5 * 60_000); // backup: counts normally change over the socket
   const [open, setOpen] = useState(false);
   const loc = useLocation();
@@ -63,6 +64,7 @@ function Shell() {
         {link('/vehicle-classes', 'المركبات والجنسيات', Car)}
         {link('/staff', 'الموظفون والأجهزة', UserCog)}
         {link('/settings', 'الإعدادات', SettingsIcon)}
+        {link('/notify', 'التنبيهات والصوت', BellRing)}
         <div className="user">
           <div className="who">
             <span className="avatar">{user?.name?.trim()[0] ?? '؟'}</span>
@@ -90,6 +92,7 @@ function Shell() {
           <Route path="/vehicle-classes" element={<Vehicles />} />
           <Route path="/staff" element={<Staff />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/notify" element={<div className="stack"><PageHead title="التنبيهات والصوت" sub="فعّلها على كل جهاز تستخدمه للإدارة: الكمبيوتر والهاتف" /><NotifyPanel api={api} what="طلبات التسجيل والسحب وإضافة الرصيد والهواتف الجديدة وتنبيهات الاحتيال" /></div>} />
           <Route path="/audit" element={<Audit />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>

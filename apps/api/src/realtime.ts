@@ -35,7 +35,7 @@ export function attachRealtime(server: HttpServer, opts: { databaseUrl?: string 
   const onEvent = (e: RealtimeEvent) => { io.to(`user:${e.userId}`).emit(e.event, e.data); };
   bus.on('realtime', onEvent);
   const stop = listenChanges((c) => {
-    for (const s of routeChange(c)) io.to(s.room).emit('live', { topic: s.topic, ...(s.id ? { id: s.id } : {}) });
+    for (const s of routeChange(c)) io.to(s.room).emit('live', { topic: s.topic, ...(s.id ? { id: s.id } : {}), ...(s.op ? { op: s.op } : {}) });
   }, opts.databaseUrl);
   const close = io.close.bind(io);
   io.close = (fn) => { bus.off('realtime', onEvent); stop(); return close(fn); };
