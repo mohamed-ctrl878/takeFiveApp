@@ -1,9 +1,10 @@
 import { Gift, HandCoins, ShoppingBag } from 'lucide-react';
-import { Empty, ErrorBox, ic, fmtAsset, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, useLoad } from '@tf/web-common';
+import { Empty, ErrorBox, ic, fmtAsset, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, useLive, useLoad } from '@tf/web-common';
 import { api } from '../lib/session';
 
 export function Activity() {
   const a = useLoad(() => api.get<{ visits: any[]; orders: any[]; grants?: any[] }>('/v1/scanner/activity'));
+  useLive(api.live, ['activity', 'grant_requests'], a.reload);
   if (a.loading && !a.data) return <Spinner />;
   if (a.error) return <><ErrorBox error={a.error} /><p className="muted center">النشاط يحتاج اتصالاً بالإنترنت. عمليات الجهاز في شاشة المزامنة.</p></>;
   return (

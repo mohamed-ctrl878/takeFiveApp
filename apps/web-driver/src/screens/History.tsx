@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Clock } from 'lucide-react';
-import { Empty, ErrorBox, fmtAsset, fmtDateTime, ic, kindText, Spinner, useLoad } from '@tf/web-common';
+import { Empty, ErrorBox, fmtAsset, fmtDateTime, ic, kindText, Spinner, useLive, useLoad } from '@tf/web-common';
 import { api } from '../lib';
 
 interface Entry { id: number; asset: 'POINTS' | 'EGP'; amount: number; kind: string; source_type?: string | null; occurred_at: string }
@@ -12,6 +12,7 @@ export function History() {
     const r = await api.get<{ items: Entry[]; next_cursor: number | null }>('/v1/driver/transactions');
     setItems(r.items); setCursor(r.next_cursor); return r;
   });
+  useLive(api.live, ['history', 'wallet'], first.reload);
   const more = async () => {
     const r = await api.get<{ items: Entry[]; next_cursor: number | null }>(`/v1/driver/transactions?cursor=${cursor}`);
     setItems((x) => [...x, ...r.items]); setCursor(r.next_cursor);

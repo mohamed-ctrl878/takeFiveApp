@@ -1,3 +1,5 @@
+import { createLive } from './live.js';
+
 /** Problem+json error from the API, or a network failure (code NETWORK). */
 export class ApiError extends Error {
   constructor(public readonly code: string, public readonly status: number, public readonly body: Record<string, any> = {}) {
@@ -105,7 +107,7 @@ export function createApi(opts: ApiOptions) {
     return data as T;
   }
 
-  return {
+  const client = {
     get: <T = any>(p: string) => request<T>('GET', p),
     post: <T = any>(p: string, b: unknown = {}, h?: Record<string, string>) => request<T>('POST', p, b, h),
     put: <T = any>(p: string, b: unknown = {}) => request<T>('PUT', p, b),
@@ -121,6 +123,10 @@ export function createApi(opts: ApiOptions) {
       if (tokens) await fetch(base + '/v1/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: tokens.refresh_token }) }).catch(() => undefined);
       setTokens(null);
     },
-    subscribe(l: () => void) { listeners.add(l); return () => listeners.delete(l); },
+    subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },
+    /** Gets a new access token now (e.g. when the live connection was refused); false when the session is over. */
+    refresh,
   };
+  /** The app's one live connection (socket), shared by all screens. */
+  return Object.assign(client, { live: createLive(client) });
 }

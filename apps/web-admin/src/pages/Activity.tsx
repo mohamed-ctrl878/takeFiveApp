@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Coins, Footprints, Gift, Medal, Package, Receipt, Trophy, Users, UsersRound, X } from 'lucide-react';
 import {
   Badge, Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, fmtNum, fmtPoints, ic, MEMBER_TYPE_AR, MEMBER_TYPES, outcomeText,
-  PageHead, Spinner, statusText, useLoad,
+  PageHead, Spinner, statusText, useLive, useLoad,
 } from '@tf/web-common';
 import { api } from '../lib';
 
@@ -107,6 +107,7 @@ function useLists() {
   const nationalities = useLoad(() => api.get('/v1/admin/nationalities'));
   const staff = useLoad(() => api.get('/v1/admin/staff'));
   const items = useLoad(() => api.get('/v1/admin/catalog-items'));
+  useLive(api.live, ['config', 'staff'], () => Promise.all([vehicles.reload(), nationalities.reload(), staff.reload(), items.reload()]));
   return {
     vehicles: (vehicles.data ?? []).filter((v: any) => v.member_type === 'driver').map((v: any): [string, string] => [v.id, v.name_ar]),
     nationalities: (nationalities.data ?? []).map((n: any): [string, string] => [n.id, n.name_ar]),
@@ -151,6 +152,7 @@ function Visits({ p, lists }: { p: P; lists: Lists }) {
   const limit = p.get('limit', '100');
   const sum = useLoad(() => api.get(`/v1/admin/reports/visits?${q}`), [q]);
   const rows = useLoad(() => api.get(`/v1/admin/visits?${query({ ...f, limit })}`), [q, limit]);
+  useLive(api.live, ['visits'], () => Promise.all([sum.reload(), rows.reload()]), { delay: 800 });
   const s = sum.data;
   const kind = p.get('kind');
   const pick = (k: string) => p.set({ kind: kind === k ? undefined : k });
@@ -247,6 +249,7 @@ function Sales({ p, lists }: { p: P; lists: Lists }) {
   const limit = p.get('limit', '100');
   const sum = useLoad(() => api.get(`/v1/admin/reports/sales?${q}`), [q]);
   const rows = useLoad(() => api.get(`/v1/admin/orders?${query({ ...f, limit })}`), [q, limit]);
+  useLive(api.live, ['orders'], () => Promise.all([sum.reload(), rows.reload()]), { delay: 800 });
   const s = sum.data;
   // From the item lines, so an item or category filter counts only those items, not whole receipts.
   const lines = useMemo(() => (s?.items ?? []).reduce((t: any, i: any) => ({ qty: t.qty + i.qty, points: t.points + Number(i.points), cash: t.cash + Number(i.cash_minor) }), { qty: 0, points: 0, cash: 0 }), [s]);
@@ -320,6 +323,7 @@ function Rank({ p }: { p: P }) {
   const kind = p.get('kind', 'with_passengers') === 'alone' ? 'alone' : 'with_passengers';
   const q = query({ ...per, kind, limit: '100' });
   const r = useLoad(() => api.get(`/v1/admin/reports/driver-rank?${q}`), [q]);
+  useLive(api.live, ['visits'], r.reload, { delay: 800 });
   // Equal counts share a place.
   const places = useMemo(() => {
     let last = -1; let place = 0;

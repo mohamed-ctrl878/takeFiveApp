@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Banknote, ChevronLeft } from 'lucide-react';
-import { ActionButton, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, Spinner, toast, useInterval, useLoad, useOnline, WITHDRAWAL_METHODS } from '@tf/web-common';
+import { ActionButton, Badge, statusText as statusAr, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, Spinner, toast, useLive, useLoad, useOnline, useRealtime, WITHDRAWAL_METHODS } from '@tf/web-common';
 import { api } from '../lib/session';
 
 interface W {
@@ -15,8 +15,17 @@ export function Withdrawals({ onChange }: { onChange: () => void }) {
   const online = useOnline();
   const [status, setStatus] = useState<string>('pending');
   const list = useLoad(() => api.get<W[]>(`/v1/scanner/withdrawals?status=${status}`), [status]);
-  useInterval(() => { if (navigator.onLine) void list.reload(); }, 30_000);
+  useLive(api.live, ['withdrawals'], list.reload);
   const [open, setOpen] = useState<W | null>(null);
+  const acting = useRef(false);
+  // Someone else (another cashier or the administration) handled the request shown here.
+  useRealtime(api.live, {
+    live: async (d: { topic: string; id?: string }) => {
+      if (d.topic !== 'withdrawals' || d.id !== open?.id || acting.current) return;
+      const w = await api.get<W>(`/v1/scanner/withdrawals/${d.id}`).catch(() => null);
+      if (w && w.status !== open?.status && !acting.current) { setOpen(w); toast(`تغيرت حالة الطلب إلى «${statusAr(w.status)}» بواسطة ${w.processed_by_name ?? 'شخص آخر'}`, 'error'); }
+    },
+  }, !!open);
   const [bankRef, setBankRef] = useState('');
   const [reason, setReason] = useState('');
   const [error, setError] = useState<unknown>();
@@ -26,7 +35,8 @@ export function Withdrawals({ onChange }: { onChange: () => void }) {
     try { setOpen(await api.get(`/v1/scanner/withdrawals/${id}`)); setBankRef(''); setReason(''); } catch (e) { setError(e); }
   };
   const act = async (path: 'approve' | 'paid' | 'reject', body: object = {}) => {
-    const w = await api.post<W>(`/v1/scanner/withdrawals/${open!.id}/${path}`, body);
+    acting.current = true;
+    const w = await api.post<W>(`/v1/scanner/withdrawals/${open!.id}/${path}`, body).finally(() => { setTimeout(() => { acting.current = false; }, 1500); });
     toast(path === 'approve' ? 'تمت الموافقة. سلّم المبلغ ثم أكّد الدفع' : path === 'paid' ? 'تم تسجيل الدفع باسمك' : 'تم رفض الطلب وإرجاع المبلغ');
     setOpen(path === 'approve' ? w : null); onChange(); await list.reload();
   };

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Minus, Plus, QrCode, ReceiptText, ShoppingCart, Trash2, UtensilsCrossed } from 'lucide-react';
-import { Camera, ActionButton, Empty, ErrorBox, fmtDateTime, fmtNum, fmtPoints, ic, Notice, Spinner, useLoad } from '@tf/web-common';
+import { Camera, ActionButton, Empty, ErrorBox, fmtDateTime, fmtNum, fmtPoints, ic, Notice, Spinner, useLive, useLoad } from '@tf/web-common';
 import type { CachedItem } from '../lib/db';
 import { menu, newSaleId, sell, type Receipt } from '../lib/kitchen';
 import { api } from '../lib/session';
@@ -113,6 +113,7 @@ export function Kitchen({ locked }: { locked: boolean }) {
 /** The cashier's own sales, with reprint. */
 export function KitchenSales() {
   const list = useLoad(() => api.get<any[]>('/v1/scanner/kitchen/sales'));
+  useLive(api.live, ['activity'], list.reload);
   const [open, setOpen] = useState<Receipt | null>(null);
   if (open) return <div className="stack"><button className="btn ghost block" onClick={() => setOpen(null)}><ArrowRight {...ic} />رجوع</button><ReceiptView receipt={open} copy /></div>;
   if (list.loading && !list.data) return <Spinner />;

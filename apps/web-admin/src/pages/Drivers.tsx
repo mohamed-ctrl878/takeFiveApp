@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  ActionButton, askConfirm, askText, Badge, Empty, ErrorBox, Field, ic, PageHead, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, toast, toMinor, useLoad, uuidv7,
+  ActionButton, askConfirm, askText, Badge, Empty, ErrorBox, Field, ic, PageHead, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, toast, toMinor, useLive, useLoad, uuidv7,
   errorText, fmtAsset, ApiError, compressImage, isCompanion, MEMBER_TYPE_AR, MEMBER_TYPES, type MemberType,
 } from '@tf/web-common';
 import { ArrowRight, Car, Check, Eye, Gift, IdCard, Image as ImageIcon, Scale, Smartphone, UserPlus, X } from 'lucide-react';
@@ -31,6 +31,7 @@ export function Drivers() {
     } catch (err) { toast(errorText(err), 'error'); }
   };
   const list = useLoad(() => api.get(`/v1/admin/drivers?${new URLSearchParams({ ...(status !== 'all' ? { status } : {}), ...(type ? { member_type: type } : {}), ...(q ? { q } : {}) })}`), [status, type, q]);
+  useLive(api.live, ['drivers'], list.reload);
   return (
     <div>
       <PageHead title="السائقون والمرافقون" sub="مراجعة طلبات التسجيل وإدارة حسابات السائقين والمصورين والأمن وقادة الرحلات">
@@ -161,6 +162,7 @@ function NewDriver({ onClose }: { onClose: () => void }) {
 export function DriverDetail() {
   const { id } = useParams();
   const d = useLoad(() => api.get(`/v1/admin/drivers/${id}`), [id]);
+  useLive(api.live, ['drivers', 'devices', 'wallets', 'visits', 'cards', 'withdrawals'], d.reload, { delay: 800 });
   const [reason, setReason] = useState('');
   if (d.loading && !d.data) return <Spinner />;
   if (d.error) return <ErrorBox error={d.error} />;

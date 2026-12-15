@@ -2,10 +2,17 @@ import type { Server as HttpServer } from 'node:http';
 import { Server } from 'socket.io';
 import { verifyAccessToken } from './auth/tokens.js';
 import { config } from './config.js';
+import { one, pool } from './db.js';
 import { bus, type RealtimeEvent } from './services/notify.js';
+import { listenChanges, routeChange } from './services/live.js';
 
-/** Socket.io gateway: each user joins room user:<id>; services emit after COMMIT via the bus. */
-export function attachRealtime(server: HttpServer): Server {
+/**
+ * Socket.io gateway. Each user joins `user:<id>`; staff also join `admins`, or `scanners` and their station
+ * (`gate` / `kitchen`). Two kinds of messages:
+ *  - named events with data (wallet.updated, order.paid, …), emitted by services after COMMIT via the bus;
+ *  - `live` `{ topic, id }`: "this changed, reload it", from database triggers (also covers the worker).
+ */
+export function attachRealtime(server: HttpServer, opts: { databaseUrl?: string } = {}): Server {
   const io = new Server(server, { cors: { origin: config.corsOrigins }, path: '/v1/realtime' });
   io.use(async (socket, next) => {
     try {
@@ -13,15 +20,24 @@ export function attachRealtime(server: HttpServer): Server {
       if (!token) throw new Error('no token');
       const claims = await verifyAccessToken(token);
       if (claims.scope !== 'full') throw new Error('scope');
+      const u = await one(pool, `SELECT role, station, status FROM users WHERE id = $1`, [claims.sub]);
+      if (!u || u.status === 'suspended') throw new Error('inactive');
       socket.data.userId = claims.sub;
+      socket.data.rooms = [`user:${claims.sub}`,
+        ...(u.role === 'owner' || u.role === 'admin' ? ['admins'] : u.role === 'scanner' ? ['scanners', u.station ?? 'gate'] : [])];
       next();
     } catch {
       next(new Error('UNAUTHENTICATED'));
     }
   });
-  io.on('connection', (socket) => { socket.join(`user:${socket.data.userId}`); });
+  io.on('connection', (socket) => { void socket.join(socket.data.rooms); });
+
   const onEvent = (e: RealtimeEvent) => { io.to(`user:${e.userId}`).emit(e.event, e.data); };
   bus.on('realtime', onEvent);
-  io.on('close', () => bus.off('realtime', onEvent));
+  const stop = listenChanges((c) => {
+    for (const s of routeChange(c)) io.to(s.room).emit('live', { topic: s.topic, ...(s.id ? { id: s.id } : {}) });
+  }, opts.databaseUrl);
+  const close = io.close.bind(io);
+  io.close = (fn) => { bus.off('realtime', onEvent); stop(); return close(fn); };
   return io;
 }

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Bell, BellOff, BellRing } from 'lucide-react';
-import { ActionButton, Empty, fmtDateTime, ic, Notice, Spinner, toast, useLoad } from '@tf/web-common';
+import { ActionButton, Empty, fmtDateTime, ic, Notice, Spinner, toast, useLive, useLoad } from '@tf/web-common';
 import { api, disablePush, enablePush, pushState } from '../lib';
 
-export function Notifications() {
+export function Notifications({ onRead }: { onRead?: () => void }) {
   const list = useLoad(() => api.get<{ id: string; title: string; body: string; created_at: string; read_at: string | null }[]>('/v1/driver/notifications'));
-  useEffect(() => { void api.post('/v1/driver/notifications/read').catch(() => undefined); }, []);
+  // Shown while open: a new one appears at once and counts as read.
+  const markRead = () => api.post('/v1/driver/notifications/read').then(() => onRead?.()).catch(() => undefined);
+  useEffect(() => { void markRead(); }, []);
+  useLive(api.live, ['notifications'], async () => { await list.reload(); await markRead(); });
   return (
     <div className="stack">
       <PushCard />

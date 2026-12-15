@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Ban, CreditCard, Download, Printer } from 'lucide-react';
 import {
-  ActionButton, askConfirm, askText, Empty, ErrorBox, errorText, Field, fmtDateTime, ic, MEMBER_TYPE_AR, type MemberType, Notice, PageHead, Spinner, toast, useLoad,
+  ActionButton, askConfirm, askText, Empty, ErrorBox, errorText, Field, fmtDateTime, ic, MEMBER_TYPE_AR, type MemberType, Notice, PageHead, Spinner, toast, useLive, useLoad,
 } from '@tf/web-common';
 import { api, latinNumber } from '../lib';
 import { downloadCard, printCards, serialText } from '../card-image';
@@ -30,6 +30,7 @@ export function Cards() {
   const [q, setQ] = useState('');
   const [count, setCount] = useState('10');
   const list = useLoad(() => api.get(`/v1/admin/cards?${new URLSearchParams({ ...(status ? { status } : {}), ...(q.trim() ? { q: latinNumber(q.trim()) } : {}) })}`), [status, q]);
+  useLive(api.live, ['cards'], list.reload);
   const n = Number(latinNumber(count));
   const valid = Number.isInteger(n) && n >= 1 && n <= 100;
   const blanks: string[] = (list.data ?? []).filter((k: any) => k.status === 'blank').map((k: any) => k.id).reverse();
@@ -79,6 +80,7 @@ export function Cards() {
 /** On the account page: the card of this person, or the two ways to give them one. */
 export function MemberCard({ userId, name }: { userId: string; name: string }) {
   const cards = useLoad(() => api.get(`/v1/admin/cards?status=linked&user_id=${userId}`), [userId]);
+  useLive(api.live, ['cards'], cards.reload);
   const [serial, setSerial] = useState('');
   const n = Number(latinNumber(serial.trim()));
   const k = cards.data?.[0];

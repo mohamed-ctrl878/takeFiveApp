@@ -4,7 +4,7 @@ import {
   Activity as ActivityIcon, Banknote, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
   ShieldAlert, Smartphone, Users, UserCog,
 } from 'lucide-react';
-import { askConfirm, fmtNum, ic, InstallBanner, Logo, Notice, UiHost, useInterval, useLoad } from '@tf/web-common';
+import { askConfirm, fmtNum, ic, InstallBanner, LiveDot, Logo, Notice, UiHost, useInterval, useLive, useLoad } from '@tf/web-common';
 import { api, currentUser, isOwner } from './lib';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
@@ -24,7 +24,8 @@ export function App() {
 
 function Shell() {
   const summary = useLoad(() => api.get('/v1/admin/reports/summary'));
-  useInterval(() => void summary.reload(), 60_000);
+  useLive(api.live, ['drivers', 'devices', 'withdrawals', 'grant_requests', 'flagged', 'alerts'], summary.reload);
+  useInterval(() => void summary.reload(), 5 * 60_000); // backup: counts normally change over the socket
   const [open, setOpen] = useState(false);
   const loc = useLocation();
   useEffect(() => { setOpen(false); void summary.reload(); }, [loc.pathname]);
@@ -44,7 +45,7 @@ function Shell() {
       </div>
       <div className={`side-back ${open ? 'open' : ''}`} onClick={() => setOpen(false)} />
       <nav className={`side ${open ? 'open' : ''}`}>
-        <div className="brand"><Logo className="" /><span>لوحة الإدارة</span></div>
+        <div className="brand"><Logo className="" /><span>لوحة الإدارة <LiveDot live={api.live} /></span></div>
         {link('/', 'الرئيسية', LayoutDashboard)}
         <div className="group">المهام</div>
         {link('/drivers', 'السائقون والمرافقون', Users, p.drivers)}

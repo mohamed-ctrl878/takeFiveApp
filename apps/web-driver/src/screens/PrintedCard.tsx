@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Ban, CreditCard, X } from 'lucide-react';
 import { cardLinkMessage, isCardCode } from '@tf/qr-protocol';
-import { ActionButton, askConfirm, Camera, ErrorBox, ic, toast, useLoad } from '@tf/web-common';
+import { ActionButton, askConfirm, Camera, ErrorBox, ic, toast, useLive, useLoad } from '@tf/web-common';
 import { api, signText, type DeviceKey } from '../lib';
 
 const serialText = (n: number) => String(n).padStart(5, '0');
@@ -9,6 +9,7 @@ const serialText = (n: number) => String(n).padStart(5, '0');
 /** A permanent printed QR: link it by scanning, cancel it when lost or damaged. */
 export function PrintedCard({ deviceKey }: { deviceKey: DeviceKey }) {
   const card = useLoad(() => api.get<{ id: string; serial: number } | null>('/v1/driver/card'));
+  useLive(api.live, ['card'], card.reload);
   const [open, setOpen] = useState(false);
   if (card.error) return <ErrorBox error={card.error} />;
   if (card.data === undefined) return null;

@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { Activity as ActivityIcon, Banknote, CloudOff, CloudUpload, Lock, LogOut, ReceiptText, RefreshCw, ScanLine, UtensilsCrossed } from 'lucide-react';
-import { askConfirm, ic, InstallBanner, Logo, SecureContextNotice, secureContextOk, UiHost, useInterval, useOnline } from '@tf/web-common';
+import { ApiError, askConfirm, fmtAsset, ic, InstallBanner, LiveDot, Logo, SecureContextNotice, secureContextOk, toast, UiHost, useInterval, useLive, useOnline, useRealtime } from '@tf/web-common';
 import { getSnapshot, type Snapshot } from './lib/db';
 import { api, device, staff } from './lib/session';
 import { bootstrap, loadOffset, now, onSyncChange, pendingCount, syncNow } from './lib/sync';
@@ -53,7 +53,29 @@ function Main() {
 
   const countWithdrawals = () => { if (navigator.onLine && !kitchen) void api.get<{ withdrawals: number }>('/v1/scanner/pending').then((r) => setToPay(r.withdrawals)).catch(() => undefined); };
   useEffect(countWithdrawals, [online]);
-  useInterval(countWithdrawals, 30_000);
+  useInterval(countWithdrawals, 5 * 60_000); // backup: the count normally changes over the socket
+  useLive(api.live, ['withdrawals'], countWithdrawals, { enabled: !kitchen });
+  // New prices, items, vehicles or settings: take them now, not at the next periodic refresh.
+  useLive(api.live, ['config'], () => { if (navigator.onLine) void bootstrap().then(refresh).catch(() => undefined); });
+  // This cashier or this device was stopped by the administration: upload what is saved, then leave.
+  useLive(api.live, ['session'], async () => {
+    await syncNow().catch(() => undefined);
+    try { await bootstrap(); } catch (e) {
+      if (e instanceof ApiError && ['FORBIDDEN', 'DEVICE_REVOKED', 'UNAUTHENTICATED'].includes(e.code)) {
+        toast(e.code === 'DEVICE_REVOKED' ? 'أوقفت الإدارة هذا الجهاز' : 'أوقفت الإدارة هذا الحساب', 'error');
+        await api.logout(); staff.clear();
+      }
+    }
+  });
+  // The administration decided on a balance this cashier asked to add.
+  useRealtime(api.live, {
+    live: async (d: { topic: string; id?: string }) => {
+      if (d.topic !== 'grant_requests' || !d.id) return;
+      const g = (await api.get<{ grants?: any[] }>('/v1/scanner/activity').catch(() => ({ grants: [] }))).grants?.find((x) => x.id === d.id);
+      if (g?.status === 'approved') toast(`وافقت الإدارة على إضافة ${fmtAsset(g.amount, g.asset)} إلى ${g.driver_name}`);
+      if (g?.status === 'rejected') toast(`رفضت الإدارة إضافة ${fmtAsset(g.amount, g.asset)} إلى ${g.driver_name}`, 'error');
+    },
+  }, !kitchen);
 
   const locked = !online && snap && Date.parse(snap.offline_valid_until) < now();
   const logout = async () => {
@@ -65,7 +87,7 @@ function Main() {
     <div className="app">
       <header className="topbar">
         <Logo />
-        <h1>{staff.get()?.name}<span className="sub">{snap?.rest_name ?? 'الكاشير'}</span></h1>
+        <h1>{staff.get()?.name}<span className="sub">{snap?.rest_name ?? 'الكاشير'} <LiveDot live={api.live} /></span></h1>
         <button onClick={logout} aria-label="خروج"><LogOut {...ic} />خروج</button>
       </header>
       {locked ? (

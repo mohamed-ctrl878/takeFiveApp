@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { io, type Socket } from 'socket.io-client';
 
 /** Minimal data hook: runs fn on mount / deps change, exposes reload. */
 export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
@@ -25,18 +24,6 @@ export function useOnline() {
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
   }, []);
   return online;
-}
-
-/** Socket.io connection to /v1/realtime with the current access token. */
-export function useRealtime(token: string | undefined, handlers: Record<string, (data: any) => void>) {
-  const ref = useRef(handlers);
-  ref.current = handlers;
-  useEffect(() => {
-    if (!token) return;
-    const s: Socket = io({ path: '/v1/realtime', auth: { token }, transports: ['websocket', 'polling'] });
-    s.onAny((event, data) => ref.current[event]?.(data));
-    return () => { s.close(); };
-  }, [token]);
 }
 
 export function useInterval(fn: () => void, ms: number | null) {

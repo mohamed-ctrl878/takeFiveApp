@@ -28,10 +28,10 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
     if (status === 'paid') onDone(`تم الدفع: ${fmtAsset(order!.total, asset)}`);
     else { setOrder(null); setError({ code: status === 'expired' ? 'ORDER_EXPIRED' : 'ORDER_NOT_PENDING' }); }
   };
-  useRealtime(order ? api.tokens?.access_token : undefined, {
+  useRealtime(api.live, {
     'order.paid': (o) => { if (o.order_id === order?.order_id) finish('paid'); },
     'order.cancelled': (o) => { if (o.order_id === order?.order_id) finish('cancelled'); },
-  });
+  }, !!order);
   useInterval(async () => {
     if (!order) return;
     setSecs(Math.max(0, Math.round((Date.parse(order.expires_at) - Date.now()) / 1000)));
@@ -39,7 +39,7 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
       const o = await api.get(`/v1/scanner/orders/${order.order_id}`);
       if (o.status !== 'pending_confirmation') finish(o.status);
     } catch { /* keep waiting */ }
-  }, order ? 2000 : null);
+  }, order ? 4000 : null); // backup for a missed socket message
 
   const submit = async () => {
     setBusy(true); setError(undefined);

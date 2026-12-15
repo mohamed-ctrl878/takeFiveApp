@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import { AlertTriangle, CheckCircle2, Info, Inbox, XCircle } from 'lucide-react';
 import { errorText } from './errors-ar.js';
 import { statusText } from './format.js';
+import { useLiveStatus, type Live } from './live.js';
 
 export const ic = { className: 'i', 'aria-hidden': true } as const;
 
@@ -176,4 +177,10 @@ export function ActionButton({ onClick, children, className = 'btn', confirm, co
       {err ? <span className="inline-error">{errorText(err)}</span> : null}
     </span>
   );
+}
+
+/** Small "live / not connected" mark for the live connection. */
+export function LiveDot({ live }: { live: Live }) {
+  const on = useLiveStatus(live);
+  return <span className={`live-dot ${on ? 'on' : ''}`} title={on ? 'متصل: التحديثات تظهر فوراً' : 'غير متصل بالتحديث الفوري'}>{on ? 'مباشر' : 'غير متصل'}</span>;
 }

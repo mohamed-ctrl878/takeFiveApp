@@ -1,0 +1,74 @@
+import pg from 'pg';
+import { config } from '../config.js';
+
+/**
+ * "Something changed" messages for open screens. Postgres sends one per changed row on commit
+ * (migration 010); here each becomes a `live` socket event `{ topic, id }` for the rooms that show it.
+ * Screens then reload what they display, so the message carries no data of its own.
+ *
+ * Rooms: `user:<id>`, `admins` (owner and admins), `scanners` (all cashiers), `gate` and `kitchen` (by station).
+ */
+export interface Change { t: string; id?: string | null; u?: string | null; s?: string | null; st?: string | null; r?: string | null }
+export interface LiveSend { room: string; topic: string; id?: string }
+
+const CONFIG = new Set(['catalog_items', 'vehicle_classes', 'nationalities', 'vehicle_nationality_rates', 'rest_settings']);
+
+export function routeChange(c: Change): LiveSend[] {
+  const out: LiveSend[] = [];
+  const id = c.id ?? undefined;
+  const to = (room: string | null | undefined, topic: string) => { if (room) out.push({ room, topic, id }); };
+  const user = (u: string | null | undefined, topic: string) => to(u && `user:${u}`, topic);
+  switch (c.t) {
+    case 'driver_profiles': to('admins', 'drivers'); user(c.u, 'account'); break;
+    case 'driver_devices': to('admins', 'devices'); to('admins', 'drivers'); user(c.u, 'account'); break;
+    case 'withdrawals': to('admins', 'withdrawals'); to('gate', 'withdrawals'); user(c.u, 'withdrawals'); break;
+    case 'grant_requests': to('admins', 'grant_requests'); user(c.s, 'grant_requests'); break;
+    case 'flagged_events': to('admins', 'flagged'); break;
+    case 'anomaly_alerts': to('admins', 'alerts'); break;
+    case 'visits': to('admins', 'visits'); user(c.s, 'activity'); user(c.u, 'history'); break;
+    case 'orders': to('admins', 'orders'); user(c.s, 'activity'); user(c.u, 'history'); break;
+    case 'cards': to('admins', 'cards'); user(c.u, 'card'); break;
+    case 'wallets': to('admins', 'wallets'); user(c.u, 'wallet'); user(c.u, 'history'); break;
+    case 'notifications': user(c.u, 'notifications'); break;
+    case 'users':
+      if (c.r === 'driver') { to('admins', 'drivers'); user(c.u, 'account'); } else { to('admins', 'staff'); user(c.u, 'session'); }
+      break;
+    case 'scanner_devices': to('admins', 'staff'); to('scanners', 'session'); break;
+    case 'staff_device_bindings': to('admins', 'staff'); user(c.u, 'session'); break;
+    default:
+      if (CONFIG.has(c.t)) { to('admins', 'config'); to('scanners', 'config'); }
+  }
+  return out;
+}
+
+/**
+ * Listens on its own connection (LISTEN cannot share the pool) and reconnects after a drop. Screens
+ * catch up by reloading when their socket reconnects, so a message lost while down is not a problem.
+ */
+export function listenChanges(onChange: (c: Change) => void, url = config.databaseUrl): () => void {
+  let client: pg.Client | null = null;
+  let stopped = false;
+  let retry: NodeJS.Timeout | undefined;
+  const start = async () => {
+    const c = new pg.Client({ connectionString: url });
+    client = c;
+    const again = () => {
+      if (stopped || client !== c) return;
+      client = null;
+      c.end().catch(() => undefined);
+      retry = setTimeout(() => void start(), 2000);
+    };
+    c.on('error', again);
+    c.on('end', again);
+    c.on('notification', (n) => {
+      if (n.channel !== 'tf_change' || !n.payload) return;
+      try { onChange(JSON.parse(n.payload) as Change); } catch { /* ignore a malformed message */ }
+    });
+    try {
+      await c.connect();
+      await c.query('LISTEN tf_change');
+    } catch { again(); }
+  };
+  void start();
+  return () => { stopped = true; clearTimeout(retry); void client?.end().catch(() => undefined); client = null; };
+}

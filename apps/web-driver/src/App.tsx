@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { Bell, Clock, Hourglass, LogOut, QrCode, ShieldAlert, Smartphone, Wallet } from 'lucide-react';
-import { ErrorBox, ic, Logo, Spinner, UiHost, useLoad, isCompanion, MEMBER_TYPE_AR, SecureContextNotice, secureContextOk, InstallBanner } from '@tf/web-common';
+import { ErrorBox, ic, Logo, Spinner, UiHost, useLive, useLoad, isCompanion, MEMBER_TYPE_AR, SecureContextNotice, secureContextOk, InstallBanner } from '@tf/web-common';
 import { api, keystore, syncClock, type DeviceKey, type Me } from './lib';
 import { Login } from './screens/Login';
 import { Register } from './screens/Register';
@@ -20,6 +20,10 @@ export function App() {
 
 function Authed() {
   const me = useLoad(() => api.get<Me>('/v1/driver/me'));
+  // Approval, rejection, suspension or a phone decision moves this screen at once.
+  useLive(api.live, ['account'], me.reload);
+  const unread = useLoad(async () => (await api.get<{ read_at: string | null }[]>('/v1/driver/notifications')).filter((n) => !n.read_at).length);
+  useLive(api.live, ['notifications'], unread.reload);
   const [key, setKey] = useState<DeviceKey | undefined | null>(null);
   useEffect(() => { void Promise.race([syncClock(), new Promise((r) => setTimeout(r, 2000))]).then(() => keystore.get()).then((k) => setKey(k ?? undefined)); }, []);
 
@@ -38,7 +42,7 @@ function Authed() {
           <NavLink to="/" end><QrCode {...ic} />رمزي</NavLink>
           <NavLink to="/history"><Clock {...ic} />السجل</NavLink>
           {!companion && <NavLink to="/withdraw"><Wallet {...ic} />السحب</NavLink>}
-          <NavLink to="/notifications"><Bell {...ic} />الإشعارات</NavLink>
+          <NavLink to="/notifications"><Bell {...ic} />الإشعارات{unread.data ? <span className="dot-count">{unread.data}</span> : null}</NavLink>
         </nav>
       )}
       <UiHost />
@@ -81,7 +85,7 @@ function Authed() {
       <Route path="/" element={<Home me={m} deviceKey={key} />} />
       <Route path="/history" element={<History />} />
       {!companion && <Route path="/withdraw" element={<Withdrawals me={m} />} />}
-      <Route path="/notifications" element={<Notifications />} />
+      <Route path="/notifications" element={<Notifications onRead={() => unread.setData(0)} />} />
       <Route path="*" element={<Navigate to="/" />} />
     </Routes>,
     true,

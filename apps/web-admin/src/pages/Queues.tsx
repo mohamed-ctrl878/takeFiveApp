@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
-import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, ic, Notice, outcomeText, PageHead, reasonText, Spinner, statusText, toast, useLoad, WITHDRAWAL_METHODS } from '@tf/web-common';
+import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, ic, Notice, outcomeText, PageHead, reasonText, Spinner, statusText, toast, useLive, useLoad, useRealtime, WITHDRAWAL_METHODS } from '@tf/web-common';
 import { api } from '../lib';
 
 export function DeviceApprovals() {
   const list = useLoad(() => api.get('/v1/admin/driver-devices?status=pending'));
+  useLive(api.live, ['devices'], list.reload);
   const rows = (list.data ?? []).filter((d: any) => d.verification_status === 'approved');
   return (
     <div>
@@ -35,12 +36,24 @@ export const METHODS = WITHDRAWAL_METHODS;
 export function Withdrawals() {
   const [status, setStatus] = useState('pending');
   const list = useLoad(() => api.get(`/v1/admin/withdrawals${status !== 'all' ? `?status=${status}` : ''}`), [status]);
+  useLive(api.live, ['withdrawals'], list.reload);
   const [open, setOpen] = useState<any>(null);
   const [reason, setReason] = useState('');
   const [bankRef, setBankRef] = useState('');
+  const acting = useRef(false);
+  // A cashier (or another admin) handled the request open here: show its new state.
+  useRealtime(api.live, {
+    live: async (d: { topic: string; id?: string }) => {
+      if (d.topic !== 'withdrawals' || d.id !== open?.id || acting.current) return;
+      const w = await api.get(`/v1/admin/withdrawals/${d.id}`).catch(() => null);
+      if (w && w.status !== open?.status && !acting.current) { setOpen(w); toast(`تغيرت حالة الطلب إلى «${statusText(w.status)}» بواسطة ${w.processed_by_name ?? 'شخص آخر'}`, 'error'); }
+    },
+  }, !!open);
   const reveal = async (id: string) => { setOpen(await api.get(`/v1/admin/withdrawals/${id}`)); setReason(''); setBankRef(''); };
   const act = async (path: string, body: object) => {
-    await api.post(`/v1/admin/withdrawals/${open.id}/${path}`, body); setOpen(null); await list.reload();
+    acting.current = true;
+    try { await api.post(`/v1/admin/withdrawals/${open.id}/${path}`, body); } finally { setTimeout(() => { acting.current = false; }, 1500); }
+    setOpen(null); await list.reload();
     toast(path === 'approve' ? 'تمت الموافقة على الطلب' : path === 'paid' ? `تم تسجيل التحويل برقم ${open.reference} وإشعار السائق` : 'تم رفض الطلب وإرجاع المبلغ');
   };
   return (
@@ -100,6 +113,7 @@ export function Withdrawals() {
 export function GrantRequests() {
   const [status, setStatus] = useState('pending');
   const list = useLoad(() => api.get(`/v1/admin/grant-requests${status !== 'all' ? `?status=${status}` : ''}`), [status]);
+  useLive(api.live, ['grant_requests'], list.reload);
   const approve = async (g: any) => { await api.post(`/v1/admin/grant-requests/${g.id}/approve`, {}); toast('تمت الموافقة وإضافة الرصيد'); await list.reload(); };
   const reject = async (g: any) => {
     const reason = await askText(`رفض إضافة ${fmtAsset(g.amount, g.asset)} إلى ${g.driver_name}`, { label: 'سبب الرفض', minLength: 2 });
@@ -139,6 +153,7 @@ export function GrantRequests() {
 export function Flagged() {
   const [status, setStatus] = useState('open');
   const list = useLoad(() => api.get(`/v1/admin/flagged-events?status=${status}`), [status]);
+  useLive(api.live, ['flagged'], list.reload);
   const [note, setNote] = useState<Record<string, string>>({});
   const resolve = (id: string, action: string) => async () => {
     await api.post(`/v1/admin/flagged-events/${id}/resolve`, { action, ...(note[id] ? { note: note[id] } : {}) });
@@ -187,6 +202,7 @@ export const RULES: Record<string, string> = {
 export function Alerts() {
   const [status, setStatus] = useState('open');
   const list = useLoad(() => api.get(`/v1/admin/alerts?status=${status}`), [status]);
+  useLive(api.live, ['alerts'], list.reload);
   return (
     <div>
       <PageHead title="تنبيهات الاحتيال" sub="أنماط غير معتادة يرصدها النظام تلقائياً كل بضع دقائق" />

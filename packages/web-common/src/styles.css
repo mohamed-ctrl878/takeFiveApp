@@ -360,3 +360,8 @@ dl.kv dd { margin: 0; font-weight: 700; }
   body:has(> .receipt-sheet) > :not(.receipt-sheet) { display: none !important; }
   .receipt-sheet { position: static; visibility: visible; width: 58mm; padding: 2mm 0 0; }
 }
+
+.live-dot { display: inline-flex; align-items: center; gap: .3rem; font-size: .72rem; font-weight: 700; color: var(--muted); vertical-align: middle; }
+.live-dot::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #b8bcc8; }
+.live-dot.on { color: #1d8a4e; }
+.live-dot.on::before { background: #22a55b; box-shadow: 0 0 0 3px rgba(34, 165, 91, .18); }

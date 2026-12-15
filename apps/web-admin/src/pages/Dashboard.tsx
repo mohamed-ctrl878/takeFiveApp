@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Banknote, BarChart3, Coins, Flag, Gift, Landmark, ShieldAlert, ShoppingBag, Smartphone, UserCheck, Users, Wallet } from 'lucide-react';
-import { Empty, ErrorBox, Field, fmtMoney, fmtNum, fmtPoints, ic, PageHead, Spinner, useLoad } from '@tf/web-common';
+import { Empty, ErrorBox, Field, fmtMoney, fmtNum, fmtPoints, ic, PageHead, Spinner, useLive, useLoad } from '@tf/web-common';
 import { api } from '../lib';
 
 const shortDay = (d: string) => new Date(d).toLocaleDateString('ar-EG', { day: 'numeric', month: 'numeric' });
@@ -11,6 +11,7 @@ export function Dashboard() {
   const [range, setRange] = useState({ from: '', to: '' });
   const q = new URLSearchParams(Object.entries(range).filter(([, v]) => v)).toString();
   const r = useLoad(() => api.get(`/v1/admin/reports/summary${q ? `?${q}` : ''}`), [q]);
+  useLive(api.live, [...['drivers', 'devices', 'withdrawals', 'grant_requests', 'flagged', 'alerts'], 'visits', 'orders', 'wallets'], r.reload, { delay: 1000 });
   if (r.loading && !r.data) return <Spinner />;
   if (r.error) return <ErrorBox error={r.error} />;
   const d = r.data;

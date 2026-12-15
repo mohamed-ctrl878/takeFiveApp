@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import {
   CheckCircle2, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users,
 } from 'lucide-react';
-import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLoad } from '@tf/web-common';
+import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
 import { api, isOwner } from '../lib';
 
 const pounds = (minor: number | null | undefined) => (minor == null ? '' : String(minor / 100));
@@ -11,6 +11,7 @@ const pounds = (minor: number | null | undefined) => (minor == null ? '' : Strin
 // ───────── Catalog (FR-12, BR-6) ─────────
 export function Catalog() {
   const list = useLoad(() => api.get('/v1/admin/catalog-items'));
+  useLive(api.live, ['config'], list.reload);
   const empty = { id: '', name_ar: '', category: 'مشروبات', price_points: '', price_cash: '', active: true };
   const [f, setF] = useState(empty);
   const [error, setError] = useState<unknown>();
@@ -65,6 +66,7 @@ export const ROLE_AR: Record<string, string> = { owner: 'المالك', admin: '
 export function Staff() {
   const staff = useLoad(() => api.get('/v1/admin/staff'));
   const devices = useLoad(() => api.get('/v1/admin/scanner-devices'));
+  useLive(api.live, ['staff'], () => Promise.all([staff.reload(), devices.reload()]));
   const [s, setS] = useState({ name: '', role: 'scanner', station: 'gate', phone: '', email: '', password: '' });
   const [d, setD] = useState({ name: '', staff_ids: [] as string[] });
   const [created, setCreated] = useState<{ id: string; device_secret: string; name: string } | null>(null);

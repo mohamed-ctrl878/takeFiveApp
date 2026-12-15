@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Banknote, Car, Flag, Pencil, Users } from 'lucide-react';
-import { ActionButton, Empty, ErrorBox, Field, fmtMoney, fmtPoints, ic, Notice, PageHead, Spinner, toast, toMinor, useLoad } from '@tf/web-common';
+import { ActionButton, Empty, ErrorBox, Field, fmtMoney, fmtPoints, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
 import { api, latinNumber } from '../lib';
 
 type StepProps = { rows: any[]; onSaved: () => Promise<unknown> };
@@ -14,6 +14,7 @@ export function Vehicles() {
   const classes = useLoad(() => api.get('/v1/admin/vehicle-classes'));
   const nationalities = useLoad(() => api.get('/v1/admin/nationalities'));
   const rates = useLoad(() => api.get('/v1/admin/vehicle-rates'));
+  useLive(api.live, ['config'], () => Promise.all([classes.reload(), nationalities.reload(), rates.reload()]));
   const reload = () => Promise.all([classes.reload(), nationalities.reload(), rates.reload()]);
   if (!classes.data || !nationalities.data || !rates.data) {
     const error = classes.error ?? nationalities.error ?? rates.error;

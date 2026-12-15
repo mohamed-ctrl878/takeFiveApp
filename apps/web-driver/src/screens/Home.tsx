@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { Car, CheckCircle2, IdCard, RefreshCw, ShoppingBag, X } from 'lucide-react';
-import { ErrorBox, fmtAsset, fmtMoney, fmtPoints, ic, isCompanion, MEMBER_TYPE_AR, toast, useInterval, useLoad, useRealtime } from '@tf/web-common';
+import { ErrorBox, fmtAsset, fmtMoney, fmtPoints, ic, isCompanion, MEMBER_TYPE_AR, toast, useInterval, useLive, useLoad, useRealtime } from '@tf/web-common';
 import { PrintedCard } from './PrintedCard';
 import { api, currentQr, qrLeft, signText, type DeviceKey, type Me, type ShownQr } from '../lib';
 
@@ -53,7 +53,7 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
     } catch { /* ignore */ }
   }, []);
   useEffect(() => { void checkPending(); }, [checkPending]);
-  useInterval(checkPending, 5000);
+  useInterval(checkPending, 15_000); // backup: the request normally arrives over the socket
   /** Backup when the realtime message was missed (phone asleep, weak signal). */
   useInterval(async () => {
     const n = shown.current?.nonce;
@@ -61,7 +61,8 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
     try { if ((await api.get<{ used: boolean }>(`/v1/driver/qr/${n}`)).used && shown.current?.nonce === n) scanned(); } catch { /* offline */ }
   }, 5000);
 
-  useRealtime(api.tokens?.access_token, {
+  useLive(api.live, ['wallet'], wallet.reload);
+  useRealtime(api.live, {
     'wallet.updated': (d) => { wallet.setData(d.balance); if (d.reason === 'reward') flash('تمت إضافة مكافأة 🎉'); },
     'qr.used': (d: { n: string }) => { if (d.n === shown.current?.nonce) scanned(); },
     'order.confirmation_requested': (o: Order) => setOrder(o),

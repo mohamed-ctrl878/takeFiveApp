@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Banknote, Building2, ListChecks, Smartphone, Wallet, Zap } from 'lucide-react';
-import { ActionButton, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, toast, toMinor, useLoad, uuidv7 } from '@tf/web-common';
+import { ActionButton, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, toast, toMinor, useLive, useLoad, uuidv7 } from '@tf/web-common';
 import { api, type Me } from '../lib';
 
 interface W { id: string; amount_minor: number; method: string; destination: string; status: string; reject_reason: string | null; reference: string; bank_reference: string | null; created_at: string }
@@ -11,6 +11,8 @@ const METHOD_ICON: Record<string, typeof Zap> = { instapay: Zap, wallet: Smartph
 export function Withdrawals({ me }: { me: Me }) {
   const wallet = useLoad(() => api.get<{ points: number; cash_minor: number }>('/v1/driver/wallet'));
   const list = useLoad(() => api.get<W[]>('/v1/driver/withdrawals'));
+  useLive(api.live, ['wallet'], wallet.reload);
+  useLive(api.live, ['withdrawals'], list.reload);
   const [f, setF] = useState({ amount: '', method: 'instapay', destination: '' });
   const [otp, setOtp] = useState('');
   const [sent, setSent] = useState<{ dev_code?: string } | null>(null);
