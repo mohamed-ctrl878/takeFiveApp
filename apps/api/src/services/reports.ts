@@ -1,0 +1,193 @@
+import { z } from 'zod';
+import { COMPANION_TYPES, MEMBER_TYPES } from '@tf/domain';
+import { many, one, pool } from '../db.js';
+
+/**
+ * Filters for the admin "visits and sales" page. A period bound is a local date ("2026-12-15") or a local date
+ * and time ("2026-12-15T18:30") in the rest's timezone. A date-only `to` includes that whole day; with a time it
+ * is exclusive.
+ */
+const LOCAL = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/;
+const period = { from: z.string().regex(LOCAL).optional(), to: z.string().regex(LOCAL).optional() };
+const id = z.string().uuid().optional();
+const search = z.string().trim().max(50).optional().transform((s) => s || undefined);
+
+export const visitFilter = z.object({
+  ...period,
+  driver_id: id, scanner_id: id, vehicle_class_id: id, nationality_id: id,
+  /** with_passengers = arrived with a group (cash reward), alone = points only, none = recorded without reward. */
+  kind: z.enum(['with_passengers', 'alone', 'none']).optional(),
+  member_type: z.enum([...MEMBER_TYPES, 'companion']).optional(),
+  source: z.enum(['online', 'offline', 'admin']).optional(),
+  q: search,
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+export type VisitFilter = z.infer<typeof visitFilter>;
+
+export const orderFilter = z.object({
+  ...period,
+  scanner_id: id, item_id: id,
+  category: z.string().trim().max(60).optional(),
+  status: z.enum(['pending_confirmation', 'paid', 'expired', 'cancelled']).optional(),
+  pay_asset: z.enum(['POINTS', 'EGP']).optional(),
+  station: z.enum(['gate', 'kitchen']).optional(),
+  q: search,
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+export type OrderFilter = z.infer<typeof orderFilter>;
+
+export const rankFilter = z.object({
+  ...period,
+  kind: z.enum(['with_passengers', 'alone']).default('with_passengers'),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+
+const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400_000).toISOString().slice(0, 10);
+
+/** Collects SQL conditions with numbered parameters. */
+class Where {
+  params: unknown[] = [];
+  parts: string[] = [];
+  p(v: unknown) { this.params.push(v); return `$${this.params.length}`; }
+  add(sql: string) { this.parts.push(sql); }
+  /** `col` falls inside the period, read in the rest's timezone. */
+  period(col: string, tz: string, f: { from?: string; to?: string }) {
+    if (!f.from && !f.to) return;
+    const t = this.p(tz);
+    if (f.from) this.add(`${col} >= (${this.p(f.from)}::timestamp AT TIME ZONE ${t})`);
+    if (f.to) this.add(`${col} < (${this.p(f.to.length === 10 ? nextDay(f.to) : f.to)}::timestamp AT TIME ZONE ${t})`);
+  }
+  get sql() { return this.parts.length ? `WHERE ${this.parts.join(' AND ')}` : ''; }
+}
+
+const timezone = async () => (await one(pool, `SELECT timezone FROM rest_settings WHERE id = 1`)).timezone as string;
+
+const KIND_SQL = {
+  with_passengers: `v.outcome = 'POINTS_AND_CASH'`,
+  alone: `v.outcome = 'POINTS'`,
+  none: `v.outcome = 'NONE'`,
+} as const;
+
+const VISIT_FROM = `FROM visits v JOIN users d ON d.id = v.driver_id JOIN driver_profiles dp ON dp.user_id = v.driver_id
+  JOIN users s ON s.id = v.scanner_id LEFT JOIN scanner_devices sd ON sd.id = v.device_id
+  LEFT JOIN vehicle_classes vc ON vc.id = v.vehicle_class_id AND vc.member_type = 'driver'
+  LEFT JOIN nationalities n ON n.id = v.nationality_id`;
+
+function visitWhere(f: VisitFilter, tz: string) {
+  const w = new Where();
+  w.period('v.occurred_at', tz, f);
+  if (f.driver_id) w.add(`v.driver_id = ${w.p(f.driver_id)}`);
+  if (f.scanner_id) w.add(`v.scanner_id = ${w.p(f.scanner_id)}`);
+  if (f.vehicle_class_id) w.add(`v.vehicle_class_id = ${w.p(f.vehicle_class_id)}`);
+  if (f.nationality_id) w.add(`v.nationality_id = ${w.p(f.nationality_id)}`);
+  if (f.kind) w.add(KIND_SQL[f.kind]);
+  if (f.member_type === 'companion') w.add(`dp.member_type = ANY(${w.p([...COMPANION_TYPES])})`);
+  else if (f.member_type) w.add(`dp.member_type = ${w.p(f.member_type)}`);
+  if (f.source) w.add(`v.source = ${w.p(f.source)}`);
+  if (f.q) {
+    const q = w.p(f.q);
+    w.add(`(d.name ILIKE '%' || ${q} || '%' OR dp.plate ILIKE '%' || ${q} || '%' OR d.phone LIKE '%' || ${q} || '%')`);
+  }
+  return w;
+}
+
+export async function listVisits(f: VisitFilter) {
+  const w = visitWhere(f, await timezone());
+  return many(pool,
+    `SELECT v.id, v.occurred_at, v.outcome, v.has_passengers, v.points, v.cash_minor, v.source, v.evidence_key IS NOT NULL AS has_evidence,
+       v.driver_id, d.name AS driver_name, dp.member_type, dp.plate, s.name AS scanner_name, sd.name AS device_name,
+       vc.name_ar AS vehicle, n.name_ar AS nationality
+     ${VISIT_FROM} ${w.sql} ORDER BY v.occurred_at DESC LIMIT ${w.p(f.limit)}`, w.params);
+}
+
+/** Counts for the same filter, without the row limit. */
+export async function visitSummary(f: VisitFilter) {
+  const w = visitWhere(f, await timezone());
+  const counts = `count(*)::int AS total,
+       count(*) FILTER (WHERE v.outcome = 'POINTS_AND_CASH')::int AS with_passengers,
+       count(*) FILTER (WHERE v.outcome = 'POINTS')::int AS alone,
+       count(*) FILTER (WHERE v.outcome = 'NONE')::int AS no_reward,
+       count(DISTINCT v.driver_id)::int AS members,
+       COALESCE(SUM(v.points), 0)::bigint AS points, COALESCE(SUM(v.cash_minor), 0)::bigint AS cash_minor`;
+  const totals = await one(pool, `SELECT ${counts} ${VISIT_FROM} ${w.sql}`, w.params);
+  const byGroup = await many(pool,
+    `SELECT v.vehicle_class_id, v.nationality_id, vc.name_ar AS vehicle, n.name_ar AS nationality, dp.member_type, ${counts}
+     ${VISIT_FROM} ${w.sql} GROUP BY v.vehicle_class_id, v.nationality_id, vc.name_ar, n.name_ar, dp.member_type
+     ORDER BY total DESC, vehicle NULLS LAST, nationality NULLS FIRST`, w.params);
+  return { ...totals, by_group: byGroup };
+}
+
+const ORDER_FROM = `FROM orders o JOIN users d ON d.id = o.driver_id JOIN users s ON s.id = o.scanner_id
+  LEFT JOIN driver_profiles dp ON dp.user_id = o.driver_id`;
+
+function orderWhere(f: OrderFilter, tz: string) {
+  const w = new Where();
+  w.period('o.occurred_at', tz, f);
+  if (f.scanner_id) w.add(`o.scanner_id = ${w.p(f.scanner_id)}`);
+  if (f.status) w.add(`o.status = ${w.p(f.status)}`);
+  if (f.pay_asset) w.add(`o.pay_asset = ${w.p(f.pay_asset)}`);
+  if (f.station) w.add(`s.station = ${w.p(f.station)}`);
+  if (f.item_id) w.add(`EXISTS (SELECT 1 FROM order_items x WHERE x.order_id = o.id AND x.item_id = ${w.p(f.item_id)})`);
+  if (f.category) w.add(`EXISTS (SELECT 1 FROM order_items x JOIN catalog_items c ON c.id = x.item_id WHERE x.order_id = o.id AND c.category = ${w.p(f.category)})`);
+  if (f.q) {
+    const q = w.p(f.q);
+    w.add(`(d.name ILIKE '%' || ${q} || '%' OR dp.plate ILIKE '%' || ${q} || '%' OR d.phone LIKE '%' || ${q} || '%' OR o.receipt_no::text = ${q})`);
+  }
+  return w;
+}
+
+export async function listOrders(f: OrderFilter) {
+  const w = orderWhere(f, await timezone());
+  return many(pool,
+    `SELECT o.id, o.created_at, o.occurred_at, o.status, o.pay_asset, o.total, o.source, o.receipt_no, o.driver_id,
+       d.name AS driver_name, s.name AS scanner_name, s.station,
+       (SELECT string_agg(i.name_snapshot || ' × ' || i.qty, '، ' ORDER BY i.name_snapshot) FROM order_items i WHERE i.order_id = o.id) AS items
+     ${ORDER_FROM} ${w.sql} ORDER BY o.occurred_at DESC LIMIT ${w.p(f.limit)}`, w.params);
+}
+
+/** How many of each item were sold in the filtered orders. With an item or category filter, only those lines count. */
+export async function salesSummary(f: OrderFilter) {
+  const w = orderWhere(f, await timezone());
+  const totals = await one(pool,
+    `SELECT count(*)::int AS orders,
+       COALESCE(SUM(o.total) FILTER (WHERE o.pay_asset = 'POINTS'), 0)::bigint AS points,
+       COALESCE(SUM(o.total) FILTER (WHERE o.pay_asset = 'EGP'), 0)::bigint AS cash_minor
+     ${ORDER_FROM} ${w.sql}`, w.params);
+  const line: string[] = [];
+  if (f.item_id) line.push(`i.item_id = ${w.p(f.item_id)}`);
+  if (f.category) line.push(`c.category = ${w.p(f.category)}`);
+  const items = await many(pool,
+    `SELECT i.item_id, COALESCE(c.name_ar, max(i.name_snapshot)) AS name, c.category,
+       SUM(i.qty)::int AS qty, count(DISTINCT o.id)::int AS orders,
+       COALESCE(SUM(i.line_total) FILTER (WHERE o.pay_asset = 'POINTS'), 0)::bigint AS points,
+       COALESCE(SUM(i.line_total) FILTER (WHERE o.pay_asset = 'EGP'), 0)::bigint AS cash_minor
+     ${ORDER_FROM} JOIN order_items i ON i.order_id = o.id LEFT JOIN catalog_items c ON c.id = i.item_id
+     ${w.sql}${line.length ? `${w.sql ? ' AND ' : ' WHERE '}${line.join(' AND ')}` : ''}
+     GROUP BY i.item_id, c.name_ar, c.category ORDER BY qty DESC, name`, w.params);
+  return { ...totals, items };
+}
+
+/**
+ * Drivers ranked by rewarded arrivals in the period: with a group (any nationality, cash reward) or alone
+ * (points only). Visits recorded without a reward are not counted. Companions are not ranked.
+ */
+export async function driverRank(f: z.infer<typeof rankFilter>) {
+  const w = new Where();
+  w.add(`dp.member_type = 'driver'`);
+  w.add(`v.txn_id IS NOT NULL`);
+  w.add(`v.outcome IN ('POINTS', 'POINTS_AND_CASH')`);
+  w.period('v.occurred_at', await timezone(), f);
+  const sort = f.kind === 'with_passengers' ? 'with_passengers' : 'alone';
+  return many(pool,
+    `SELECT * FROM (
+       SELECT v.driver_id, d.name AS driver_name, dp.plate,
+         count(*) FILTER (WHERE v.outcome = 'POINTS_AND_CASH')::int AS with_passengers,
+         count(*) FILTER (WHERE v.outcome = 'POINTS')::int AS alone,
+         COALESCE(SUM(v.points), 0)::bigint AS points, COALESCE(SUM(v.cash_minor), 0)::bigint AS cash_minor,
+         max(v.occurred_at) AS last_visit_at
+       FROM visits v JOIN users d ON d.id = v.driver_id JOIN driver_profiles dp ON dp.user_id = v.driver_id
+       ${w.sql} GROUP BY v.driver_id, d.name, dp.plate) r
+     WHERE ${sort} > 0
+     ORDER BY ${sort} DESC, (with_passengers + alone) DESC, last_visit_at DESC
+     LIMIT ${w.p(f.limit)}`, w.params);
+}

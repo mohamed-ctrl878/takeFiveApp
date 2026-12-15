@@ -17,6 +17,7 @@ import { snapshotRules } from '../services/reward-table.js';
 import { getRest } from '../services/settings.js';
 import { resolveFlagged } from '../services/sync.js';
 import { decideGrant, listGrantRequests } from '../services/grant-requests.js';
+import { driverRank, listOrders, listVisits, orderFilter, rankFilter, salesSummary, visitFilter, visitSummary } from '../services/reports.js';
 import { cancelCard, cardsForPrint, createCards, linkCard } from '../services/cards.js';
 import { withdrawalRoutes } from './withdrawals.js';
 
@@ -497,28 +498,12 @@ adminRouter.get('/reports/summary', h(async (req, res) => {
   res.json(out);
 }));
 
-adminRouter.get('/visits', h(async (req, res) => {
-  const q = z.object({
-    driver_id: z.string().uuid().optional(),
-    scanner_id: z.string().uuid().optional(),
-    limit: z.coerce.number().int().min(1).max(200).default(100),
-  }).parse(req.query);
-  res.json(await many(pool,
-    `SELECT v.id, v.occurred_at, v.outcome, v.points, v.cash_minor, v.source, v.evidence_key IS NOT NULL AS has_evidence,
-       d.name AS driver_name, s.name AS scanner_name, sd.name AS device_name, ${VISIT_NAMES} JOIN users d ON d.id = v.driver_id JOIN users s ON s.id = v.scanner_id
-     LEFT JOIN scanner_devices sd ON sd.id = v.device_id
-     WHERE ($1::uuid IS NULL OR v.driver_id = $1) AND ($2::uuid IS NULL OR v.scanner_id = $2)
-     ORDER BY v.occurred_at DESC LIMIT $3`, [q.driver_id ?? null, q.scanner_id ?? null, q.limit]));
-}));
-
-adminRouter.get('/orders', h(async (req, res) => {
-  const q = z.object({ limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(req.query);
-  res.json(await many(pool,
-    `SELECT o.id, o.created_at, o.status, o.pay_asset, o.total, o.source, o.receipt_no, d.name AS driver_name, s.name AS scanner_name,
-       (SELECT string_agg(i.name_snapshot || ' × ' || i.qty, '، ' ORDER BY i.name_snapshot) FROM order_items i WHERE i.order_id = o.id) AS items
-     FROM orders o JOIN users d ON d.id = o.driver_id JOIN users s ON s.id = o.scanner_id
-     ORDER BY o.created_at DESC LIMIT $1`, [q.limit]));
-}));
+adminRouter.get('/visits', h(async (req, res) => { res.json(await listVisits(visitFilter.parse(req.query))); }));
+adminRouter.get('/orders', h(async (req, res) => { res.json(await listOrders(orderFilter.parse(req.query))); }));
+/** Counts for the visits and sales page: same filters as the lists, without their row limit. */
+adminRouter.get('/reports/visits', h(async (req, res) => { res.json(await visitSummary(visitFilter.parse(req.query))); }));
+adminRouter.get('/reports/sales', h(async (req, res) => { res.json(await salesSummary(orderFilter.parse(req.query))); }));
+adminRouter.get('/reports/driver-rank', h(async (req, res) => { res.json(await driverRank(rankFilter.parse(req.query))); }));
 
 // ───────── Admin grants (owner and admins) ─────────
 /**

@@ -233,36 +233,3 @@ function fmtDetail(k: string, v: unknown): string {
 function AlertDetails({ d }: { d: Record<string, any> }) {
   return <>{Object.entries(d ?? {}).filter(([k]) => !k.endsWith('_id') && k !== 'by').map(([k, v]) => <div key={k}><span className="muted">{DETAIL_AR[k] ?? k}:</span> <b>{k === 'amount' && d.asset === 'EGP' ? fmtMoney(v) : fmtDetail(k, v)}</b></div>)}</>;
 }
-
-export function Activity() {
-  const visits = useLoad(() => api.get('/v1/admin/visits?limit=100'));
-  const orders = useLoad(() => api.get('/v1/admin/orders?limit=100'));
-  return (
-    <div className="stack">
-      <div className="card">
-        <h2>آخر الزيارات</h2>
-        <ErrorBox error={visits.error} />
-        <div className="table-wrap"><table>
-          <thead><tr><th>الوقت</th><th>السائق</th><th>الموظف</th><th>النتيجة</th><th>المركبة والجنسية</th><th>المصدر</th></tr></thead>
-          <tbody>{visits.data?.map((v: any) => (
-            <tr key={v.id}><td>{fmtDateTime(v.occurred_at)}</td><td>{v.driver_name}</td><td>{v.scanner_name}</td>
-              <td>{outcomeText(v.outcome)}{v.cash_minor ? ` (${fmtMoney(v.cash_minor)})` : ''}{v.has_evidence ? ' 📷' : ''}</td>
-              <td>{[v.vehicle, v.nationality].filter(Boolean).join(' · ') || '—'}</td>
-              <td>{v.source === 'offline' ? 'بدون إنترنت' : v.source === 'admin' ? 'إداري' : 'مباشر'}</td></tr>
-          ))}</tbody>
-        </table></div>
-      </div>
-      <div className="card">
-        <h2>آخر المبيعات</h2>
-        <ErrorBox error={orders.error} />
-        <div className="table-wrap"><table>
-          <thead><tr><th>الوقت</th><th>السائق</th><th>الموظف</th><th>الأصناف</th><th className="num">المبلغ</th><th>الإيصال</th><th>الحالة</th></tr></thead>
-          <tbody>{orders.data?.map((o: any) => (
-            <tr key={o.id}><td>{fmtDateTime(o.created_at)}</td><td>{o.driver_name}</td><td>{o.scanner_name}</td><td>{o.items}</td>
-              <td className="num">{fmtAsset(o.total, o.pay_asset)}</td><td>{o.receipt_no ?? '—'}</td><td><Badge status={o.status} /></td></tr>
-          ))}</tbody>
-        </table></div>
-      </div>
-    </div>
-  );
-}
