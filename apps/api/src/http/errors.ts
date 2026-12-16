@@ -43,6 +43,10 @@ const STATUS: Partial<Record<ErrorCode, number>> = {
   DELIVERY_FAILED: 503,
   PUSH_NOT_CONFIGURED: 503,
   PUSH_NOT_SUBSCRIBED: 409,
+  FOOD_INSUFFICIENT: 409,
+  FOOD_NO_VISIT: 409,
+  FOOD_EXTRA_LIMIT: 409,
+  POINTS_SPENDING_OFF: 409,
 };
 
 export const notFound = (what = 'Resource') => new DomainError('NOT_FOUND', `${what} not found`);

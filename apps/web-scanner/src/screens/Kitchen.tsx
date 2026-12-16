@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Minus, Plus, QrCode, ReceiptText, ShoppingCart, Trash2, UtensilsCrossed } from 'lucide-react';
-import { Camera, ActionButton, Empty, ErrorBox, fmtDateTime, fmtNum, fmtPoints, ic, Notice, Spinner, useLive, useLoad } from '@tf/web-common';
+import { ArrowRight, Coins, Minus, Plus, QrCode, ReceiptText, ShoppingCart, Trash2, UtensilsCrossed } from 'lucide-react';
+import { Camera, ActionButton, Empty, ErrorBox, fmtAsset, fmtDateTime, fmtNum, fmtPoints, ic, Notice, Spinner, useLive, useLoad } from '@tf/web-common';
+import { getSnapshot } from '../lib/db';
+import { FoodCounter } from './Food';
 import type { CachedItem } from '../lib/db';
 import { menu, newSaleId, sell, type Receipt } from '../lib/kitchen';
 import { api } from '../lib/session';
 import { bootstrap, onSyncChange } from '../lib/sync';
 import { ReceiptView } from './Receipt';
 
-/** Kitchen/cafe counter: pick items → scan the driver → points taken → receipt printed → next customer. */
-export function Kitchen({ locked }: { locked: boolean }) {
+/** Kitchen/cafe counter, paid with points (only when the administration turns points spending on). */
+function KitchenPoints({ locked }: { locked: boolean }) {
   const [items, setItems] = useState<CachedItem[] | null>(null);
   const [category, setCategory] = useState('');
   const [cart, setCart] = useState<Record<string, number>>({});
@@ -110,6 +112,25 @@ export function Kitchen({ locked }: { locked: boolean }) {
   );
 }
 
+/** Kitchen counter: scan → food wallet → hand out. Selling for points comes back only if the administration turns it on. */
+export function Kitchen({ locked }: { locked: boolean }) {
+  const [points, setPoints] = useState(false);
+  const [pointsOn, setPointsOn] = useState(false);
+  useEffect(() => { const load = () => void getSnapshot().then((x) => setPointsOn(!!x?.settings.pointsSpendingEnabled)); load(); return onSyncChange(load); }, []);
+  if (locked) return <Notice kind="error">الجهاز مقفل حتى تتم المزامنة.</Notice>;
+  return (
+    <div className="stack">
+      {pointsOn && (
+        <div className="cats">
+          <button className={points ? '' : 'on'} onClick={() => setPoints(false)}><UtensilsCrossed {...ic} />صرف الوجبة</button>
+          <button className={points ? 'on' : ''} onClick={() => setPoints(true)}><Coins {...ic} />بيع بالنقاط</button>
+        </div>
+      )}
+      {points && pointsOn ? <KitchenPoints locked={locked} /> : <FoodCounter />}
+    </div>
+  );
+}
+
 /** The cashier's own sales, with reprint. */
 export function KitchenSales() {
   const list = useLoad(() => api.get<any[]>('/v1/scanner/kitchen/sales'));
@@ -124,7 +145,7 @@ export function KitchenSales() {
       {!list.data?.length ? <Empty /> : (
         <ul className="list">{list.data.map((o) => (
           <li key={o.id}>
-            <div className="grow"><div className="li-title">{o.driver_name} · {fmtPoints(o.total)}</div>
+            <div className="grow"><div className="li-title">{o.driver_name} · {fmtAsset(o.total, o.pay_asset)}{o.extra_units ? ` (زيادة ${fmtNum(o.extra_units)})` : ''}</div>
               <div className="li-sub">إيصال {o.receipt_no} · {o.items}<br />{fmtDateTime(o.occurred_at)}{o.source === 'offline' ? ' · بدون إنترنت' : ''}</div></div>
             <ActionButton className="btn small ghost" onClick={async () => setOpen(await api.get(`/v1/scanner/orders/${o.id}/receipt`))}>إيصال</ActionButton>
           </li>

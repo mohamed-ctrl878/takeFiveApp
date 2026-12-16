@@ -19,6 +19,7 @@ import { resolveFlagged } from '../services/sync.js';
 import { decideGrant, listGrantRequests } from '../services/grant-requests.js';
 import { driverRank, listOrders, listVisits, orderFilter, rankFilter, salesSummary, visitFilter, visitSummary } from '../services/reports.js';
 import { cancelCard, cardsForPrint, createCards, linkCard } from '../services/cards.js';
+import { adjustFood, decideExtra, foodHistory, foodWallet } from '../services/food.js';
 import { withdrawalRoutes } from './withdrawals.js';
 
 export const adminRouter = Router();
@@ -257,6 +258,7 @@ const itemSchema = z.object({
   price_points: z.number().int().positive().nullable().optional(),
   price_cash_minor: z.number().int().positive().nullable().optional(),
   active: z.boolean().default(true),
+  food_kind_id: z.string().uuid().nullable().optional(),
 });
 adminRouter.get('/catalog-items', h(async (_req, res) => {
   res.json(await many(pool, `SELECT * FROM catalog_items ORDER BY category, name_ar`));
@@ -266,9 +268,9 @@ adminRouter.post('/catalog-items', h(async (req, res) => {
   if (b.price_points == null && b.price_cash_minor == null) throw new DomainError('VALIDATION_FAILED', 'At least one price is required');
   const row = await tx(async (c) => {
     const r = await one(c,
-      `INSERT INTO catalog_items (name_ar, name_en, category, price_points, price_cash_minor, active)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [b.name_ar, b.name_en ?? null, b.category, b.price_points ?? null, b.price_cash_minor ?? null, b.active]);
+      `INSERT INTO catalog_items (name_ar, name_en, category, price_points, price_cash_minor, active, food_kind_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [b.name_ar, b.name_en ?? null, b.category, b.price_points ?? null, b.price_cash_minor ?? null, b.active, b.food_kind_id ?? null]);
     await audit(c, actorOf(req), 'catalog_item.create', 'catalog_item', r.id, b);
     return r;
   });
@@ -283,13 +285,112 @@ adminRouter.patch('/catalog-items/:id', h(async (req, res) => {
     const next = { ...before, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined)) };
     if (next.price_points == null && next.price_cash_minor == null) throw new DomainError('VALIDATION_FAILED', 'At least one price is required');
     const r = await one(c,
-      `UPDATE catalog_items SET name_ar=$2, name_en=$3, category=$4, price_points=$5, price_cash_minor=$6, active=$7
+      `UPDATE catalog_items SET name_ar=$2, name_en=$3, category=$4, price_points=$5, price_cash_minor=$6, active=$7, food_kind_id=$8
        WHERE id=$1 RETURNING *`,
-      [id, next.name_ar, next.name_en, next.category, next.price_points, next.price_cash_minor, next.active]);
+      [id, next.name_ar, next.name_en, next.category, next.price_points, next.price_cash_minor, next.active, next.food_kind_id ?? null]);
     await audit(c, actorOf(req), 'catalog_item.update', 'catalog_item', id, { before, after: r });
     return r;
   });
   res.json(row);
+}));
+
+// ───────── Food wallet: kinds, the meal of each vehicle / companion type, extra requests ─────────
+adminRouter.get('/food', h(async (_req, res) => {
+  res.json({
+    kinds: await many(pool, `SELECT id, code, name_ar, sort, extra_max, active FROM food_kinds ORDER BY sort, name_ar`),
+    allowances: await many(pool, `SELECT vehicle_class_id, food_kind_id, qty FROM vehicle_food_allowances ORDER BY vehicle_class_id, food_kind_id`),
+  });
+}));
+const foodKindSchema = z.object({
+  code: z.string().trim().min(1).max(30).regex(/^[A-Z0-9_]+$/),
+  name_ar: z.string().trim().min(1).max(60),
+  sort: z.number().int().min(0).max(999).default(0),
+  extra_max: z.number().int().min(0).max(20).default(1),
+  active: z.boolean().default(true),
+});
+adminRouter.post('/food/kinds', h(async (req, res) => {
+  const b = foodKindSchema.parse(req.body);
+  const row = await tx(async (c) => {
+    if (await one(c, `SELECT 1 FROM food_kinds WHERE code = $1`, [b.code])) throw new DomainError('DUPLICATE', 'Code already used', { field: 'code' });
+    const r = await one(c, `INSERT INTO food_kinds (code, name_ar, sort, extra_max, active) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+      [b.code, b.name_ar, b.sort, b.extra_max, b.active]);
+    await audit(c, actorOf(req), 'food_kind.create', 'food_kind', r.id, b);
+    return r;
+  });
+  res.status(201).json(row);
+}));
+adminRouter.patch('/food/kinds/:id', h(async (req, res) => {
+  const b = foodKindSchema.partial().parse(req.body);
+  const id = uuidParam(req);
+  const row = await tx(async (c) => {
+    const before = await one(c, `SELECT * FROM food_kinds WHERE id = $1 FOR UPDATE`, [id]);
+    if (!before) throw new DomainError('NOT_FOUND');
+    if (b.code && b.code !== before.code && await one(c, `SELECT 1 FROM food_kinds WHERE code = $1`, [b.code])) throw new DomainError('DUPLICATE', 'Code already used', { field: 'code' });
+    const r = await one(c,
+      `UPDATE food_kinds SET code = COALESCE($2, code), name_ar = COALESCE($3, name_ar), sort = COALESCE($4, sort),
+         extra_max = COALESCE($5, extra_max), active = COALESCE($6, active) WHERE id = $1 RETURNING *`,
+      [id, b.code ?? null, b.name_ar ?? null, b.sort ?? null, b.extra_max ?? null, b.active ?? null]);
+    await audit(c, actorOf(req), 'food_kind.update', 'food_kind', id, { before, after: r });
+    return r;
+  });
+  res.json(row);
+}));
+/** The whole meal of one vehicle or companion type; qty 0 removes a kind. */
+adminRouter.put('/vehicle-classes/:id/food', h(async (req, res) => {
+  const b = z.object({ items: z.array(z.object({ food_kind_id: z.string().uuid(), qty: z.number().int().min(0).max(20) })).max(30) }).parse(req.body);
+  const id = uuidParam(req);
+  const rows = await tx(async (c) => {
+    if (!(await one(c, `SELECT id FROM vehicle_classes WHERE id = $1 FOR UPDATE`, [id]))) throw new DomainError('NOT_FOUND');
+    const before = await many(c, `SELECT food_kind_id, qty FROM vehicle_food_allowances WHERE vehicle_class_id = $1`, [id]);
+    for (const i of b.items) {
+      if (!(await one(c, `SELECT id FROM food_kinds WHERE id = $1`, [i.food_kind_id]))) throw new DomainError('VALIDATION_FAILED', 'Unknown food kind', { field: 'food_kind_id' });
+      if (i.qty === 0) await c.query(`DELETE FROM vehicle_food_allowances WHERE vehicle_class_id = $1 AND food_kind_id = $2`, [id, i.food_kind_id]);
+      else await c.query(
+        `INSERT INTO vehicle_food_allowances (vehicle_class_id, food_kind_id, qty) VALUES ($1,$2,$3)
+         ON CONFLICT (vehicle_class_id, food_kind_id) DO UPDATE SET qty = EXCLUDED.qty`, [id, i.food_kind_id, i.qty]);
+    }
+    const after = await many(c, `SELECT food_kind_id, qty FROM vehicle_food_allowances WHERE vehicle_class_id = $1 ORDER BY food_kind_id`, [id]);
+    await audit(c, actorOf(req), 'vehicle_class.food', 'vehicle_class', id, { before, after });
+    return after;
+  });
+  res.json(rows);
+}));
+adminRouter.get('/food-requests', h(async (req, res) => {
+  const q = z.object({ status: z.enum(['pending', 'approved', 'rejected', 'expired']).optional() }).parse(req.query);
+  // An old pending request is shown as ended even before the worker marks it.
+  res.json(await many(pool,
+    `SELECT r.id, r.driver_id, r.scanner_id, r.reason, r.created_at, r.decided_at, r.reject_reason, r.order_id,
+       CASE WHEN r.status = 'pending' AND r.expires_at <= now() THEN 'expired' ELSE r.status END AS status,
+       d.name AS driver_name, s.name AS cashier_name, x.name AS decided_by_name,
+       (SELECT string_agg(COALESCE(i.name_ar, '—') || ' × ' || (l->>'qty'), '، ') FROM jsonb_array_elements(r.lines) l
+         LEFT JOIN catalog_items i ON i.id = (l->>'item_id')::uuid) AS lines_text,
+       (SELECT string_agg(k.name_ar || ' ' || t.n, '، ' ORDER BY k.sort) FROM (
+          SELECT kind_id, sum(remaining)::int AS n FROM food_lots
+          WHERE user_id = r.driver_id AND closed_at IS NULL AND remaining > 0 AND expires_at > now() GROUP BY kind_id) t
+         JOIN food_kinds k ON k.id = t.kind_id) AS balance_text
+     FROM food_extra_requests r JOIN users d ON d.id = r.driver_id JOIN users s ON s.id = r.scanner_id LEFT JOIN users x ON x.id = r.decided_by
+     WHERE ($1::text IS NULL OR (CASE WHEN r.status = 'pending' AND r.expires_at <= now() THEN 'expired' ELSE r.status END) = $1)
+     ORDER BY r.created_at DESC LIMIT 200`, [q.status ?? null]));
+}));
+for (const action of ['approve', 'reject'] as const) {
+  adminRouter.post(`/food-requests/:id/${action}`, h(async (req, res) => {
+    const b = z.object({ reason: z.string().trim().max(300).optional() }).parse(req.body ?? {});
+    if (action === 'reject' && !(b.reason && b.reason.length >= 2)) throw new DomainError('VALIDATION_FAILED', 'A reason is required', { field: 'reason' });
+    res.json(await tx((c) => decideExtra(c, { id: uuidParam(req), approve: action === 'approve', reason: b.reason, actor: actorOf(req) })));
+  }));
+}
+adminRouter.get('/drivers/:id/food', h(async (req, res) => {
+  const c = await pool.connect();
+  try { res.json({ wallet: await foodWallet(c, uuidParam(req)), history: await foodHistory(c, uuidParam(req), 30) }); } finally { c.release(); }
+}));
+adminRouter.post('/drivers/:id/food-adjust', h(async (req, res) => {
+  const b = z.object({ food_kind_id: z.string().uuid(), qty: z.number().int().min(-20).max(20).refine((x) => x !== 0), reason: z.string().trim().min(3).max(300) }).parse(req.body);
+  const id = uuidParam(req);
+  await tx(async (c) => {
+    if (!(await one(c, `SELECT 1 FROM driver_profiles WHERE user_id = $1`, [id]))) throw new DomainError('NOT_FOUND');
+    await adjustFood(c, { driverId: id, kindId: b.food_kind_id, qty: b.qty, reason: b.reason, actor: actorOf(req) });
+  });
+  res.json({ ok: true });
 }));
 
 // ───────── Staff and scanner devices (FR-4) ─────────
@@ -483,6 +584,7 @@ adminRouter.get('/reports/summary', h(async (req, res) => {
                 WHERE d.status = 'pending' AND p.verification_status = 'approved')::int AS devices,
               (SELECT count(*) FROM withdrawals WHERE status IN ('pending','approved'))::int AS withdrawals,
               (SELECT count(*) FROM grant_requests WHERE status = 'pending')::int AS grant_requests,
+              (SELECT count(*) FROM food_extra_requests WHERE status = 'pending' AND expires_at > now())::int AS food_requests,
               (SELECT count(*) FROM flagged_events WHERE status = 'open')::int AS flagged,
               (SELECT count(*) FROM anomaly_alerts WHERE status = 'open')::int AS alerts`);
     const liabilities = await one(c,
@@ -593,6 +695,9 @@ const settingsSchema = z.object({
   requirePlatePhotoForCash: z.boolean(),
   newDestinationCooldownHours: z.number().int().min(0).max(168),
   maxClockSkewSec: z.number().int().min(0).max(3600),
+  foodValidHours: z.number().int().min(1).max(72),
+  kitchenDailyExtraCap: z.number().int().min(0).max(10_000),
+  pointsSpendingEnabled: z.boolean(),
   offline: z.object({
     maxOfflineHours: z.number().int().min(1).max(168),
     maxGrantsPerDevice: z.number().int().min(0),

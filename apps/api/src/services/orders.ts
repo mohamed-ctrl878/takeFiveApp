@@ -15,6 +15,13 @@ export async function loadCatalog(c: Db, itemIds?: string[]): Promise<Map<string
   }]));
 }
 
+/** The administration can stop buying with points (they still add up). */
+async function assertPointsSpending(c: Db, payAsset: string) {
+  if (payAsset !== 'POINTS') return;
+  const { settings } = await getRest(c);
+  if (!settings.pointsSpendingEnabled) throw new DomainError('POINTS_SPENDING_OFF', 'Buying with points is turned off');
+}
+
 async function insertOrder(c: Db, a: {
   driverId: string; scannerId: string; deviceId: string | null; payAsset: Asset; total: number; status: string;
   source: string; clientEventId: string; expiresAt: Date | null; occurredAt: Date;
@@ -50,6 +57,7 @@ export async function createOnlineOrder(c: Db, a: {
   const ex = await one(c, `SELECT id, driver_id FROM orders WHERE client_event_id = $1`, [a.clientEventId]);
   if (ex && ex.driver_id !== a.driverId) throw new DomainError('CONFLICT', 'This sale was already charged to another account');
   if (ex) return { order: await orderView(c, ex.id), realtime: [], replayed: true };
+  await assertPointsSpending(c, a.payAsset);
   const { settings } = await getRest(c);
   const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId)), a.payAsset);
   const bal = await balances(c, a.driverId);
@@ -143,6 +151,7 @@ export async function postOfflinePurchase(c: Db, a: {
 }) {
   const ex = await one(c, `SELECT id FROM orders WHERE client_event_id = $1`, [a.clientEventId]);
   if (ex) return { order: await orderView(c, ex.id), replayed: true, realtime: [] as RealtimeEvent[] };
+  if (!a.skipChecks) await assertPointsSpending(c, a.payAsset);
   const { settings } = await getRest(c);
   const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId)), a.payAsset);
   if (!a.skipChecks) {
@@ -185,12 +194,12 @@ export async function orderReceipt(c: Db, orderId: string, scannerId: string) {
      FROM orders o JOIN users d ON d.id = o.driver_id JOIN users s ON s.id = o.scanner_id WHERE o.id = $1 AND o.scanner_id = $2`, [orderId, scannerId]);
   if (!o) throw new DomainError('NOT_FOUND', 'Order not found');
   if (o.status !== 'paid') throw new DomainError('INVALID_STATE', 'Only paid orders have a receipt');
-  const items = await many(c, `SELECT name_snapshot, qty, unit_price, line_total FROM order_items WHERE order_id = $1 ORDER BY name_snapshot`, [orderId]);
+  const items = await many(c, `SELECT name_snapshot, qty, unit_price, line_total, extra_qty FROM order_items WHERE order_id = $1 ORDER BY name_snapshot`, [orderId]);
   const { name } = await getRest(c);
   return {
     order_id: o.id as string, receipt_no: o.receipt_no as number, rest_name: name, at: o.occurred_at as string, cashier_name: o.cashier_name as string,
-    driver_id: o.driver_id as string, driver_name: o.driver_name as string, pay_asset: o.pay_asset as Asset, total: o.total as number,
-    items: items as { name_snapshot: string; qty: number; unit_price: number; line_total: number }[],
+    driver_id: o.driver_id as string, driver_name: o.driver_name as string, pay_asset: o.pay_asset as Asset | 'FOOD', total: o.total as number,
+    items: items as { name_snapshot: string; qty: number; unit_price: number; line_total: number; extra_qty: number }[],
   };
 }
 
@@ -207,6 +216,7 @@ export async function sellByQr(c: Db, a: {
     if (ex.driver_id !== a.driverId) throw new DomainError('CONFLICT', 'This sale was already charged to another account');
     return { receipt: await orderReceipt(c, ex.id, a.scannerId), realtime: [] as RealtimeEvent[], replayed: true };
   }
+  await assertPointsSpending(c, 'POINTS');
   const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId)), 'POINTS');
   if (priced.total !== a.expectedTotal) throw new DomainError('PRICE_CHANGED', 'Prices changed', { total: priced.total });
   const { points } = await balances(c, a.driverId);

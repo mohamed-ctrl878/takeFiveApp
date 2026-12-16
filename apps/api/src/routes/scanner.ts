@@ -1,17 +1,18 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { DomainError } from '@tf/domain';
-import { many, pool, tx } from '../db.js';
+import { many, one, pool, tx } from '../db.js';
 import { h } from '../http/async.js';
 import { actorOf, uuidParam } from '../http/ctx.js';
 import { auth, requireAuth, requireStation } from '../auth/middleware.js';
 import { newObjectKey, signedUrl } from '../lib/storage.js';
 import { emitRealtime } from '../services/notify.js';
-import { driverCard, scanDriverQr, useDriverQr } from '../services/drivers.js';
+import { driverCard, scanDriverQr, useDriverQr, useKitchenQr } from '../services/drivers.js';
 import { cancelOrder, createOnlineOrder, orderReceipt, orderView, sellByQr } from '../services/orders.js';
 import { grantReward } from '../services/rewards.js';
 import { listGrantRequests, requestGrant } from '../services/grant-requests.js';
 import { counterWithdrawal } from '../services/withdrawals.js';
+import { cashierExtraLeft, foodWallet, redeemFood, requestExtra } from '../services/food.js';
 import { withdrawalRoutes } from './withdrawals.js';
 
 export const scannerRouter = Router();
@@ -38,6 +39,65 @@ scannerRouter.post('/kitchen/sales', requireStation('kitchen'), h(async (req, re
   emitRealtime(r.realtime);
   res.status(r.replayed ? 200 : 201).json(r.receipt);
 }));
+// ───────── Kitchen: scan → food wallet → hand out (extras inside the administration's limits) ─────────
+const foodLines = z.array(z.object({ item_id: z.string().uuid(), qty: z.number().int().min(1).max(20) })).min(1).max(20);
+/** The scan ends the code for everyone else; the same cashier then hands out with it for QR_FINISH_SEC. Online only. */
+scannerRouter.post('/kitchen/scan', requireStation('kitchen'), h(async (req, res) => {
+  const b = z.object({ qr: z.string().max(1024) }).parse(req.body);
+  const a = auth(req);
+  const r = await tx(async (c) => {
+    const p = await scanDriverQr(c, b.qr, a.userId);
+    const person = await one(c,
+      `SELECT u.id AS driver_id, u.name, p.member_type, p.plate FROM users u JOIN driver_profiles p ON p.user_id = u.id
+       WHERE u.id = $1 AND u.status = 'active' AND p.verification_status = 'approved'`, [p.mid]);
+    if (!person) throw new DomainError('DRIVER_NOT_ACTIVE', 'Account is not active');
+    return { body: { person, card_serial: p.cardSerial ?? null, wallet: await foodWallet(c, p.mid), cashier_extra_left: await cashierExtraLeft(c, a.userId) }, used: p.realtime };
+  });
+  emitRealtime(r.used);
+  res.json(r.body);
+}));
+scannerRouter.post('/kitchen/redeem', requireStation('kitchen'), h(async (req, res) => {
+  const b = z.object({
+    client_event_id: z.string().uuid(), qr: z.string().max(1024), lines: foodLines,
+    allow_extra: z.boolean().default(false), reason: z.string().trim().max(300).optional(),
+  }).parse(req.body);
+  const a = auth(req);
+  const r = await tx(async (c) => {
+    const p = await useKitchenQr(c, b.qr, a.userId);
+    const x = await redeemFood(c, {
+      driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, lines: b.lines.map((l) => ({ itemId: l.item_id, qty: l.qty })),
+      allowExtra: b.allow_extra, reason: b.reason, clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial },
+    });
+    return { ...x, receipt: await orderReceipt(c, x.orderId, a.userId), used: p.realtime };
+  });
+  emitRealtime(r.used);
+  res.status(r.replayed ? 200 : 201).json(r.receipt);
+}));
+/** Above the limits: ask the administration (the code was scanned by this cashier just before). */
+scannerRouter.post('/kitchen/extra-requests', requireStation('kitchen'), h(async (req, res) => {
+  const b = z.object({ client_key: z.string().uuid(), qr: z.string().max(1024), lines: foodLines, reason: z.string().trim().min(2).max(300) }).parse(req.body);
+  const a = auth(req);
+  const r = await tx(async (c) => {
+    const ex = await one(c, `SELECT * FROM food_extra_requests WHERE client_key = $1 AND scanner_id = $2`, [b.client_key, a.userId]);
+    if (ex) return { row: ex, replayed: true };
+    const p = await useKitchenQr(c, b.qr, a.userId);
+    const row = await requestExtra(c, {
+      clientKey: b.client_key, driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null,
+      lines: b.lines.map((l) => ({ itemId: l.item_id, qty: l.qty })), reason: b.reason, actor: { ...actorOf(req), cardSerial: p.cardSerial },
+    });
+    return { row, replayed: false };
+  });
+  res.status(r.replayed ? 200 : 201).json(r.row);
+}));
+scannerRouter.get('/kitchen/extra-requests', requireStation('kitchen'), h(async (req, res) => {
+  res.json(await many(pool,
+    `SELECT r.id, r.status, r.reason, r.reject_reason, r.created_at, r.order_id, o.receipt_no, d.name AS driver_name,
+       (SELECT string_agg(COALESCE(i.name_ar, '—') || ' × ' || (l->>'qty'), '، ') FROM jsonb_array_elements(r.lines) l
+         LEFT JOIN catalog_items i ON i.id = (l->>'item_id')::uuid) AS lines_text
+     FROM food_extra_requests r JOIN users d ON d.id = r.driver_id LEFT JOIN orders o ON o.id = r.order_id
+     WHERE r.scanner_id = $1 AND r.created_at > now() - interval '24 hours' ORDER BY r.created_at DESC LIMIT 50`, [auth(req).userId]));
+}));
+
 /** Reprint: own paid sales only. */
 scannerRouter.get('/orders/:id/receipt', h(async (req, res) => {
   res.json(await tx((c) => orderReceipt(c, uuidParam(req), auth(req).userId)));
@@ -45,6 +105,7 @@ scannerRouter.get('/orders/:id/receipt', h(async (req, res) => {
 scannerRouter.get('/kitchen/sales', requireStation('kitchen'), h(async (req, res) => {
   res.json(await many(pool,
     `SELECT o.id, o.receipt_no, o.occurred_at, o.pay_asset, o.total, o.source, u.name AS driver_name,
+       (SELECT COALESCE(sum(i.extra_qty), 0)::int FROM order_items i WHERE i.order_id = o.id) AS extra_units,
        (SELECT string_agg(i.name_snapshot || ' × ' || i.qty, '، ' ORDER BY i.name_snapshot) FROM order_items i WHERE i.order_id = o.id) AS items
      FROM orders o JOIN users u ON u.id = o.driver_id WHERE o.scanner_id = $1 AND o.status = 'paid' ORDER BY o.occurred_at DESC LIMIT 100`, [auth(req).userId]));
 }));

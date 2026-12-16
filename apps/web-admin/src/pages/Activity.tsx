@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Coins, Footprints, Gift, Medal, Package, Receipt, Trophy, Users, UsersRound, X } from 'lucide-react';
+import { Coins, Footprints, Gift, Medal, Package, Receipt, Trophy, Users, UsersRound, X, UtensilsCrossed } from 'lucide-react';
 import {
   Badge, Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, fmtNum, fmtPoints, ic, MEMBER_TYPE_AR, MEMBER_TYPES, outcomeText,
   PageHead, Spinner, statusText, useLive, useLoad,
@@ -244,7 +244,7 @@ function Sales({ p, lists }: { p: P; lists: Lists }) {
   const per = periodOf(p);
   const status = p.get('status', 'paid');
   const f = { ...per, status: status === 'all' ? undefined : status, pay_asset: p.get('asset'), item_id: p.get('item'), category: p.get('category'),
-    station: p.get('station'), scanner_id: p.get('cashier'), q: p.get('q') };
+    station: p.get('station'), scanner_id: p.get('cashier'), q: p.get('q'), food: p.get('food') };
   const q = query(f);
   const limit = p.get('limit', '100');
   const sum = useLoad(() => api.get(`/v1/admin/reports/sales?${q}`), [q]);
@@ -264,7 +264,8 @@ function Sales({ p, lists }: { p: P; lists: Lists }) {
           </Field>
           <Select p={p} k="item" label="الصنف" options={lists.items} all="كل الأصناف" />
           <Select p={p} k="category" label="القسم" options={lists.categories} all="كل الأقسام" />
-          <Select p={p} k="asset" label="الدفع" options={[['POINTS', 'بالنقاط'], ['EGP', 'بالرصيد النقدي']]} />
+          <Select p={p} k="asset" label="الدفع" options={[['FOOD', 'من وجبة الزيارة'], ['POINTS', 'بالنقاط'], ['EGP', 'بالرصيد النقدي']]} />
+          <Select p={p} k="food" label="الوجبات" options={[['meal', 'من الوجبة فقط'], ['extra', 'فيها زيادة']]} />
           <Select p={p} k="station" label="المكان" options={[['gate', 'كاشير البوابة'], ['kitchen', 'المطبخ والكافيه']]} />
           <Select p={p} k="cashier" label="الكاشير" options={lists.cashiers} />
           <SearchField p={p} label="بحث بالاسم أو اللوحة أو رقم الإيصال" />
@@ -273,7 +274,8 @@ function Sales({ p, lists }: { p: P; lists: Lists }) {
       {s && (
         <div className="stats" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(46%, 250px), 1fr))' }}>
           <Kpi icon={<Receipt {...ic} />} v={fmtNum(s.orders)} k={p.get('item') || p.get('category') ? 'فواتير فيها هذا الاختيار' : 'عدد الفواتير'} />
-          <Kpi icon={<Package {...ic} />} v={fmtNum(lines.qty)} k="عدد القطع المباعة" />
+          <Kpi icon={<Package {...ic} />} v={fmtNum(lines.qty)} k="عدد القطع (بيع وصرف)" />
+          <Kpi icon={<UtensilsCrossed {...ic} />} v={fmtNum(Number(s.food_units))} k={`صُرفت من الوجبات · منها ${fmtNum(Number(s.food_extra))} زيادة`} onClick={() => p.set({ asset: 'FOOD' })} on={p.get('asset') === 'FOOD'} />
           <Kpi icon={<Gift {...ic} />} v={fmtPoints(lines.points)} k="قيمتها بالنقاط" />
           <Kpi icon={<Coins {...ic} />} v={fmtMoney(lines.cash)} k="قيمتها من الرصيد النقدي" />
         </div>
@@ -284,15 +286,30 @@ function Sales({ p, lists }: { p: P; lists: Lists }) {
           <p className="muted small" style={{ marginTop: 0 }}>كم قطعة بيعت من كل صنف في الفترة المختارة. اضغط على الصنف لعرض فواتيره فقط.</p>
           {!s.items.length ? <Empty>لا توجد مبيعات بهذه الفلاتر</Empty> : (
             <div className="table-wrap"><table>
-              <thead><tr><th>الصنف</th><th>القسم</th><th className="num">الكمية</th><th className="num">عدد الفواتير</th><th className="num">بالنقاط</th><th className="num">بالنقدي</th></tr></thead>
+              <thead><tr><th>الصنف</th><th>القسم</th><th className="num">الكمية</th><th className="num">عدد الفواتير</th><th className="num">صُرف من الوجبات</th><th className="num">منها زيادة</th><th className="num">بالنقاط</th><th className="num">بالنقدي</th></tr></thead>
               <tbody>{s.items.map((i: any) => (
                 <tr key={i.item_id} style={{ cursor: 'pointer' }} onClick={() => p.set({ item: p.get('item') === i.item_id ? undefined : i.item_id })}>
                   <td><b>{i.name}</b></td><td>{i.category ?? '—'}</td><td className="num"><b>{fmtNum(i.qty)}</b></td><td className="num">{fmtNum(i.orders)}</td>
+                  <td className="num">{i.food_units ? fmtNum(i.food_units) : '—'}</td><td className="num">{i.food_extra ? fmtNum(i.food_extra) : '—'}</td>
                   <td className="num">{i.points ? fmtNum(i.points) : '—'}</td><td className="num">{i.cash_minor ? fmtMoney(i.cash_minor) : '—'}</td>
                 </tr>
               ))}</tbody>
             </table></div>
           )}
+        </div>
+      )}
+      {s?.extras?.length > 0 && (
+        <div className="card">
+          <h2>الزيادة لكل كاشير مطبخ</h2>
+          <p className="muted small" style={{ marginTop: 0 }}>ما صرفه كل كاشير فوق وجبة الزيارة في الفترة المختارة (داخل حدوده أو بموافقتك).</p>
+          <div className="table-wrap"><table>
+            <thead><tr><th>الكاشير</th><th className="num">أصناف زيادة</th><th className="num">عدد الفواتير</th></tr></thead>
+            <tbody>{s.extras.map((x: any) => (
+              <tr key={x.scanner_id} style={{ cursor: 'pointer' }} onClick={() => p.set({ cashier: x.scanner_id, food: 'extra' })}>
+                <td><b>{x.scanner_name}</b></td><td className="num"><b>{fmtNum(x.units)}</b></td><td className="num">{fmtNum(x.orders)}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
         </div>
       )}
       <div className="card">
@@ -306,7 +323,7 @@ function Sales({ p, lists }: { p: P; lists: Lists }) {
                 <tr key={o.id}>
                   <td>{fmtDateTime(o.occurred_at)}</td><td><Link to={`/drivers/${o.driver_id}`}>{o.driver_name}</Link></td>
                   <td>{o.scanner_name}<div className="muted small">{o.station === 'kitchen' ? 'المطبخ' : 'البوابة'}</div></td>
-                  <td>{o.items}</td><td className="num">{fmtAsset(o.total, o.pay_asset)}</td><td>{o.receipt_no ?? '—'}</td><td><Badge status={o.status} /></td>
+                  <td>{o.items}{o.extra_units ? <div className="small" style={{ color: 'var(--warn)' }}>منها {fmtNum(o.extra_units)} زيادة</div> : null}</td><td className="num">{fmtAsset(o.total, o.pay_asset)}</td><td>{o.receipt_no ?? '—'}</td><td><Badge status={o.status} /></td>
                 </tr>
               ))}</tbody>
             </table></div>

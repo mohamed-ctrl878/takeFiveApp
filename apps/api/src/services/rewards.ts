@@ -3,6 +3,7 @@ import { one, type Db } from '../db.js';
 import { balances, lockDriverWallets, post } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
+import { allowanceFor, foodText, grantFood, type FoodGrant } from './food.js';
 import { tripRate } from './reward-table.js';
 import { getRest } from './settings.js';
 
@@ -31,16 +32,18 @@ export interface GrantResult {
   visit_id: string;
   txn_id: string | null;
   granted: { points: number; cash_minor: number };
+  /** Food units this visit added to the food wallet. */
+  food: FoodGrant[];
   driver_balance: { points: number; cash_minor: number };
   replayed: boolean;
   realtime: RealtimeEvent[];
 }
 
 async function existingVisit(c: Db, clientEventId: string): Promise<GrantResult | undefined> {
-  const v = await one(c, `SELECT id, txn_id, points, cash_minor, driver_id FROM visits WHERE client_event_id = $1`, [clientEventId]);
+  const v = await one(c, `SELECT id, txn_id, points, cash_minor, driver_id, food FROM visits WHERE client_event_id = $1`, [clientEventId]);
   if (!v) return undefined;
   return {
-    visit_id: v.id, txn_id: v.txn_id, granted: { points: v.points, cash_minor: v.cash_minor },
+    visit_id: v.id, txn_id: v.txn_id, granted: { points: v.points, cash_minor: v.cash_minor }, food: v.food ?? [],
     driver_balance: await balances(c, v.driver_id), replayed: true, realtime: [],
   };
 }
@@ -89,13 +92,15 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     { override: input.override, overrideMaxPct: settings.rewardOverrideMaxPct },
   );
   const rewarding = amounts.points > 0 || amounts.cashMinor > 0;
+  // Food comes with any rewarded arrival (not with a visit recorded without a reward).
+  const food = vc && input.outcome !== 'NONE' ? await allowanceFor(c, vc.id) : [];
   const meta: Record<string, unknown> = { source: input.source, ...(input.extraMeta ?? {}) };
 
-  if (rewarding && !input.skipChecks) {
+  if ((rewarding || food.length) && !input.skipChecks) {
     // BR-5 cooldown, around occurred_at (offline events may arrive out of order).
     const conflict = await one(c,
       `SELECT id, occurred_at FROM visits
-       WHERE driver_id = $1 AND txn_id IS NOT NULL
+       WHERE driver_id = $1 AND (txn_id IS NOT NULL OR food_units > 0)
          AND occurred_at > $2::timestamptz - make_interval(mins => $3)
          AND occurred_at < $2::timestamptz + make_interval(mins => $3)
        ORDER BY occurred_at LIMIT 1`, [input.driverId, input.occurredAt, settings.cooldownMinutes]);
@@ -149,18 +154,24 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     });
     txnId = r.txnId;
     await c.query(`UPDATE visits SET txn_id = $2 WHERE id = $1`, [visit.id, txnId]);
-    const body = amounts.cashMinor > 0
-      ? `${amounts.points} نقطة + ${(amounts.cashMinor / 100).toFixed(2)} ج.م`
-      : `${amounts.points} نقطة`;
-    await notifyUser(c, input.driverId, 'reward', 'تمت إضافة مكافأة', body, { visit_id: visit.id, ...amounts });
+  }
+  if (food.length) await grantFood(c, { driverId: input.driverId, visitId: visit.id, occurredAt: input.occurredAt, grants: food, actor: input.actor, deviceId: input.deviceId });
+  if (rewarding || food.length) {
+    const parts = [
+      ...(amounts.points > 0 ? [`${amounts.points} نقطة`] : []),
+      ...(amounts.cashMinor > 0 ? [`${(amounts.cashMinor / 100).toFixed(2)} ج.م`] : []),
+      ...(food.length ? [`وجبة: ${foodText(food)}`] : []),
+    ];
+    await notifyUser(c, input.driverId, 'reward', 'تمت إضافة مكافأة', parts.join(' + '), { visit_id: visit.id, ...amounts });
   }
   await audit(c, input.actor, 'visit.record', 'visit', visit.id, {
     driver_id: input.driverId, outcome: input.outcome, points: amounts.points, cash_minor: amounts.cashMinor, source: input.source,
+    ...(food.length ? { food: food.map((f) => ({ kind: f.name_ar, qty: f.qty })) } : {}),
     skip_checks: input.skipChecks ?? false,
   });
   const bal = await balances(c, input.driverId);
   return {
-    visit_id: visit.id, txn_id: txnId, granted: { points: amounts.points, cash_minor: amounts.cashMinor },
+    visit_id: visit.id, txn_id: txnId, granted: { points: amounts.points, cash_minor: amounts.cashMinor }, food,
     driver_balance: bal, replayed: false,
     realtime: rewarding ? [{ userId: input.driverId, event: 'wallet.updated', data: { balance: bal, reason: 'reward' } }] : [],
   };

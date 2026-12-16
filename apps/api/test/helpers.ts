@@ -14,7 +14,7 @@ export const api = () => request(app);
 export const owner = new pg.Pool({ connectionString: process.env.DATABASE_OWNER_URL, max: 3 });
 
 const TABLES = [
-  'qr_nonce_uses', 'flagged_events', 'order_items', 'orders', 'withdrawals', 'grant_requests', 'visits', 'ledger_entries', 'ledger_transactions',
+  'food_entries', 'food_extra_requests', 'food_lots', 'vehicle_food_allowances', 'food_kinds', 'qr_nonce_uses', 'flagged_events', 'order_items', 'orders', 'withdrawals', 'grant_requests', 'visits', 'ledger_entries', 'ledger_transactions',
   'wallets', 'driver_profiles', 'driver_devices', 'staff_device_bindings', 'scanner_devices', 'refresh_tokens', 'otp_codes',
   'notifications', 'push_subscriptions', 'anomaly_alerts', 'audit_logs', 'outbox_events', 'user_status_events', 'rules_versions',
   'catalog_items', 'vehicle_nationality_rates', 'nationalities', 'vehicle_classes', 'users', 'daily_summary', 'reconciliation_runs',
@@ -28,14 +28,15 @@ export async function resetDb(settings: Record<string, unknown> = {}) {
     ('system','WRITE_OFFS_POINTS','POINTS'),('system','WRITE_OFFS_EGP','EGP')`);
   await owner.query(`INSERT INTO vehicle_classes (code, name_ar, reward_points, reward_cash_minor, member_type) VALUES
     ('PHOTOGRAPHER','مصور',0,0,'photographer'),('SECURITY','أمن',0,0,'security'),('TRIP_LEADER','قائد رحلة',0,0,'trip_leader')`);
-  await owner.query(`UPDATE rest_settings SET settings = $1, name = 'استراحة الاختبار'`, [JSON.stringify(settings)]);
+  // Tests written before the food wallet buy with points: keep that on unless a test says otherwise.
+  await owner.query(`UPDATE rest_settings SET settings = $1, name = 'استراحة الاختبار'`, [JSON.stringify({ pointsSpendingEnabled: true, ...settings })]);
   clearLedgerCaches();
   otpIpLimiter.reset();
   loginLimiter.reset();
 }
 
 export async function setSettings(settings: Record<string, unknown>) {
-  await owner.query(`UPDATE rest_settings SET settings = $1`, [JSON.stringify(settings)]);
+  await owner.query(`UPDATE rest_settings SET settings = $1`, [JSON.stringify({ pointsSpendingEnabled: true, ...settings })]);
 }
 
 export const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
@@ -132,3 +133,22 @@ export async function otp(phone: string, purpose: 'withdrawal' | 'device' | 'log
 
 export const uuid = () => randomUUID();
 export { pool, sha256 };
+
+let companionSeq = 0;
+/** An approved companion (security, photographer, trip leader) with a phone key, like makeDriver. */
+export async function makeCompanion(adminToken: string, memberType: 'security' | 'photographer' | 'trip_leader') {
+  const phone = `+20127${String(Date.now()).slice(-5)}${String(++companionSeq).padStart(3, '0')}`;
+  const o = await api().post('/v1/auth/otp/request').send({ phone });
+  const v = await api().post('/v1/auth/otp/verify').send({ phone, code: o.body.dev_code });
+  const token = v.body.access_token as string, id = v.body.user.id as string;
+  const u = await api().post('/v1/driver/uploads/id-card').set(bearer(token)).send({ content_type: 'image/jpeg' });
+  await api().put(u.body.upload_url).set('Content-Type', 'image/jpeg').send(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
+  const reg = await api().post('/v1/driver/register').set(bearer(token)).send({ member_type: memberType, name: 'مرافق', id_image_key: u.body.key });
+  if (reg.status !== 201) throw new Error(JSON.stringify(reg.body));
+  const keys = await generateDeviceKeyPair();
+  const kid = `kc${randomToken(8)}`;
+  await api().post('/v1/driver/devices').set(bearer(token)).send({ kid, public_jwk: keys.publicJwk });
+  const a = await api().post(`/v1/admin/drivers/${id}/approve`).set(bearer(adminToken)).send({});
+  if (a.status !== 200) throw new Error(JSON.stringify(a.body));
+  return { id, token, phone, kid, qr: (atSec = Date.now() / 1000) => createQr(keys.privateKey, { memberId: id, kid, nowSec: atSec }) };
+}

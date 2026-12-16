@@ -251,6 +251,20 @@ export async function useDriverQr(c: Db, qr: string, a: { scannerId: string; pur
   return fromQr(p);
 }
 
+/**
+ * Kitchen food counter: the cashier who scanned may hand out several times with the same code for QR_FINISH_SEC
+ * (a meal, then an extra, then a request). Nothing is double-spent: the food lots are locked and every hand-out
+ * is idempotent on its own client_event_id. Any other cashier gets QR_REPLAYED.
+ */
+export async function useKitchenQr(c: Db, qr: string, scannerId: string): Promise<Scanned> {
+  if (isCardCode(qr)) return fromCard(c, qr);
+  const { payload } = parseQr(qr);
+  const mine = await one(c, `SELECT 1 FROM qr_scans WHERE driver_id::text = $1 AND nonce = $2 AND scanner_id = $3`, [payload.mid, payload.n, scannerId]);
+  const p = await verifyNow(c, qr, mine ? QR_FINISH_SEC : 0);
+  if (!mine && !(await markScanned(c, p, scannerId))) throw new DomainError('QR_REPLAYED', 'This QR was already scanned');
+  return fromQr(p);
+}
+
 /** Records (driver, nonce, purpose); throws QR_REPLAYED if already used. */
 export async function consumeNonce(c: Db, p: QrPayload, purpose: 'REWARD' | 'PURCHASE' | 'WITHDRAW', clientEventId: string) {
   const r = await c.query(
@@ -272,7 +286,7 @@ export async function driverCard(c: Db, driverId: string) {
      WHERE u.id = $1`, [driverId]);
   if (!d) throw new DomainError('NOT_FOUND', 'Driver not found');
   const last = await one(c,
-    `SELECT occurred_at FROM visits WHERE driver_id = $1 AND txn_id IS NOT NULL ORDER BY occurred_at DESC LIMIT 1`, [driverId]);
+    `SELECT occurred_at FROM visits WHERE driver_id = $1 AND (txn_id IS NOT NULL OR food_units > 0) ORDER BY occurred_at DESC LIMIT 1`, [driverId]);
   const bal = await many(c, `SELECT code, balance FROM wallets WHERE user_id = $1`, [driverId]);
   const nextEligible = last ? new Date(new Date(last.occurred_at).getTime() + settings.cooldownMinutes * 60_000) : null;
   return {

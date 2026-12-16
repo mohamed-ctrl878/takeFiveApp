@@ -3,7 +3,7 @@ import type { Asset } from '@tf/domain';
 import { ArrowRight, Hourglass, Minus, Plus, ShoppingCart, Smartphone } from 'lucide-react';
 import { ErrorBox, fmtAsset, ic, isCompanion, Notice, playSound, useInterval, useRealtime, uuidv7 } from '@tf/web-common';
 import { createOrder, offlinePurchase, type DriverCard } from '../lib/actions';
-import { db, type CachedItem } from '../lib/db';
+import { db, getSnapshot, type CachedItem } from '../lib/db';
 import { api } from '../lib/session';
 
 /** FR-10: build an order; online it waits for the driver's confirmation, offline it is capped and queued. */
@@ -17,7 +17,10 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
   const [secs, setSecs] = useState(0);
   const cardSale = useRef(uuidv7()); // a printed card pays at once, so a retry after a lost answer must be the same sale
 
+  const [pointsOn, setPointsOn] = useState(true);
   useEffect(() => { void db.catalog.toArray().then((x) => setItems(x.filter((i) => i.active))); }, []);
+  // Points can be turned off by the administration: they still add up, but nothing is bought with them.
+  useEffect(() => { void getSnapshot().then((x) => { const on = !!x?.settings.pointsSpendingEnabled; setPointsOn(on); if (!on) setAsset('EGP'); }); }, []);
   const price = (i: CachedItem) => (asset === 'POINTS' ? i.price_points : i.price_cash_minor);
   const lines = Object.entries(cart).filter(([, q]) => q > 0).map(([itemId, qty]) => ({ itemId, qty }));
   const total = useMemo(() => lines.reduce((a, l) => a + (price(items.find((i) => i.id === l.itemId)!) ?? 0) * l.qty, 0), [cart, asset, items]);
@@ -76,11 +79,12 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
       <div className="card">
         <div className="card-head">
           <h2><ShoppingCart {...ic} />بيع لـ {card.name}</h2>
-          {!isCompanion(card.member_type) && <div className="seg">
+          {!isCompanion(card.member_type) && pointsOn && <div className="seg">
             <button className={asset === 'POINTS' ? 'on' : ''} onClick={() => { setAsset('POINTS'); setCart({}); }}>نقاط</button>
             <button className={asset === 'EGP' ? 'on' : ''} onClick={() => { setAsset('EGP'); setCart({}); }}>نقدي</button>
           </div>}
         </div>
+        {!pointsOn && <p className="muted small" style={{ marginTop: 0 }}>الشراء بالنقاط متوقف حالياً بقرار الإدارة.</p>}
         <p className="muted small" style={{ marginTop: 0 }}>الرصيد{card.offline ? ' (آخر معروف)' : ''}: <b>{fmtAsset(balance, asset)}</b></p>
         <div>
           {items.map((i) => {

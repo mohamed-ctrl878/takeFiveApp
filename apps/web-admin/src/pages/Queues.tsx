@@ -149,6 +149,50 @@ export function GrantRequests() {
   );
 }
 
+/** Kitchen asked for food above the limits. Approval hands it out at once, in the cashier's name, and tells the cashier. */
+export function FoodRequests() {
+  const [status, setStatus] = useState('pending');
+  const list = useLoad(() => api.get(`/v1/admin/food-requests${status !== 'all' ? `?status=${status}` : ''}`), [status]);
+  useLive(api.live, ['food_requests'], list.reload);
+  const approve = async (g: any) => { await api.post(`/v1/admin/food-requests/${g.id}/approve`, {}); toast('تمت الموافقة وصُرف الطلب'); await list.reload(); };
+  const reject = async (g: any) => {
+    const reason = await askText(`رفض طلب ${g.cashier_name} لـ ${g.driver_name}`, { label: 'سبب الرفض', minLength: 2 });
+    if (!reason) return;
+    await api.post(`/v1/admin/food-requests/${g.id}/reject`, { reason }); toast('تم رفض الطلب'); await list.reload();
+  };
+  return (
+    <div>
+      <PageHead title="طلبات الطعام الإضافية" sub="ما طلب كاشير المطبخ صرفه فوق وجبة الزيارة والحد المسموح له. الموافقة تصرفه فوراً ويصل للكاشير تنبيه" />
+      <div className="toolbar">
+        <Field label="الحالة"><select value={status} onChange={(e) => setStatus(e.target.value)}>
+          {['pending', 'approved', 'rejected', 'expired', 'all'].map((s) => <option key={s} value={s}>{s === 'all' ? 'الكل' : statusText(s)}</option>)}
+        </select></Field>
+      </div>
+      <ErrorBox error={list.error} />
+      {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty /> : (
+        <div className="table-wrap"><table>
+          <thead><tr><th>الكاشير</th><th>إلى</th><th>المطلوب</th><th>الباقي من وجبته</th><th>السبب</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
+          <tbody>{list.data.map((g: any) => (
+            <tr key={g.id}>
+              <td><b>{g.cashier_name}</b></td>
+              <td><Link to={`/drivers/${g.driver_id}`}>{g.driver_name}</Link></td>
+              <td><b>{g.lines_text}</b></td>
+              <td className="small">{g.balance_text || 'لا شيء'}</td>
+              <td>{g.reason}</td>
+              <td><Badge status={g.status} />{g.decided_by_name && <div className="muted small">{g.decided_by_name}{g.reject_reason ? `: ${g.reject_reason}` : ''}</div>}</td>
+              <td>{fmtDateTime(g.created_at)}</td>
+              <td>{g.status === 'pending' && <div className="row" style={{ flexWrap: 'nowrap' }}>
+                <ActionButton className="btn small" confirm={`صرف ${g.lines_text} لـ ${g.driver_name}؟`} confirmBody={`طلبها ${g.cashier_name}. السبب: ${g.reason}`} onClick={() => approve(g)}>موافقة</ActionButton>
+                <ActionButton className="btn small danger" onClick={() => reject(g)}>رفض</ActionButton>
+              </div>}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </div>
+  );
+}
+
 /** Doc 06 §7: offline events that failed server re-validation. */
 export function Flagged() {
   const [status, setStatus] = useState('open');

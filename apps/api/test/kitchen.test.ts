@@ -27,7 +27,7 @@ describe('kitchen cashier', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(r.body).toMatchObject({ receipt_no: 1001, rest_name: 'استراحة الاختبار', cashier_name: 'كاشير المطبخ', total: 60, pay_asset: 'POINTS', balance_after: 40 });
     expect(r.body.items).toEqual([
-      { name_snapshot: 'شاي', qty: 2, unit_price: 10, line_total: 20 }, { name_snapshot: 'وجبة', qty: 1, unit_price: 40, line_total: 40 }]);
+      { name_snapshot: 'شاي', qty: 2, unit_price: 10, line_total: 20, extra_qty: 0 }, { name_snapshot: 'وجبة', qty: 1, unit_price: 40, line_total: 40, extra_qty: 0 }]);
     expect(await points(w)).toBe(40);
 
     const again = await api().get(`/v1/scanner/orders/${r.body.order_id}/receipt`).set(bearer(w.cook.token));

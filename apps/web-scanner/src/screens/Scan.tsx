@@ -49,7 +49,7 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
       }
       const r = await reward(card, outcome, trip, evidenceKey);
       const what = outcome === 'NONE' ? 'تم تسجيل الزيارة بدون مكافأة'
-        : `تم منح ${fmtPoints(r.granted.points)}${r.granted.cash_minor ? ` + ${fmtMoney(r.granted.cash_minor)}` : ''}`;
+        : `تم منح ${fmtPoints(r.granted.points)}${r.granted.cash_minor ? ` + ${fmtMoney(r.granted.cash_minor)}` : ''}${r.food?.length ? ` + وجبة: ${r.food.map((f) => `${f.name_ar} ${f.qty}`).join('، ')}` : ''}`;
       setResult({ kind: r.queued ? 'queued' : 'ok', text: r.queued ? `${what} (محفوظة، ستُرفع عند عودة الإنترنت)` : what });
       setCard(null); setPhoto(null);
     } catch (e) { setError(e); } finally { setBusy(false); }

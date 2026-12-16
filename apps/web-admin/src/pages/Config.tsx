@@ -1,24 +1,73 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  CheckCircle2, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users,
+  CheckCircle2, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users, UtensilsCrossed,
 } from 'lucide-react';
 import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
 import { api, isOwner } from '../lib';
 
 const pounds = (minor: number | null | undefined) => (minor == null ? '' : String(minor / 100));
 
+interface FoodKind { id: string; code: string; name_ar: string; sort: number; extra_max: number; active: boolean }
+
+/** Food kinds of the visit meal. extra_max: what a kitchen cashier may add per person per visit without asking. */
+function FoodKinds({ kinds, onSaved }: { kinds: FoodKind[]; onSaved: () => Promise<unknown> }) {
+  const empty = { id: '', code: '', name_ar: '', extra_max: '1', sort: '0', active: true };
+  const [f, setF] = useState(empty);
+  const [error, setError] = useState<unknown>();
+  const save = async () => {
+    setError(undefined);
+    const body = { code: f.code, name_ar: f.name_ar, extra_max: Number(f.extra_max), sort: Number(f.sort || 0), active: f.active };
+    try {
+      if (f.id) await api.patch(`/v1/admin/food/kinds/${f.id}`, body); else await api.post('/v1/admin/food/kinds', body);
+      toast(f.id ? 'تم حفظ البند' : 'تمت إضافة البند'); setF(empty); await onSaved();
+    } catch (e) { setError(e); }
+  };
+  return (
+    <div className="card">
+      <div className="card-head"><h2><UtensilsCrossed {...ic} />بنود الوجبة</h2><span className="chip">رصيد طعام</span></div>
+      <p className="muted small">البنود التي تُعطى مع كل زيارة (الكميات من «المركبات والجنسيات»). اربط كل صنف ببنده من جدول الأصناف بالأسفل، مثل: شاي وقهوة ← مشروب ساخن.
+        «الزيادة المسموحة» هي ما يعطيه كاشير المطبخ فوق الوجبة لكل شخص في الزيارة بدون موافقتك، وما فوقها يصلك كطلب.</p>
+      <div className="toolbar">
+        <Field label="الرمز"><input className="ltr" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} placeholder="SANDWICH" /></Field>
+        <Field label="البند"><input value={f.name_ar} onChange={(e) => setF({ ...f, name_ar: e.target.value })} placeholder="ساندويتش" /></Field>
+        <Field label="الزيادة المسموحة"><input inputMode="numeric" style={{ width: 90 }} value={f.extra_max} onChange={(e) => setF({ ...f, extra_max: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
+        <Field label="الترتيب"><input inputMode="numeric" style={{ width: 70 }} value={f.sort} onChange={(e) => setF({ ...f, sort: e.target.value.replace(/\D/g, '').slice(0, 3) })} /></Field>
+        <label className="check"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> مفعّل</label>
+        <ActionButton disabled={!f.code || !f.name_ar || f.extra_max === ''} onClick={save}>{f.id ? 'حفظ' : 'إضافة بند'}</ActionButton>
+        {f.id && <button className="btn ghost" onClick={() => setF(empty)}>إلغاء</button>}
+      </div>
+      <ErrorBox error={error} />
+      {kinds.length > 0 && (
+        <div className="table-wrap"><table>
+          <thead><tr><th>البند</th><th className="num">الزيادة المسموحة</th><th>الحالة</th><th /></tr></thead>
+          <tbody>{kinds.map((k) => (
+            <tr key={k.id} style={{ opacity: k.active ? 1 : 0.5 }}>
+              <td>{k.name_ar} <span className="muted small ltr">{k.code}</span></td><td className="num">{k.extra_max}</td>
+              <td><span className={`badge ${k.active ? 's-active' : 's-suspended'}`}>{k.active ? 'مفعّل' : 'موقوف'}</span></td>
+              <td><button className="btn small ghost" onClick={() => setF({ id: k.id, code: k.code, name_ar: k.name_ar, extra_max: String(k.extra_max), sort: String(k.sort), active: k.active })}><Pencil {...ic} />تعديل</button></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </div>
+  );
+}
+
 // ───────── Catalog (FR-12, BR-6) ─────────
 export function Catalog() {
   const list = useLoad(() => api.get('/v1/admin/catalog-items'));
-  useLive(api.live, ['config'], list.reload);
-  const empty = { id: '', name_ar: '', category: 'مشروبات', price_points: '', price_cash: '', active: true };
+  const food = useLoad(() => api.get<{ kinds: FoodKind[] }>('/v1/admin/food'));
+  useLive(api.live, ['config'], () => Promise.all([list.reload(), food.reload()]));
+  const kinds = food.data?.kinds ?? [];
+  const kindName = (id: string | null) => kinds.find((k) => k.id === id)?.name_ar;
+  const empty = { id: '', name_ar: '', category: 'مشروبات', price_points: '', price_cash: '', active: true, food_kind_id: '' };
   const [f, setF] = useState(empty);
   const [error, setError] = useState<unknown>();
   const save = async () => {
     setError(undefined);
     const body = {
-      name_ar: f.name_ar, category: f.category, active: f.active,
+      name_ar: f.name_ar, category: f.category, active: f.active, food_kind_id: f.food_kind_id || null,
       price_points: f.price_points ? Number(f.price_points) : null, price_cash_minor: f.price_cash ? toMinor(f.price_cash) : null,
     };
     try {
@@ -28,7 +77,8 @@ export function Catalog() {
   };
   return (
     <div className="stack">
-      <PageHead title="الأصناف والأسعار" sub="ما يمكن للسائق شراؤه بالنقاط أو بالرصيد النقدي" />
+      <PageHead title="الأصناف والأسعار" sub="ما يُصرف من وجبة الزيارة، وما يمكن شراؤه بالنقاط أو بالرصيد النقدي" />
+      <FoodKinds kinds={kinds} onSaved={food.reload} />
       <div className="card">
         <div className="card-head"><h2>{f.id ? <><Pencil {...ic} />تعديل صنف</> : <><Plus {...ic} />صنف جديد</>}</h2></div>
         <p className="muted small">الصنف الذي ليس له سعر بالنقاط لا يمكن دفعه بالنقاط (مثل السجائر).</p>
@@ -37,6 +87,9 @@ export function Catalog() {
           <Field label="القسم"><input value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} /></Field>
           <Field label="السعر بالنقاط"><input inputMode="numeric" value={f.price_points} onChange={(e) => setF({ ...f, price_points: e.target.value })} /></Field>
           <Field label="السعر نقداً (ج.م)"><input inputMode="decimal" value={f.price_cash} onChange={(e) => setF({ ...f, price_cash: e.target.value })} /></Field>
+          <Field label="يُصرف من بند"><select value={f.food_kind_id} onChange={(e) => setF({ ...f, food_kind_id: e.target.value })}>
+            <option value="">لا يُصرف من الوجبة</option>{kinds.filter((k) => k.active || k.id === f.food_kind_id).map((k) => <option key={k.id} value={k.id}>{k.name_ar}</option>)}
+          </select></Field>
           <label className="check"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> متاح للبيع</label>
           <ActionButton disabled={!f.name_ar || (!f.price_points && !f.price_cash)} onClick={save}>{f.id ? 'حفظ' : 'إضافة'}</ActionButton>
           {f.id && <button className="btn ghost" onClick={() => setF(empty)}>إلغاء</button>}
@@ -45,12 +98,12 @@ export function Catalog() {
       </div>
       {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty icon={<Package {...ic} />}>لا توجد أصناف</Empty> : (
         <div className="table-wrap"><table>
-          <thead><tr><th>الصنف</th><th>القسم</th><th className="num">نقاط</th><th className="num">نقدي</th><th>الحالة</th><th /></tr></thead>
+          <thead><tr><th>الصنف</th><th>القسم</th><th>من الوجبة</th><th className="num">نقاط</th><th className="num">نقدي</th><th>الحالة</th><th /></tr></thead>
           <tbody>{list.data.map((i: any) => (
             <tr key={i.id} style={{ opacity: i.active ? 1 : 0.5 }}>
-              <td>{i.name_ar}</td><td>{i.category}</td><td className="num">{i.price_points ?? '—'}</td><td className="num">{i.price_cash_minor ? fmtMoney(i.price_cash_minor) : '—'}</td>
+              <td>{i.name_ar}</td><td>{i.category}</td><td>{kindName(i.food_kind_id) ?? '—'}</td><td className="num">{i.price_points ?? '—'}</td><td className="num">{i.price_cash_minor ? fmtMoney(i.price_cash_minor) : '—'}</td>
               <td><span className={`badge ${i.active ? 's-active' : 's-suspended'}`}>{i.active ? 'متاح' : 'موقوف'}</span></td>
-              <td><button className="btn small ghost" onClick={() => { setF({ id: i.id, name_ar: i.name_ar, category: i.category, price_points: i.price_points ? String(i.price_points) : '', price_cash: pounds(i.price_cash_minor), active: i.active }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil {...ic} />تعديل</button></td>
+              <td><button className="btn small ghost" onClick={() => { setF({ id: i.id, name_ar: i.name_ar, category: i.category, price_points: i.price_points ? String(i.price_points) : '', price_cash: pounds(i.price_cash_minor), active: i.active, food_kind_id: i.food_kind_id ?? '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil {...ic} />تعديل</button></td>
             </tr>
           ))}</tbody>
         </table></div>
@@ -198,6 +251,8 @@ export const FIELDS: Num[] = [
   { key: 'newDestinationCooldownHours', label: 'فترة الأمان لوجهة سحب جديدة', unit: 'h' },
   { key: 'orderConfirmTimeoutSec', label: 'مهلة تأكيد السائق للطلب', unit: 'sec' },
   { key: 'qrWindowSec', label: 'صلاحية رمز QR إذا لم يُمسح', unit: 'sec60' },
+  { key: 'foodValidHours', label: 'صلاحية وجبة الزيارة', unit: 'h' },
+  { key: 'kitchenDailyExtraCap', label: 'أقصى زيادة طعام يومياً لكل كاشير مطبخ', unit: 'count' },
   { key: 'maxOfflineHours', label: 'أقصى مدة عمل بدون إنترنت', unit: 'h', offline: true },
   { key: 'maxGrantsPerDevice', label: 'أقصى مكافآت بدون إنترنت لكل جهاز', unit: 'count', offline: true },
   { key: 'maxCashPerDeviceMinor', label: 'أقصى نقدي بدون إنترنت لكل جهاز', unit: 'money', offline: true },
@@ -209,7 +264,7 @@ export const UNIT: Record<string, string> = { min: 'دقيقة', sec: 'ثاني�
 export function Settings() {
   const r = useLoad(() => api.get('/v1/admin/settings'));
   const [form, setForm] = useState<Record<string, string>>({});
-  const [flags, setFlags] = useState({ requirePlatePhotoForCash: false, cashPurchasesEnabled: false });
+  const [flags, setFlags] = useState({ requirePlatePhotoForCash: false, cashPurchasesEnabled: false, pointsSpendingEnabled: false });
   const [name, setName] = useState('');
   const [error, setError] = useState<unknown>();
   const owner = isOwner();
@@ -222,12 +277,12 @@ export function Settings() {
       const v = f.offline ? s.offline[f.key] : s[f.key];
       return [f.key, String(f.unit === 'money' ? v / 100 : f.unit === 'sec60' ? Math.round(v / 60) : v)];
     })));
-    setFlags({ requirePlatePhotoForCash: s.requirePlatePhotoForCash, cashPurchasesEnabled: s.offline.cashPurchasesEnabled });
+    setFlags({ requirePlatePhotoForCash: s.requirePlatePhotoForCash, cashPurchasesEnabled: s.offline.cashPurchasesEnabled, pointsSpendingEnabled: s.pointsSpendingEnabled });
   }, [r.data]);
 
   const save = async () => {
     setError(undefined);
-    const settings: any = { requirePlatePhotoForCash: flags.requirePlatePhotoForCash, offline: { cashPurchasesEnabled: flags.cashPurchasesEnabled } };
+    const settings: any = { requirePlatePhotoForCash: flags.requirePlatePhotoForCash, pointsSpendingEnabled: flags.pointsSpendingEnabled, offline: { cashPurchasesEnabled: flags.cashPurchasesEnabled } };
     for (const f of FIELDS) {
       const v = f.unit === 'money' ? toMinor(form[f.key] ?? '0') : Math.round(Number(form[f.key]) * (f.unit === 'sec60' ? 60 : 1));
       if (f.offline) settings.offline[f.key] = v; else settings[f.key] = v;
@@ -250,6 +305,7 @@ export function Settings() {
           ))}
         </div>
         <label className="check"><input type="checkbox" disabled={!owner} checked={flags.requirePlatePhotoForCash} onChange={(e) => setFlags({ ...flags, requirePlatePhotoForCash: e.target.checked })} /> طلب صورة اللوحة عند منح النقدي</label>
+        <label className="check"><input type="checkbox" disabled={!owner} checked={flags.pointsSpendingEnabled} onChange={(e) => setFlags({ ...flags, pointsSpendingEnabled: e.target.checked })} /> الشراء بالنقاط (عند الإيقاف تُجمع النقاط ولا يُشترى بها، والمطبخ يصرف من وجبة الزيارة)</label>
         <label className="check"><input type="checkbox" disabled={!owner} checked={flags.cashPurchasesEnabled} onChange={(e) => setFlags({ ...flags, cashPurchasesEnabled: e.target.checked })} /> السماح بالشراء بالرصيد النقدي بدون إنترنت</label>
         <ErrorBox error={error ?? r.error} />
         {owner && <ActionButton onClick={save}>حفظ الإعدادات</ActionButton>}

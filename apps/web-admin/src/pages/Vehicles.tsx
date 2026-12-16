@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Banknote, Car, Flag, Pencil, Users } from 'lucide-react';
+import { Banknote, Car, Flag, Pencil, Users, UtensilsCrossed } from 'lucide-react';
 import { ActionButton, Empty, ErrorBox, Field, fmtMoney, fmtPoints, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
 import { api, latinNumber } from '../lib';
 
@@ -14,8 +14,9 @@ export function Vehicles() {
   const classes = useLoad(() => api.get('/v1/admin/vehicle-classes'));
   const nationalities = useLoad(() => api.get('/v1/admin/nationalities'));
   const rates = useLoad(() => api.get('/v1/admin/vehicle-rates'));
-  useLive(api.live, ['config'], () => Promise.all([classes.reload(), nationalities.reload(), rates.reload()]));
-  const reload = () => Promise.all([classes.reload(), nationalities.reload(), rates.reload()]);
+  const food = useLoad(() => api.get<FoodSetup>('/v1/admin/food'));
+  const reload = () => Promise.all([classes.reload(), nationalities.reload(), rates.reload(), food.reload()]);
+  useLive(api.live, ['config'], reload);
   if (!classes.data || !nationalities.data || !rates.data) {
     const error = classes.error ?? nationalities.error ?? rates.error;
     return error ? <ErrorBox error={error} /> : <Spinner />;
@@ -33,6 +34,7 @@ export function Vehicles() {
       <Nationalities rows={nationalities.data} onSaved={reload} />
       <TripPrices rows={rates.data} vehicles={vehicles} nationalities={nationalities.data} onSaved={reload} />
       {companions.length > 0 && <CompanionPoints rows={companions} onSaved={reload} />}
+      {food.data && <FoodAllowances rows={classes.data.filter((v: any) => v.active)} setup={food.data} onSaved={reload} />}
     </div>
   );
 }
@@ -203,6 +205,47 @@ function CompanionPoints({ rows, onSaved }: StepProps) {
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+export interface FoodSetup {
+  kinds: { id: string; code: string; name_ar: string; sort: number; extra_max: number; active: boolean }[];
+  allowances: { vehicle_class_id: string; food_kind_id: string; qty: number }[];
+}
+
+/** What each visit gives to eat and drink, per vehicle (drivers) or companion type. Handed out by the kitchen after a scan. */
+function FoodAllowances({ rows, setup, onSaved }: StepProps & { setup: FoodSetup }) {
+  const kinds = setup.kinds.filter((k) => k.active);
+  const [edit, setEdit] = useState<Record<string, string>>({});
+  const saved = (v: string, k: string) => String(setup.allowances.find((a) => a.vehicle_class_id === v && a.food_kind_id === k)?.qty ?? 0);
+  const value = (v: string, k: string) => edit[`${v}:${k}`] ?? saved(v, k);
+  const changed = (v: string) => kinds.some((k) => value(v, k.id) !== saved(v, k.id));
+  return (
+    <div className="card" id="step-food">
+      <div className="card-head"><h2><UtensilsCrossed {...ic} />٤. وجبة كل زيارة</h2><span className="chip">رصيد طعام</span></div>
+      <p className="muted small">عدد ما يحصل عليه كل شخص عند تسجيل وصوله، ويستلمه من المطبخ بمسح رمزه. ينتهي بعد المدة المحددة في الإعدادات. اكتب 0 لعدم الإعطاء.</p>
+      {!kinds.length ? <Notice>أضف بنود الطعام أولاً (ساندويتش، مياه، مشروب ساخن) من «الأصناف والأسعار».</Notice> : (
+        <div className="table-wrap"><table>
+          <thead><tr><th>المركبة / النوع</th>{kinds.map((k) => <th key={k.id}>{k.name_ar}</th>)}<th /></tr></thead>
+          <tbody>{rows.map((v) => (
+            <tr key={v.id}>
+              <td>{v.name_ar}{v.member_type !== 'driver' && <div className="muted small">مرافق</div>}</td>
+              {kinds.map((k) => (
+                <td key={k.id}><input inputMode="numeric" aria-label={`${k.name_ar} لـ ${v.name_ar}`} style={{ width: 64 }} value={value(v.id, k.id)}
+                  onChange={(e) => setEdit({ ...edit, [`${v.id}:${k.id}`]: digits(e.target.value).slice(0, 2) })} /></td>
+              ))}
+              <td><ActionButton className="btn small" disabled={!changed(v.id)} done="تم حفظ الوجبة" onClick={async () => {
+                await api.put(`/v1/admin/vehicle-classes/${v.id}/food`, {
+                  items: kinds.map((k) => ({ food_kind_id: k.id, qty: Number(value(v.id, k.id) || 0) })),
+                });
+                setEdit(Object.fromEntries(Object.entries(edit).filter(([key]) => !key.startsWith(`${v.id}:`))));
+                await onSaved();
+              }}>حفظ</ActionButton></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
     </div>
   );
 }

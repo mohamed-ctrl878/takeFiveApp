@@ -141,5 +141,9 @@ export async function reconcile(c: Db): Promise<{ check: string; detail: unknown
   if (totals.length) v.push({ check: 'global_zero_sum', detail: totals });
   const neg = await many(c, `SELECT id, balance FROM wallets WHERE kind = 'driver' AND balance < 0`);
   if (neg.length) v.push({ check: 'no_negative_wallets', detail: neg });
+  const food = await many(c,
+    `SELECT l.id, l.remaining, COALESCE(SUM(e.qty),0) AS sum FROM food_lots l LEFT JOIN food_entries e ON e.lot_id = l.id
+     GROUP BY l.id HAVING l.remaining <> COALESCE(SUM(e.qty),0) LIMIT 50`);
+  if (food.length) v.push({ check: 'food_lots_match_entries', detail: food });
   return v;
 }

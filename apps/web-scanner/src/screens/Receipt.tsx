@@ -20,7 +20,9 @@ function Paper({ r, copy }: { r: R; copy?: boolean }) {
       {r.items.map((i, n) => (
         <div key={n} className="r-item">
           <div className="r-b">{i.name_snapshot}</div>
-          <div className="r-l"><span>{fmtNum(i.qty)} × {fmtAsset(i.unit_price, r.pay_asset)}</span><b>{fmtAsset(i.line_total, r.pay_asset)}</b></div>
+          {r.pay_asset === 'FOOD'
+            ? <div className="r-l"><span>{i.extra_qty ? `منها ${fmtNum(i.extra_qty)} زيادة` : 'من الوجبة'}</span><b>× {fmtNum(i.qty)}</b></div>
+            : <div className="r-l"><span>{fmtNum(i.qty)} × {fmtAsset(i.unit_price, r.pay_asset)}</span><b>{fmtAsset(i.line_total, r.pay_asset)}</b></div>}
         </div>
       ))}
       <hr />

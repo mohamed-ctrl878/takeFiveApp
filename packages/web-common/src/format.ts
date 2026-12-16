@@ -4,7 +4,9 @@ const money = new Intl.NumberFormat('ar-EG', { minimumFractionDigits: 2, maximum
 
 export const fmtPoints = (n: number) => `${num.format(n)} نقطة`;
 export const fmtMoney = (minor: number) => `${money.format(minor / 100)} ج.م`;
-export const fmtAsset = (amount: number, asset: 'POINTS' | 'EGP') => (asset === 'POINTS' ? fmtPoints(amount) : fmtMoney(amount));
+/** FOOD: units handed out from the food wallet (a count, not money). */
+export const fmtAsset = (amount: number, asset: 'POINTS' | 'EGP' | 'FOOD') =>
+  (asset === 'POINTS' ? fmtPoints(amount) : asset === 'FOOD' ? `${num.format(amount)} صنف` : fmtMoney(amount));
 export const fmtNum = (n: number) => num.format(n);
 export const fmtDateTime = (d: string | number | Date) =>
   new Intl.DateTimeFormat('ar-EG', { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(d));

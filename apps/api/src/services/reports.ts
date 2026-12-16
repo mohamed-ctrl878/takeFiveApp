@@ -29,7 +29,9 @@ export const orderFilter = z.object({
   scanner_id: id, item_id: id,
   category: z.string().trim().max(60).optional(),
   status: z.enum(['pending_confirmation', 'paid', 'expired', 'cancelled']).optional(),
-  pay_asset: z.enum(['POINTS', 'EGP']).optional(),
+  pay_asset: z.enum(['POINTS', 'EGP', 'FOOD']).optional(),
+  /** FOOD lines: only extras, or only from the meal. */
+  food: z.enum(['extra', 'meal']).optional(),
   station: z.enum(['gate', 'kitchen']).optional(),
   q: search,
   limit: z.coerce.number().int().min(1).max(500).default(100),
@@ -127,6 +129,8 @@ function orderWhere(f: OrderFilter, tz: string) {
   if (f.status) w.add(`o.status = ${w.p(f.status)}`);
   if (f.pay_asset) w.add(`o.pay_asset = ${w.p(f.pay_asset)}`);
   if (f.station) w.add(`s.station = ${w.p(f.station)}`);
+  if (f.food === 'extra') w.add(`o.pay_asset = 'FOOD' AND EXISTS (SELECT 1 FROM order_items x WHERE x.order_id = o.id AND x.extra_qty > 0)`);
+  if (f.food === 'meal') w.add(`o.pay_asset = 'FOOD' AND NOT EXISTS (SELECT 1 FROM order_items x WHERE x.order_id = o.id AND x.extra_qty > 0)`);
   if (f.item_id) w.add(`EXISTS (SELECT 1 FROM order_items x WHERE x.order_id = o.id AND x.item_id = ${w.p(f.item_id)})`);
   if (f.category) w.add(`EXISTS (SELECT 1 FROM order_items x JOIN catalog_items c ON c.id = x.item_id WHERE x.order_id = o.id AND c.category = ${w.p(f.category)})`);
   if (f.q) {
@@ -141,7 +145,8 @@ export async function listOrders(f: OrderFilter) {
   return many(pool,
     `SELECT o.id, o.created_at, o.occurred_at, o.status, o.pay_asset, o.total, o.source, o.receipt_no, o.driver_id,
        d.name AS driver_name, s.name AS scanner_name, s.station,
-       (SELECT string_agg(i.name_snapshot || ' × ' || i.qty, '، ' ORDER BY i.name_snapshot) FROM order_items i WHERE i.order_id = o.id) AS items
+       (SELECT string_agg(i.name_snapshot || ' × ' || i.qty, '، ' ORDER BY i.name_snapshot) FROM order_items i WHERE i.order_id = o.id) AS items,
+       (SELECT COALESCE(sum(i.extra_qty), 0)::int FROM order_items i WHERE i.order_id = o.id) AS extra_units
      ${ORDER_FROM} ${w.sql} ORDER BY o.occurred_at DESC LIMIT ${w.p(f.limit)}`, w.params);
 }
 
@@ -151,8 +156,16 @@ export async function salesSummary(f: OrderFilter) {
   const totals = await one(pool,
     `SELECT count(*)::int AS orders,
        COALESCE(SUM(o.total) FILTER (WHERE o.pay_asset = 'POINTS'), 0)::bigint AS points,
-       COALESCE(SUM(o.total) FILTER (WHERE o.pay_asset = 'EGP'), 0)::bigint AS cash_minor
+       COALESCE(SUM(o.total) FILTER (WHERE o.pay_asset = 'EGP'), 0)::bigint AS cash_minor,
+       COALESCE(SUM(o.total) FILTER (WHERE o.pay_asset = 'FOOD'), 0)::bigint AS food_units,
+       COALESCE(SUM((SELECT sum(x.extra_qty) FROM order_items x WHERE x.order_id = o.id)) FILTER (WHERE o.pay_asset = 'FOOD'), 0)::bigint AS food_extra
      ${ORDER_FROM} ${w.sql}`, w.params);
+  // Extras per kitchen cashier: who gives how much above the meal (before the item filter adds its parameters).
+  const extras = await many(pool,
+    `SELECT o.scanner_id, s.name AS scanner_name, SUM(i.extra_qty)::int AS units, count(DISTINCT o.id)::int AS orders
+     ${ORDER_FROM} JOIN order_items i ON i.order_id = o.id
+     ${w.sql}${w.sql ? ' AND ' : ' WHERE '}o.pay_asset = 'FOOD' AND i.extra_qty > 0
+     GROUP BY o.scanner_id, s.name ORDER BY units DESC`, w.params);
   const line: string[] = [];
   if (f.item_id) line.push(`i.item_id = ${w.p(f.item_id)}`);
   if (f.category) line.push(`c.category = ${w.p(f.category)}`);
@@ -160,11 +173,13 @@ export async function salesSummary(f: OrderFilter) {
     `SELECT i.item_id, COALESCE(c.name_ar, max(i.name_snapshot)) AS name, c.category,
        SUM(i.qty)::int AS qty, count(DISTINCT o.id)::int AS orders,
        COALESCE(SUM(i.line_total) FILTER (WHERE o.pay_asset = 'POINTS'), 0)::bigint AS points,
-       COALESCE(SUM(i.line_total) FILTER (WHERE o.pay_asset = 'EGP'), 0)::bigint AS cash_minor
+       COALESCE(SUM(i.line_total) FILTER (WHERE o.pay_asset = 'EGP'), 0)::bigint AS cash_minor,
+       COALESCE(SUM(i.qty) FILTER (WHERE o.pay_asset = 'FOOD'), 0)::int AS food_units,
+       COALESCE(SUM(i.extra_qty) FILTER (WHERE o.pay_asset = 'FOOD'), 0)::int AS food_extra
      ${ORDER_FROM} JOIN order_items i ON i.order_id = o.id LEFT JOIN catalog_items c ON c.id = i.item_id
      ${w.sql}${line.length ? `${w.sql ? ' AND ' : ' WHERE '}${line.join(' AND ')}` : ''}
      GROUP BY i.item_id, c.name_ar, c.category ORDER BY qty DESC, name`, w.params);
-  return { ...totals, items };
+  return { ...totals, items, extras };
 }
 
 /**

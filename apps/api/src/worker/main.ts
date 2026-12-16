@@ -3,6 +3,7 @@ import { config } from '../config.js';
 import { pushEnabled, webPushSender } from '../lib/push.js';
 import { logger } from '../lib/logger.js';
 import { runAnomalyDetection } from './anomaly.js';
+import { expireFood } from '../services/food.js';
 import { cleanup, expireOrders, processOutbox, rebuildDailySummary, runReconciliation, setPushSender } from './jobs.js';
 
 if (pushEnabled()) setPushSender(webPushSender());
@@ -17,6 +18,7 @@ interface Job { name: string; everyMs: number; run: () => Promise<unknown>; runn
 const jobs: Job[] = [
   { name: 'outbox', everyMs: 2_000, run: () => tx((c) => processOutbox(c)) },
   { name: 'expire-orders', everyMs: 10_000, run: () => tx((c) => expireOrders(c)) },
+  { name: 'expire-food', everyMs: 60_000, run: () => tx((c) => expireFood(c)) },
   { name: 'anomalies', everyMs: 5 * 60_000, run: () => tx((c) => runAnomalyDetection(c)) },
   { name: 'daily-summary', everyMs: 15 * 60_000, run: () => tx((c) => rebuildDailySummary(c)) },
   { name: 'reconciliation', everyMs: 24 * 3600_000, run: () => tx((c) => runReconciliation(c)) },

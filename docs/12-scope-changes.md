@@ -80,3 +80,16 @@ Everything else in docs 01–06 is implemented as specified.
 - Permanent QR on paper (`T5C1.` + 128 random bits, migration 009). One card belongs to one account for life; an account has one working card. blank -> linked -> cancelled, and cancelled is final.
 - Linked by the member (scan in the driver app, signed by the approved phone key) or by an admin (printed number, or issue and print). Cancelled by either.
 - Owner's decision: no PIN. The card does everything the phone QR does, including withdrawals, and gate sales are paid without confirmation on the phone. Online only. Each operation records `card_serial` in the audit log, and the cashier sees the owner's name.
+
+## Food wallet (migration 012)
+
+- Each visit gives food as well as points and cash: a number of units per **food kind** (`food_kinds`: sandwich, water, hot drink). The amount depends only on the vehicle or companion type (`vehicle_food_allowances`, set by the admin under Vehicles, step 4). Passengers and nationality do not change it.
+- The food is kept apart from the money ledger. `food_lots` hold one lot per kind per visit, and `food_entries` is an append-only movement log (grant / redeem / extra / expire / adjust). `reconcile` checks that each lot's balance equals the sum of its movements.
+- A visit's food expires after `foodValidHours` (default 6). The worker closes expired lots every minute. A visit synced after that time is granted and expired at once. The same cooldown as the reward applies, and a visit that gives only food still counts as a visit.
+- Catalog items are handed out from a kind (`catalog_items.food_kind_id`). For example, tea and Turkish coffee both come from «مشروب ساخن». An item without a kind cannot be handed out from the wallet.
+- Kitchen cashier: `POST /v1/scanner/kitchen/scan` (shows the wallet), then `/kitchen/redeem`. The scanning cashier may hand out several times with the same code for `QR_FINISH_SEC` (`useKitchenQr`). This is safe because the lots are locked and each hand-out is idempotent on its `client_event_id`. A hand-out is an `orders` row with `pay_asset = 'FOOD'`, where `total` is the number of units, and `order_items.extra_qty` marks the extra.
+- Extras need a written reason and a valid visit. They must stay within the kind's `extra_max` per visit and the cashier's `kitchenDailyExtraCap` per day. Above those limits the cashier sends `food_extra_requests` to the administration, which approves (handed out once, cashier notified) or rejects with a reason. Pending requests end with the visit's food. Approved extras do not count toward the cashier's own cap.
+- Admins can correct a balance with a reason (`/admin/drivers/:id/food-adjust`, audited as `food.adjust`).
+- **Buying with points is off by default** (`pointsSpendingEnabled: false`). Points are still granted and shown, but kitchen, gate and offline purchases with points return `POINTS_SPENDING_OFF`. Cash sales at the gate work as before. The Settings switch brings points spending back with no code change.
+- `tf price-list apply` creates the three kinds and links the list's items to them. It sets 1 + 1 + 1 for every listed vehicle and every companion type.
+- Reports: units handed out per item, of which extra, and extras per kitchen cashier.

@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
-  Activity as ActivityIcon, Banknote, BellRing, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
+  Activity as ActivityIcon, Banknote, BellRing, UtensilsCrossed, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
   ShieldAlert, Smartphone, Users, UserCog,
 } from 'lucide-react';
 import { askConfirm, fmtNum, ic, InstallBanner, LiveDot, Logo, NotifyPanel, PageHead, useNotifySound, Notice, UiHost, useInterval, useLive, useLoad } from '@tf/web-common';
@@ -9,7 +9,7 @@ import { api, currentUser, isOwner } from './lib';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
 import { Drivers, DriverDetail } from './pages/Drivers';
-import { Alerts, DeviceApprovals, Flagged, GrantRequests, Withdrawals } from './pages/Queues';
+import { Alerts, DeviceApprovals, Flagged, FoodRequests, GrantRequests, Withdrawals } from './pages/Queues';
 import { Audit } from './pages/Audit';
 import { Activity } from './pages/Activity';
 import { Catalog, Settings, Staff } from './pages/Config';
@@ -24,7 +24,7 @@ export function App() {
 
 function Shell() {
   const summary = useLoad(() => api.get('/v1/admin/reports/summary'));
-  useLive(api.live, ['drivers', 'devices', 'withdrawals', 'grant_requests', 'flagged', 'alerts'], summary.reload);
+  useLive(api.live, ['drivers', 'devices', 'withdrawals', 'grant_requests', 'food_requests', 'flagged', 'alerts'], summary.reload);
   useNotifySound(api);
   useInterval(() => void summary.reload(), 5 * 60_000); // backup: counts normally change over the socket
   const [open, setOpen] = useState(false);
@@ -54,6 +54,7 @@ function Shell() {
         {link('/device-approvals', 'أجهزة السائقين', Smartphone, p.devices)}
         {link('/withdrawals', 'طلبات السحب', Banknote, p.withdrawals)}
         {link('/grant-requests', 'طلبات إضافة الرصيد', HandCoins, p.grant_requests)}
+        {link('/food-requests', 'طلبات الطعام الإضافية', UtensilsCrossed, p.food_requests)}
         {link('/flagged', 'أحداث للمراجعة', Flag, p.flagged)}
         {link('/alerts', 'تنبيهات الاحتيال', ShieldAlert, p.alerts)}
         <div className="group">السجلات</div>
@@ -85,6 +86,7 @@ function Shell() {
           <Route path="/device-approvals" element={<DeviceApprovals />} />
           <Route path="/withdrawals" element={<Withdrawals />} />
           <Route path="/grant-requests" element={<GrantRequests />} />
+          <Route path="/food-requests" element={<FoodRequests />} />
           <Route path="/flagged" element={<Flagged />} />
           <Route path="/alerts" element={<Alerts />} />
           <Route path="/activity" element={<Activity />} />

@@ -20,6 +20,13 @@ export const TRIPS: { code: string; name: string; match: RegExp; cash: Record<st
   { code: 'JEEP', name: 'جيب', match: /^جيب/, cash: { 'إيطالي': 100 } },
 ];
 
+/** The visit meal of the list as food-wallet kinds: one of each per person (drivers of the listed vehicles, all companions). */
+const FOOD = [
+  { code: 'SANDWICH', name: 'ساندويتش', sort: 1, item: 0 },
+  { code: 'WATER', name: 'مياه 1 لتر', sort: 2, item: 2 },
+  { code: 'HOT', name: 'مشروب ساخن', sort: 3, item: 1 },
+];
+
 const ITEMS = [
   { points: ITEM_POINTS.sandwich, name: 'ساندويتش', category: 'مأكولات', match: /سا?ندوي?تش/, not: /$^/ },
   { points: ITEM_POINTS.hot, name: 'مشروب ساخن', category: 'مشروبات', match: /شاي|قهوه|قوه ترك|نسكافيه|كابتشينو|ينسون|نعناع|سحلب|ساخن/, not: /مثلج|بارد|ايس/ },
@@ -104,6 +111,42 @@ export async function loadPriceList(c: Db): Promise<{ changes: string[]; notInLi
       await audit(c, actor, 'catalog_item.create', 'catalog_item', x.id, { name_ar: k.name, category: k.category, price_points: k.points, active: true });
       changes.push(`صنف جديد: ${k.name} (${k.points} نقطة)`);
     }
+  }
+
+  // Food wallet: kinds, which items are handed out from them, and the meal of each listed vehicle and companion type.
+  const kinds: { id: string; name_ar: string }[] = [];
+  for (const f of FOOD) {
+    let k = await one(c, `SELECT * FROM food_kinds WHERE code = $1 FOR UPDATE`, [f.code]);
+    if (!k) {
+      k = await one(c, `INSERT INTO food_kinds (code, name_ar, sort) VALUES ($1,$2,$3) RETURNING *`, [f.code, f.name, f.sort]);
+      await audit(c, actor, 'food_kind.create', 'food_kind', k.id, { code: f.code, name_ar: f.name });
+      changes.push(`بند طعام جديد: ${f.name}`);
+    } else if (!k.active) {
+      await c.query(`UPDATE food_kinds SET active = true WHERE id = $1`, [k.id]);
+      await audit(c, actor, 'food_kind.update', 'food_kind', k.id, { before: { active: false }, after: { active: true } });
+      changes.push(`تفعيل بند الطعام: ${k.name_ar}`);
+    }
+    kinds.push(k);
+    const rule = ITEMS[f.item]!;
+    for (const i of await many(c, `SELECT id, name_ar, food_kind_id FROM catalog_items FOR UPDATE`)) {
+      if (!rule.match.test(norm(i.name_ar)) || rule.not.test(norm(i.name_ar)) || i.food_kind_id === k.id) continue;
+      await c.query(`UPDATE catalog_items SET food_kind_id = $2 WHERE id = $1`, [i.id, k.id]);
+      await audit(c, actor, 'catalog_item.update', 'catalog_item', i.id, { before: { food_kind_id: i.food_kind_id }, after: { food_kind_id: k.id } });
+      changes.push(`${i.name_ar} يُصرف من بند ${k.name_ar}`);
+    }
+  }
+  const meal = kinds.map((k) => `${k.name_ar} 1`).join('، ');
+  const eaters = (await many(c, `SELECT id, name_ar, member_type FROM vehicle_classes ORDER BY member_type = 'driver' DESC, created_at, id`))
+    .filter((v) => v.member_type !== 'driver' || listed.has(v.id));
+  for (const v of eaters) {
+    const have = await many(c, `SELECT food_kind_id, qty FROM vehicle_food_allowances WHERE vehicle_class_id = $1`, [v.id]);
+    if (kinds.every((k) => have.some((h) => h.food_kind_id === k.id && h.qty === 1))) continue;
+    for (const k of kinds) {
+      await c.query(`INSERT INTO vehicle_food_allowances (vehicle_class_id, food_kind_id, qty) VALUES ($1,$2,1)
+        ON CONFLICT (vehicle_class_id, food_kind_id) DO UPDATE SET qty = 1`, [v.id, k.id]);
+    }
+    await audit(c, actor, 'vehicle_class.food', 'vehicle_class', v.id, { before: have, after: kinds.map((k) => ({ food_kind_id: k.id, qty: 1 })) });
+    changes.push(`وجبة الزيارة: ${v.name_ar} = ${meal}`);
   }
 
   // Never touched, only reported: the owner decides.

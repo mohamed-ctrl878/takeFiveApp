@@ -101,7 +101,7 @@ function Main() {
         </Routes>
       </main>
       <nav className="tabs">
-        <NavLink to="/" end>{kitchen ? <><UtensilsCrossed {...ic} />المنيو</> : <><ScanLine {...ic} />مسح</>}</NavLink>
+        <NavLink to="/" end>{kitchen ? <><UtensilsCrossed {...ic} />الوجبات</> : <><ScanLine {...ic} />مسح</>}</NavLink>
         {!kitchen && <NavLink to="/withdrawals"><Banknote {...ic} />السحوبات{toPay ? <span className="dot-count">{toPay}</span> : null}</NavLink>}
         <NavLink to="/queue"><RefreshCw {...ic} />المزامنة{pending ? <span className="dot-count">{pending}</span> : null}</NavLink>
         <NavLink to="/activity">{kitchen ? <><ReceiptText {...ic} />مبيعاتي</> : <><ActivityIcon {...ic} />نشاطي</>}</NavLink>

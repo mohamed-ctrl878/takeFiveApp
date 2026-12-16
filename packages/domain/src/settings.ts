@@ -29,6 +29,12 @@ export interface RestSettings {
   };
   /** Allowed future skew for client-reported times, seconds. */
   maxClockSkewSec: number;
+  /** Food wallet: hours a visit's food stays valid. */
+  foodValidHours: number;
+  /** Units a kitchen cashier may give above the food balance per day without asking (approved requests not counted). */
+  kitchenDailyExtraCap: number;
+  /** Points keep being granted; when false nothing can be bought with them (kitchen, gate, offline). */
+  pointsSpendingEnabled: boolean;
 }
 
 /** After a scan the cashier has this much longer to finish, even if the QR's hour ends meanwhile. */
@@ -54,6 +60,9 @@ export const DEFAULT_SETTINGS: RestSettings = {
     purchaseCapCashMinorPerDriver: 0,
   },
   maxClockSkewSec: 120,
+  foodValidHours: 6,
+  kitchenDailyExtraCap: 30,
+  pointsSpendingEnabled: false,
 };
 
 export function mergeSettings(partial: unknown): RestSettings {

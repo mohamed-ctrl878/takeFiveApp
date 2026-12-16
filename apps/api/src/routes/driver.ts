@@ -15,6 +15,7 @@ import { transitionWithdrawal, requestWithdrawal, withdrawalView } from '../serv
 import { getRest } from '../services/settings.js';
 import { cancelCard, cardOf, linkOwnCard } from '../services/cards.js';
 import { config } from '../config.js';
+import { foodHistory, foodWallet } from '../services/food.js';
 
 export const driverRouter = Router();
 const onboarding = requireAuth(['driver'], { allowPendingDriver: true });
@@ -101,6 +102,19 @@ driverRouter.get('/qr/:nonce', active, h(async (req, res) => {
 driverRouter.get('/wallet', active, h(async (req, res) => {
   const c = await pool.connect();
   try { res.json(await balances(c, auth(req).userId)); } finally { c.release(); }
+}));
+
+/** «وجبتك»: what the last visit gives at the kitchen, and whether points can buy anything now. */
+driverRouter.get('/food', active, h(async (req, res) => {
+  const c = await pool.connect();
+  try {
+    const { settings } = await getRest(c);
+    res.json({ wallet: await foodWallet(c, auth(req).userId), points_spending: settings.pointsSpendingEnabled });
+  } finally { c.release(); }
+}));
+driverRouter.get('/food/history', active, h(async (req, res) => {
+  const c = await pool.connect();
+  try { res.json(await foodHistory(c, auth(req).userId)); } finally { c.release(); }
 }));
 
 /** The printed card of this account, if any. */

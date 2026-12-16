@@ -11,7 +11,7 @@ import { config } from '../config.js';
 export interface Change { t: string; op?: string | null; id?: string | null; u?: string | null; s?: string | null; st?: string | null; r?: string | null }
 export interface LiveSend { room: string; topic: string; id?: string; op?: 'new' }
 
-const CONFIG = new Set(['catalog_items', 'vehicle_classes', 'nationalities', 'vehicle_nationality_rates', 'rest_settings']);
+const CONFIG = new Set(['catalog_items', 'vehicle_classes', 'nationalities', 'vehicle_nationality_rates', 'rest_settings', 'food_kinds', 'vehicle_food_allowances']);
 
 export function routeChange(c: Change): LiveSend[] {
   const out: LiveSend[] = [];
@@ -31,6 +31,8 @@ export function routeChange(c: Change): LiveSend[] {
     case 'cards': to('admins', 'cards'); user(c.u, 'card'); break;
     case 'wallets': to('admins', 'wallets'); user(c.u, 'wallet'); user(c.u, 'history'); break;
     case 'notifications': user(c.u, 'notifications'); break;
+    case 'food_lots': to('admins', 'food'); user(c.u, 'food'); break;
+    case 'food_extra_requests': to('admins', 'food_requests'); user(c.s, 'food_requests'); break;
     case 'users':
       if (c.r === 'driver') { to('admins', 'drivers'); user(c.u, 'account'); } else { to('admins', 'staff'); user(c.u, 'session'); }
       break;

@@ -38,7 +38,11 @@ export type ErrorCode =
   | 'CARD_EXISTS'
   | 'DELIVERY_FAILED'
   | 'PUSH_NOT_CONFIGURED'
-  | 'PUSH_NOT_SUBSCRIBED';
+  | 'PUSH_NOT_SUBSCRIBED'
+  | 'FOOD_INSUFFICIENT'
+  | 'FOOD_NO_VISIT'
+  | 'FOOD_EXTRA_LIMIT'
+  | 'POINTS_SPENDING_OFF';
 
 export class DomainError extends Error {
   constructor(

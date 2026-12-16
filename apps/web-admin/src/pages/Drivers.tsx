@@ -4,7 +4,7 @@ import {
   ActionButton, askConfirm, askText, Badge, Empty, ErrorBox, Field, ic, PageHead, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, toast, toMinor, useLive, useLoad, uuidv7,
   errorText, fmtAsset, ApiError, compressImage, isCompanion, MEMBER_TYPE_AR, MEMBER_TYPES, type MemberType,
 } from '@tf/web-common';
-import { ArrowRight, Car, Check, Eye, Gift, IdCard, Image as ImageIcon, Scale, Smartphone, UserPlus, X } from 'lucide-react';
+import { ArrowRight, Car, Check, Eye, Gift, IdCard, Image as ImageIcon, Scale, Smartphone, UserPlus, UtensilsCrossed, X } from 'lucide-react';
 import { api, isOwner, latinNumber } from '../lib';
 import { MemberCard } from './Cards';
 
@@ -200,6 +200,7 @@ export function DriverDetail() {
         </div>
       </div>
       {x.verification_status === 'approved' && <Grant id={x.id} name={x.name} typeAr={typeAr} pointsOnly={companion} onDone={d.reload} />}
+      {x.verification_status === 'approved' && <FoodWallet userId={x.id} name={x.name} />}
       {x.verification_status === 'approved' && <MemberCard userId={x.id} name={x.name} />}
       <div className="card stack">
         <div className="card-head"><h2><Scale {...ic} />القرار</h2></div>
@@ -240,6 +241,52 @@ export function DriverDetail() {
         )}
       </div>
       {isOwner() && <Adjustment driverId={x.id} pointsOnly={companion} onDone={d.reload} />}
+    </div>
+  );
+}
+
+const FOOD_REASON: Record<string, string> = { grant: 'وجبة زيارة', redeem: 'صُرف من المطبخ', extra: 'زيادة من المطبخ', expire: 'انتهى وقته', adjust: 'تعديل إداري' };
+
+/** The person's food wallet, its movements, and a correction (owner/admin, with a reason, audited). */
+function FoodWallet({ userId, name }: { userId: string; name: string }) {
+  const f = useLoad(() => api.get(`/v1/admin/drivers/${userId}/food`), [userId]);
+  useLive(api.live, ['food', 'config'], f.reload, { delay: 500 });
+  const [kind, setKind] = useState('');
+  const [qty, setQty] = useState('');
+  const [why, setWhy] = useState('');
+  if (!f.data) return f.error ? <ErrorBox error={f.error} /> : null;
+  const { wallet, history } = f.data;
+  const n = Number(latinNumber(qty));
+  const valid = /^-?\d{1,2}$/.test(latinNumber(qty)) && n !== 0 && !!kind && why.trim().length >= 3;
+  return (
+    <div className="card">
+      <div className="card-head"><h2><UtensilsCrossed {...ic} />وجبة الزيارة</h2>
+        {wallet.valid_until && <span className="chip">صالحة حتى {fmtDateTime(wallet.valid_until)}</span>}</div>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+        {wallet.kinds.map((k: any) => <span key={k.id} className={`badge ${k.available ? 's-active' : ''}`}>{k.name_ar}: {k.available}{k.extra_used ? ` (زيادة ${k.extra_used})` : ''}</span>)}
+        {!wallet.kinds.length && <span className="muted small">لا توجد بنود طعام بعد.</span>}
+      </div>
+      {wallet.kinds.length > 0 && (
+        <div className="toolbar" style={{ marginTop: 10 }}>
+          <Field label="البند"><select value={kind} onChange={(e) => setKind(e.target.value)}><option value="">اختر</option>{wallet.kinds.map((k: any) => <option key={k.id} value={k.id}>{k.name_ar}</option>)}</select></Field>
+          <Field label="العدد (سالب للخصم)"><input inputMode="numeric" style={{ width: 90 }} value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
+          <Field label="السبب"><input value={why} maxLength={300} onChange={(e) => setWhy(e.target.value)} /></Field>
+          <ActionButton disabled={!valid} confirm={`${n > 0 ? 'إضافة' : 'خصم'} ${Math.abs(n)} ${wallet.kinds.find((k: any) => k.id === kind)?.name_ar ?? ''} ${n > 0 ? 'إلى' : 'من'} ${name}؟`}
+            done="تم تعديل الوجبة" onClick={async () => {
+              await api.post(`/v1/admin/drivers/${userId}/food-adjust`, { food_kind_id: kind, qty: n, reason: why.trim() });
+              setQty(''); setWhy(''); await f.reload();
+            }}>تعديل</ActionButton>
+        </div>
+      )}
+      {history.length > 0 && (
+        <details style={{ marginTop: 8 }}>
+          <summary className="muted">آخر الحركات</summary>
+          <ul className="list">{history.map((e: any) => (
+            <li key={e.id}><span className="grow">{e.kind} · {FOOD_REASON[e.reason] ?? e.reason}{e.note ? ` · ${e.note}` : ''}{e.receipt_no ? ` · إيصال ${e.receipt_no}` : ''}<div className="muted small">{fmtDateTime(e.created_at)}</div></span>
+              <b className={e.qty > 0 ? 'pos' : 'neg'}>{e.qty > 0 ? '+' : '−'}{Math.abs(e.qty)}</b></li>
+          ))}</ul>
+        </details>
+      )}
     </div>
   );
 }
