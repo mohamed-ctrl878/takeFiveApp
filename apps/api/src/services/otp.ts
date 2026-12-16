@@ -37,8 +37,14 @@ export async function requestOtp(c: Db, phone: string, purpose: OtpPurpose): Pro
   await c.query(
     `INSERT INTO otp_codes (phone, purpose, code_hash, expires_at) VALUES ($1,$2,$3, now() + make_interval(secs => $4))`,
     [phone, purpose, codeHash(phone, purpose, code), config.otpTtlSec]);
+  // Staging test numbers (TEST_PHONE_PREFIX): no SMS, the code is returned to the screen for the browser tests.
+  if (isTestPhone(phone)) return { dev_code: code };
   await sender.send(phone, code, purpose);
   return config.otpDevEcho ? { dev_code: code } : {};
+}
+
+export function isTestPhone(phone: string): boolean {
+  return !!config.testPhonePrefix && phone.startsWith(config.testPhonePrefix);
 }
 
 export async function verifyOtp(c: Db, phone: string, purpose: OtpPurpose, code: string): Promise<void> {

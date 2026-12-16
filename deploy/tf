@@ -39,6 +39,7 @@ wait_https() {
 
 build() {
   cd "$APP"
+  for i in api web; do docker image inspect "takefive-$i:latest" >/dev/null 2>&1 && docker tag "takefive-$i:latest" "takefive-$i:prev"; done
   docker build -f deploy/Dockerfile --target api -t takefive-api:latest .
   docker build -f deploy/Dockerfile --target web -t takefive-web:latest .
 }
@@ -46,8 +47,8 @@ build() {
 cmd_up() {
   "${C[@]}" up -d db
   say "تحديث قاعدة البيانات"
-  "${C[@]}" run --rm -T api node dist/cli/migrate.js
-  "${C[@]}" up -d --remove-orphans
+  "${C[@]}" run --rm -T api node dist/cli/migrate.js || die "فشل تحديث قاعدة البيانات"
+  "${C[@]}" up -d --remove-orphans || die "فشل تشغيل الخدمات"
   wait_api; ok "الخادم يعمل"
   wait_https
 }
@@ -145,15 +146,20 @@ cmd_update() {
   fi
   say "نسخة احتياطية قبل التحديث"; cmd_backup_now
   cmd_up
+  if [ -f "$BASE/RELEASE" ]; then cp "$BASE/RELEASE" "$BASE/RELEASE.prev"; fi
+  printf 'manual %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$BASE/RELEASE"
   ok "تم التحديث"
 }
 
 cmd_backup_now() {
-  local before; before=$(ls "$BASE"/backups/db-*.dump 2>/dev/null | wc -l)
+  # find, not ls: with no backup yet ls fails, and under pipefail that silently stopped the script
+  count_dumps() { find "$BASE/backups" -maxdepth 1 -name 'db-*.dump' 2>/dev/null | wc -l; }
+  mkdir -p "$BASE/backups"
+  local before; before=$(count_dumps)
   touch "$BASE/backups/.now"
   printf "جارٍ النسخ الاحتياطي "
   for _ in $(seq 1 150); do
-    if [ "$(ls "$BASE"/backups/db-*.dump 2>/dev/null | wc -l)" -gt "$before" ]; then
+    if [ "$(count_dumps)" -gt "$before" ]; then
       sleep 3; echo; ls -1t "$BASE"/backups | head -2; ok "تمت النسخة الاحتياطية في $BASE/backups"; return 0
     fi
     printf "."; sleep 2
@@ -179,6 +185,107 @@ cmd_set_domain() {
   echo "ملاحظة: السائقون الذين ثبّتوا التطبيق من العنوان القديم يحتاجون فتح العنوان الجديد وتثبيته من جديد."
 }
 
+# ───────── Automatic deployment from GitHub Actions (CI/CD) ─────────
+# GitHub logs in with its own key, limited to `tf ci` (see cmd_ci_key): it can deploy, roll back,
+# read the URLs and make/close the test accounts of the browser tests. Nothing else.
+
+release_info() { cat "$BASE/RELEASE" 2>/dev/null || echo "manual"; }
+
+cmd_rollback() {
+  docker image inspect takefive-api:prev >/dev/null 2>&1 || die "لا توجد نسخة سابقة للرجوع إليها"
+  say "الرجوع إلى النسخة السابقة"
+  docker tag takefive-api:prev takefive-api:latest
+  docker tag takefive-web:prev takefive-web:latest
+  if [ -d "$APP.prev" ]; then rm -rf "$APP.bad"; mv "$APP" "$APP.bad"; mv "$APP.prev" "$APP"; install -m 0755 "$APP/deploy/tf" /usr/local/bin/tf; fi
+  if [ -f "$BASE/RELEASE.prev" ]; then cp "$BASE/RELEASE.prev" "$BASE/RELEASE"; fi
+  "${C[@]}" up -d --remove-orphans
+  wait_api; ok "رجعنا للنسخة السابقة: $(release_info)"
+  echo "ملاحظة: تحديثات قاعدة البيانات لا تُلغى، وهي دائماً إضافات متوافقة مع النسخة السابقة."
+}
+
+# Bundle on stdin: a tar with release.tar.gz (the source at that commit) and images.tar.gz (images built and tested by CI).
+cmd_ci_deploy() {
+  local sha="${1:-}"; [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || die "deploy needs the commit id"
+  local in="$BASE/incoming"; rm -rf "$in"; mkdir -p "$in"
+  say "استلام النسخة $sha"
+  cat > "$in/bundle.tar"
+  tar -xf "$in/bundle.tar" -C "$in"
+  [ -f "$in/release.tar.gz" ] && [ -f "$in/images.tar.gz" ] || die "الحزمة ناقصة"
+  rm -rf "$APP.new"; mkdir -p "$APP.new"; tar -xzf "$in/release.tar.gz" -C "$APP.new"
+  [ -f "$APP.new/deploy/docker-compose.prod.yml" ] || die "الأرشيف لا يحتوي ملفات المشروع"
+
+  # Backup first: if it fails, nothing has changed yet.
+  say "نسخة احتياطية قبل التحديث"; cmd_backup_now
+
+  say "تحميل الصور المختبرة"
+  for i in api web; do docker image inspect "takefive-$i:latest" >/dev/null 2>&1 && docker tag "takefive-$i:latest" "takefive-$i:prev"; done
+  if ! gunzip -c "$in/images.tar.gz" | docker load; then
+    for i in api web; do docker image inspect "takefive-$i:prev" >/dev/null 2>&1 && docker tag "takefive-$i:prev" "takefive-$i:latest"; done
+    die "تعذّر تحميل الصور؛ لم يتغير شيء"
+  fi
+  rm -rf "$APP.prev"; mv "$APP" "$APP.prev"; mv "$APP.new" "$APP"
+  install -m 0755 "$APP/deploy/tf" /usr/local/bin/tf
+  if [ -f "$BASE/RELEASE" ]; then cp "$BASE/RELEASE" "$BASE/RELEASE.prev"; else echo "manual" > "$BASE/RELEASE.prev"; fi
+
+  if ! (cmd_up); then
+    echo "⚠ النسخة الجديدة لم تعمل. أرجع النسخة السابقة تلقائياً."
+    cmd_rollback; exit 1
+  fi
+  printf '%s %s\n' "$sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$BASE/RELEASE"
+  rm -rf "$in"; docker image prune -f >/dev/null 2>&1 || true
+  ok "تم نشر $sha"
+}
+
+cmd_ci() {
+  # Forced command of the GitHub key: the requested action comes in SSH_ORIGINAL_COMMAND.
+  local -a a; read -r -a a <<< "${SSH_ORIGINAL_COMMAND:-}"
+  case "${a[0]:-}" in
+    deploy)      cmd_ci_deploy "${a[1]:-}" ;;
+    rollback)    cmd_rollback ;;
+    version)     release_info ;;
+    urls)        printf '{"driver":"https://%s","cashier":"https://%s","admin":"https://%s"}\n' "$(get_env DRIVER_HOST)" "$(get_env CASHIER_HOST)" "$(get_env ADMIN_HOST)" ;;
+    e2e-seed)    "${C[@]}" run --rm -T --no-deps api node dist/cli/e2e-seed.js ;;
+    e2e-cleanup) "${C[@]}" run --rm -T --no-deps api node dist/cli/e2e-seed.js --cleanup ;;
+    *)           die "غير مسموح لمفتاح GitHub: ${a[0]:-<empty>}" ;;
+  esac
+}
+
+cmd_ci_key() {
+  local ip="${1:-}"
+  [ -n "$ip" ] || ip=$(curl -fsS4 --max-time 10 https://api.ipify.org || hostname -I | awk '{print $1}')
+  local dir; dir=$(mktemp -d)
+  ssh-keygen -q -t ed25519 -N '' -C "github-actions-takefive" -f "$dir/key"
+  mkdir -p /root/.ssh; chmod 700 /root/.ssh; touch /root/.ssh/authorized_keys; chmod 600 /root/.ssh/authorized_keys
+  grep -v 'github-actions-takefive' /root/.ssh/authorized_keys > "$dir/ak" || true
+  printf 'restrict,command="/usr/local/bin/tf ci" %s\n' "$(cat "$dir/key.pub")" >> "$dir/ak"
+  cat "$dir/ak" > /root/.ssh/authorized_keys
+  echo; echo "انسخ كل قيمة إلى GitHub: Settings ← Secrets and variables ← Actions ← New repository secret"
+  echo; echo "═══ STAGING_HOST ═══"; echo "$ip"
+  echo; echo "═══ STAGING_KNOWN_HOSTS ═══"
+  for k in /etc/ssh/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ecdsa_key.pub /etc/ssh/ssh_host_rsa_key.pub; do
+    [ -f "$k" ] && echo "$ip $(cut -d' ' -f1,2 "$k")"
+  done
+  echo; echo "═══ STAGING_SSH_KEY (من أول سطر BEGIN إلى آخر سطر END) ═══"; cat "$dir/key"
+  rm -rf "$dir"
+  echo; ok "المفتاح مُفعّل، ولا يستطيع إلا النشر والرجوع وحسابات الاختبار. لا يُحفظ المفتاح الخاص على السيرفر."
+  echo "لإلغائه لاحقاً: احذف سطر github-actions-takefive من /root/.ssh/authorized_keys"
+}
+
+cmd_staging() {
+  case "${1:-}" in
+    on)
+      set_env DEPLOY_ENV staging
+      set_env TEST_PHONE_PREFIX "${2:-+2010999}"
+      echo "السيرفر الآن staging: الأرقام التي تبدأ بـ $(get_env TEST_PHONE_PREFIX) (مثل 010999xxxxx) حسابات اختبار آلي،"
+      echo "ورمزها يظهر على الشاشة بدل الرسالة. لا تعطِ رقماً بهذه البداية لسائق حقيقي." ;;
+    off)
+      set_env DEPLOY_ENV ''; set_env TEST_PHONE_PREFIX ''
+      echo "السيرفر الآن production: لا حسابات اختبار." ;;
+    *) echo "الوضع الحالي: $(get_env DEPLOY_ENV || true)"; die "استخدم: tf staging on  أو  tf staging off" ;;
+  esac
+  "${C[@]}" up -d api worker; wait_api; ok "تم"
+}
+
 case "${1:-help}" in
   up)            cmd_up ;;
   status)        "${C[@]}" ps; echo; df -h / | tail -1; echo; ls -1t "$BASE/backups" 2>/dev/null | head -3 ;;
@@ -196,6 +303,11 @@ case "${1:-help}" in
   otp-screen)    shift; cmd_otp_screen "$@" ;;
   push)          cmd_push ;;
   set-domain)    shift; cmd_set_domain "$@" ;;
+  ci)            cmd_ci ;;
+  ci-key)        shift; cmd_ci_key "$@" ;;
+  staging)       shift; cmd_staging "$@" ;;
+  rollback)      cmd_rollback ;;
+  version)       release_info ;;
   urls)          for h in DRIVER_HOST CASHIER_HOST ADMIN_HOST; do echo "$h: https://$(get_env $h)"; done ;;
   help|*)        cat <<'TXT'
 tf status                     حالة الخدمات والمساحة وآخر النسخ الاحتياطية
@@ -213,6 +325,10 @@ tf reset-login --email E --password P   استرداد دخول المالك أ�
 tf price-list [apply]         إدخال كشف الإكراميات 18/8/2026 (بدون apply معاينة فقط)
 tf set-domain example.com     الانتقال إلى نطاق حقيقي
 tf restart [service]          إعادة تشغيل خدمة
+tf version                    النسخة المنشورة الآن (رقم الـ commit والتاريخ)
+tf rollback                   الرجوع للنسخة السابقة
+tf staging on|off             تشغيل/إيقاف وضع staging (حسابات الاختبار الآلي)
+tf ci-key [ip]                مفتاح GitHub Actions للنشر التلقائي (يطبع القيم لنسخها إلى GitHub)
 TXT
   ;;
 esac

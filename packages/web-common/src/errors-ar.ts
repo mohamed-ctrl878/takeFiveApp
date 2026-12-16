@@ -9,6 +9,7 @@ const AR: Record<string, string> = {
   FORBIDDEN: 'غير مسموح بهذا الإجراء',
   NOT_FOUND: 'غير موجود',
   QR_MALFORMED: 'رمز QR غير صالح',
+  QR_WRONG_ISSUER: 'هذا الرمز ليس من تطبيق هذه الاستراحة',
   QR_EXPIRED: 'انتهت صلاحية الرمز. اطلب من صاحبه الضغط على «رمز جديد»',
   QR_SIGNATURE_INVALID: 'رمز QR غير موثّق أو مزوّر',
   QR_REPLAYED: 'تم استخدام هذا الرمز من قبل، اطلب رمزاً جديداً',
@@ -46,6 +47,7 @@ const AR: Record<string, string> = {
   OTP_INVALID: 'الرمز غير صحيح أو منتهي',
   RATE_LIMITED: 'محاولات كثيرة، حاول لاحقاً',
   DUPLICATE: 'مسجّل من قبل',
+  CONFLICT: 'تم تنفيذ هذه العملية من قبل أو تغيّرت البيانات. حدّث الصفحة وحاول مرة أخرى.',
   DEVICE_REVOKED_LOCAL: 'الجهاز ملغى',
   OFFLINE_EXPIRED: 'انتهت مدة العمل بدون إنترنت، يجب المزامنة',
 };

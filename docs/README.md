@@ -35,6 +35,7 @@ This platform replaces the manual process with a **traceable digital ledger**:
 | 09 | [Operations](09-operations.md) | SLOs, alerts, runbooks, backups, tenant lifecycle |
 | 10 | [Decision log (ADRs)](10-decision-log.md) | Why each major choice was made |
 | 11 | [Roadmap, testing, risks](11-roadmap-testing-risks.md) | Delivery plan, test strategy, open risks |
+| 13 | [CI/CD](13-ci-cd.md) | How is every change tested and deployed? |
 
 ## 3. System at a glance
 

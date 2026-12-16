@@ -22,9 +22,28 @@ function secret(name: string): Buffer {
   return Buffer.from(`dev-only-${name}-`.padEnd(32, 'x')).subarray(0, 32);
 }
 
+/** production | staging | development | test. Staging runs NODE_ENV=production plus the E2E helpers below. */
+const deployEnv = process.env.DEPLOY_ENV || (isProd ? 'production' : nodeEnv);
+if (!['production', 'staging', 'development', 'test'].includes(deployEnv)) throw new Error('DEPLOY_ENV must be production or staging');
+
+function testPhonePrefix(): string {
+  const p = (process.env.TEST_PHONE_PREFIX ?? '').trim();
+  if (!p) return '';
+  if (!/^\+[1-9]\d{5,10}$/.test(p)) throw new Error('TEST_PHONE_PREFIX must look like +2010999');
+  if (deployEnv === 'production') throw new Error('TEST_PHONE_PREFIX is for staging only (DEPLOY_ENV=staging)');
+  return p;
+}
+
 export const config = {
   nodeEnv,
   isProd,
+  deployEnv,
+  isStaging: deployEnv === 'staging',
+  /**
+   * Staging only: phone numbers starting with this prefix are test accounts used by the automated browser tests.
+   * Their sign-in code is shown on screen instead of being sent by SMS. Empty = off.
+   */
+  testPhonePrefix: testPhonePrefix(),
   isTest: nodeEnv === 'test',
   port: Number(process.env.PORT ?? 4000),
   databaseUrl: env('DATABASE_URL', 'postgres://tf_app:tf_app_dev@localhost:5434/takefive'),

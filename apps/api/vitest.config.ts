@@ -16,6 +16,8 @@ export default defineConfig({
       OTP_PROVIDER: 'console',
       VAPID_PUBLIC_KEY: '',
       VAPID_PRIVATE_KEY: '',
+      // Staging test numbers (test/staging.test.ts); no other test uses this prefix.
+      TEST_PHONE_PREFIX: '+2010999',
     },
   },
 });

@@ -1,0 +1,157 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { call } from '../lib/api.js';
+import {
+  adminSignIn, btn, cashierSignIn, confirmModal, DESKTOP, driverQr, expectCleanScreen, openApp, PHONE, problems, showToCamera, touch,
+} from '../lib/browser.js';
+import { loadState, URLS, type RunState } from '../lib/env.js';
+
+/**
+ * One real day at the rest stop, in the built apps, with the camera fed by the test:
+ *   a driver signs up on the phone → the admin approves → the gate cashier scans the driver's QR and records the arrival
+ *   (points + meal) → the driver sees the meal at once → the kitchen scans and hands the meal out → the driver's meal is
+ *   used up → the admin sees the arrival in the flow analysis. Then every admin screen on desktop and phone, with an
+ *   accessibility scan (non-functional).
+ */
+test.describe.configure({ mode: 'serial' });
+
+let s: RunState;
+let admin: Page, driver: Page, gate: Page, kitchen: Page;
+
+test.beforeAll(async ({ browser }) => {
+  s = loadState();
+  admin = await openApp(browser, 'admin', URLS.admin, DESKTOP);
+  driver = await openApp(browser, 'driver', URLS.driver, PHONE);
+});
+test.afterAll(async () => {
+  for (const p of [admin, driver, gate, kitchen]) await p?.context().close();
+});
+
+test('admin signs in with password and authenticator code', async () => {
+  await adminSignIn(admin, s.seed.email, s.seed.password, s.seed.totp_secret);
+});
+
+test('driver signs up on the phone with a sign-in code', async () => {
+  await driver.getByLabel('رقم الهاتف').fill(s.driver.phone);
+  await btn(driver, 'متابعة').click();
+  const code = await driver.locator('.ltr').filter({ hasText: /^\d{6}$/ }).first().innerText();
+  await driver.getByLabel('رمز التحقق').fill(code);
+  await btn(driver, 'دخول').click();
+  await btn(driver, /سائق/).first().click();
+  await driver.getByLabel('الاسم بالكامل').fill(s.driver.name);
+  await driver.getByLabel('رقم رخصة القيادة').fill(s.driver.license);
+  await driver.getByLabel('رقم لوحة المركبة').fill(s.driver.plate);
+  await btn(driver, 'إرسال للمراجعة').click();
+  await expect(driver.getByText('طلبك قيد المراجعة')).toBeVisible();
+});
+
+test('admin approves the driver; the driver gets a QR code', async () => {
+  await admin.goto(URLS.admin + '/drivers');
+  const row = admin.locator('tr', { hasText: s.driver.name });
+  await row.getByRole('button', { name: 'قبول' }).click();
+  await confirmModal(admin, 'قبول');
+  await expect(row).toHaveCount(0);
+  // The approval reaches the phone live; the refresh button is only a fallback if it did not.
+  const qr = driver.locator('.qr-frame canvas');
+  const live = await qr.waitFor({ timeout: 10_000 }).then(() => true, () => false);
+  if (!live) await btn(driver, 'تحديث الحالة').click();
+  await expect(qr).toBeVisible();
+  if (!live) test.info().annotations.push({ type: 'warning', description: 'approval did not reach the driver live; needed a refresh' });
+  await touch(driver);
+});
+
+test('gate cashier pairs the device by camera and signs in', async ({ browser }) => {
+  gate = await openApp(browser, 'gate', URLS.cashier, PHONE);
+  await cashierSignIn(gate, s.gate);
+});
+
+test('gate scans the driver: arrival alone gives points and the meal', async () => {
+  await showToCamera(gate, await driverQr(driver));
+  await btn(gate, 'لا، السائق وحده').waitFor();
+  await showToCamera(gate, null);
+  await btn(gate, 'لا، السائق وحده').click();
+  await btn(gate, new RegExp(s.vehicle.name)).click();
+  await btn(gate, 'تأكيد', true).click();
+  await expect(gate.getByText(/تم منح/).first()).toBeVisible();
+  await expect(gate.getByText(new RegExp(s.food.kindName)).first()).toBeVisible();
+});
+
+test('driver sees the meal at once, without reloading', async () => {
+  const meal = driver.locator('.card', { hasText: 'وجبتك' });
+  await expect(meal).toContainText(s.food.kindName);
+  await expect(meal).toContainText(/صالحة حتى/);
+});
+
+test('kitchen cashier scans the driver and hands out the meal', async ({ browser }) => {
+  kitchen = await openApp(browser, 'kitchen', URLS.cashier, PHONE);
+  await cashierSignIn(kitchen, s.kitchen);
+  const fresh = btn(driver, 'رمز جديد');
+  if (await fresh.isVisible()) await fresh.click();
+  await driver.waitForTimeout(500);
+  await showToCamera(kitchen, await driverQr(driver));
+  await expect(kitchen.getByText(s.driver.name).first()).toBeVisible();
+  await showToCamera(kitchen, null);
+  // The meal is filled in already: one of the item for each kind in the wallet.
+  await expect(kitchen.locator('.item-row', { hasText: s.food.itemName })).toBeVisible();
+  await btn(kitchen, 'صرف', true).click();
+  await expect(btn(kitchen, 'العميل التالي')).toBeVisible();
+  expect(await kitchen.evaluate(() => (window as any).__prints)).toBeGreaterThan(0); // the receipt was printed
+});
+
+test('driver\'s meal is used up, live', async () => {
+  await expect.poll(async () => (await driver.locator('.card', { hasText: 'وجبتك' }).allInnerTexts()).join(' ').includes(s.food.kindName), { timeout: 15_000 }).toBe(false);
+});
+
+test('admin: the arrival shows in the flow analysis for this driver (100% alone)', async () => {
+  await admin.goto(URLS.admin + '/analytics?period=today');
+  await admin.getByLabel('السائقون (واحد أو مجموعة)').fill(s.driver.name);
+  await admin.getByRole('button', { name: new RegExp(s.driver.name) }).click();
+  await expect(admin.locator('[role="img"][aria-label="معه ركاب ٠٪، فارغ ١٠٠٪"]')).toBeVisible();
+});
+
+test('admin: the driver record shows the visit and the meal', async () => {
+  const [d] = await call<any[]>(s.token, 'GET', `/v1/admin/drivers?q=${encodeURIComponent(s.driver.name)}`);
+  expect(d).toBeTruthy();
+  const food = await call<any>(s.token, 'GET', `/v1/admin/drivers/${d.id}/food`);
+  expect(JSON.stringify(food)).toContain('redeem');
+});
+
+const ADMIN_PAGES = ['', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
+  'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings'];
+
+test('admin: every screen on desktop and phone is clean and has no serious accessibility problem', async () => {
+  const report: string[] = [];
+  for (const vp of [DESKTOP, PHONE]) {
+    await admin.setViewportSize(vp);
+    for (const path of ADMIN_PAGES) {
+      await admin.goto(`${URLS.admin}/${path}`);
+      await admin.locator('.spinner').first().waitFor({ state: 'detached' }).catch(() => undefined);
+      await admin.waitForTimeout(300);
+      await expectCleanScreen(admin, `/${path} at ${vp.width}px`);
+      if (vp === DESKTOP) {
+        const axe = await new AxeBuilder({ page: admin }).withTags(['wcag2a', 'wcag2aa']).analyze();
+        for (const v of axe.violations) report.push(`/${path}: [${v.impact}] ${v.id} (${v.nodes.length}) ${v.help}`);
+      }
+    }
+  }
+  test.info().annotations.push({ type: 'accessibility', description: report.join('\n') || 'no violations' });
+  const blocking = report.filter((r) => /\[(critical|serious)\]/.test(r));
+  expect(blocking, 'serious or critical accessibility problems').toEqual([]);
+});
+
+test('driver and cashier screens are clean on a phone', async () => {
+  for (const [p, base, paths] of [[driver, URLS.driver, ['', 'history', 'withdraw', 'notifications']], [gate, URLS.cashier, ['', 'queue', 'activity']], [kitchen, URLS.cashier, ['', 'activity']]] as const) {
+    for (const path of paths) {
+      await p.goto(`${base}/${path}`);
+      await p.waitForTimeout(700);
+      await expectCleanScreen(p, `${base}/${path}`);
+    }
+    const axe = await new AxeBuilder({ page: p }).withTags(['wcag2a', 'wcag2aa']).analyze();
+    expect(axe.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious').map((v) => `${v.id} (${v.nodes.length}): ${v.help} → ${v.nodes[0]?.target.join(' ')}`),
+      `${base} serious or critical accessibility problems`).toEqual([]);
+  }
+});
+
+test('no page error and no server error during the whole journey', () => {
+  expect(problems).toEqual([]);
+});

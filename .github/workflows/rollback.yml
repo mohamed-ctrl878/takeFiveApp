@@ -1,0 +1,23 @@
+# Manual: put the previous version back on the staging server (images and app files; database changes stay).
+name: Rollback staging
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: staging
+    concurrency: { group: staging, cancel-in-progress: false }
+    steps:
+      - name: Roll back
+        env:
+          KEY: ${{ secrets.STAGING_SSH_KEY }}
+          KNOWN: ${{ secrets.STAGING_KNOWN_HOSTS }}
+          HOST: ${{ secrets.STAGING_HOST }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/staging && chmod 600 ~/.ssh/staging
+          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/staging -o BatchMode=yes "root@$HOST" rollback
+          ssh -i ~/.ssh/staging -o BatchMode=yes "root@$HOST" version | tee -a "$GITHUB_STEP_SUMMARY"

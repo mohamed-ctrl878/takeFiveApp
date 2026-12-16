@@ -96,7 +96,7 @@ function StackedColumns({ cols, mode, height = 260, maxLabels = 8 }: { cols: Col
 
   return (
     <div ref={ref} style={{ position: 'relative', direction: 'ltr' }} onMouseLeave={() => setHover(null)}>
-      <svg width={width} height={height} role="img" aria-label="عدد الوصول عبر الوقت: معه ركاب وفارغ" style={{ display: 'block', fontFamily: 'inherit' }}>
+      <svg width={width} height={height} role="group" aria-label="عدد الوصول عبر الوقت: معه ركاب وفارغ" style={{ display: 'block', fontFamily: 'inherit' }}>
         {ticks.map((v) => (
           <g key={v}>
             <line x1={left} x2={width - right} y1={y(v)} y2={y(v)} stroke={GRID} strokeWidth={1} />
@@ -124,7 +124,7 @@ function StackedColumns({ cols, mode, height = 260, maxLabels = 8 }: { cols: Col
         })}
         {/* Hit targets: the whole column slot, bigger than the bar. */}
         {cols.map((c, i) => (
-          <rect key={`hit-${c.key}`} x={slotX(i)} y={top} width={slot} height={plotH} fill="transparent" tabIndex={0}
+          <rect key={`hit-${c.key}`} x={slotX(i)} y={top} width={slot} height={plotH} fill="transparent" tabIndex={0} role="img"
             aria-label={`${c.tip}: معه ركاب ${c.with_passengers}، فارغ ${c.alone}`}
             onMouseMove={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} style={{ outline: 'none' }} />
         ))}
@@ -169,14 +169,19 @@ function SplitBar({ c }: { c: Counts }) {
   const total = c.with_passengers + c.alone;
   if (!total) return null;
   const a = pct(c.with_passengers, total), b = Math.round((100 - a) * 10) / 10;
+  // The percentages sit under the bar in the text colour: white on these series colours is below 4.5:1 contrast.
   const block = (v: number, color: string, label: string) => v > 0 && (
-    <div title={`${label}: ${fmtPct(v)}`} style={{ flex: `${v} 1 0`, background: color, borderRadius: 4, color: '#fff', fontWeight: 800, fontSize: '.85rem', display: 'flex', alignItems: 'center', paddingInline: 8, minWidth: 0, overflow: 'visible', whiteSpace: 'nowrap' }}>
+    <div title={`${label}: ${fmtPct(v)}`} style={{ flex: `${v} 1 0`, background: color, borderRadius: 4, minWidth: 0 }} />
+  );
+  const value = (v: number) => v > 0 && (
+    <div style={{ flex: `${v} 1 0`, minWidth: 0, paddingInline: 2, fontWeight: 800, fontSize: '.85rem', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
       {v >= 12 ? fmtPct(v) : ''}
     </div>
   );
   return (
-    <div role="img" aria-label={`معه ركاب ${fmtPct(a)}، فارغ ${fmtPct(b)}`} style={{ display: 'flex', gap: 2, height: 28 }}>
-      {block(a, WITH, 'معه ركاب')}{block(b, ALONE, 'فارغ')}
+    <div role="img" aria-label={`معه ركاب ${fmtPct(a)}، فارغ ${fmtPct(b)}`}>
+      <div style={{ display: 'flex', gap: 2, height: 20 }}>{block(a, WITH, 'معه ركاب')}{block(b, ALONE, 'فارغ')}</div>
+      <div style={{ display: 'flex', gap: 2, marginTop: 4 }} aria-hidden>{value(a)}{value(b)}</div>
     </div>
   );
 }

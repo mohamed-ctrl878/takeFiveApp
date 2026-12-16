@@ -14,8 +14,9 @@ COPY apps/api/package.json apps/api/
 COPY apps/web-driver/package.json apps/web-driver/
 COPY apps/web-scanner/package.json apps/web-scanner/
 COPY apps/web-admin/package.json apps/web-admin/
+COPY tests/e2e/package.json tests/e2e/
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
-    pnpm install --frozen-lockfile
+    pnpm install --frozen-lockfile --filter '!@tf/e2e'
 COPY . .
 RUN pnpm --filter @tf/domain --filter @tf/qr-protocol build \
  && pnpm --filter @tf/api build \
@@ -27,7 +28,11 @@ RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
 FROM node:20-alpine AS api
 ENV NODE_ENV=production
 WORKDIR /app
-RUN apk add --no-cache tini && addgroup -S tf && adduser -S tf -G tf && mkdir -p /data/storage && chown tf:tf /data/storage
+# Security updates of the base system; npm and corepack are not needed to run the API, and they carry most of the
+# known vulnerabilities of the Node image, so they are removed (the CI image scan blocks on critical ones).
+RUN apk upgrade --no-cache && apk add --no-cache tini \
+ && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+ && addgroup -S tf && adduser -S tf -G tf && mkdir -p /data/storage && chown tf:tf /data/storage
 COPY --from=build --chown=tf:tf /out/api/node_modules ./node_modules
 COPY --from=build --chown=tf:tf /out/api/package.json ./package.json
 COPY --from=build --chown=tf:tf /src/apps/api/dist ./dist
@@ -39,6 +44,7 @@ ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "dist/server.js"]
 
 FROM caddy:2-alpine AS web
+RUN apk upgrade --no-cache
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /src/apps/web-driver/dist /srv/driver
 COPY --from=build /src/apps/web-scanner/dist /srv/cashier

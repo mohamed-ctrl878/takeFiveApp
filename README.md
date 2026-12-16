@@ -82,8 +82,11 @@ recipient, asset and amount. Deductions stay owner-only.
 ## Tests
 
 ```bash
-corepack pnpm@9.15.0 test   # 103 tests: domain, QR protocol, and API integration (needs the DB container)
+corepack pnpm@9.15.0 test   # unit (domain, QR protocol, app helpers) and API integration (needs the DB container)
 ```
+
+Browser E2E (Playwright), performance (k6), security and size checks run in GitHub Actions on every push, and again on
+the staging server after each automatic deployment: see [docs/13-ci-cd.md](docs/13-ci-cd.md).
 
 The API suite creates a throwaway `takefive_test` database. It covers every doc 06 §12 must-pass offline
 scenario, ledger concurrency (no overdraft under parallel spends), append-only enforcement, auth lockouts,
@@ -106,6 +109,9 @@ refresh-token reuse detection, and the full reward → purchase → withdrawal f
   reconciliation, daily summary, cleanup.
 
 ## Production deployment
+
+**Automatic (CI/CD):** every push to `master` that passes all tests is deployed to the staging server by GitHub Actions,
+then tested there. One-time setup and how it works: [docs/13-ci-cd.md](docs/13-ci-cd.md). The manual steps below still work.
 
 One Ubuntu server (DigitalOcean, 2 GB) runs everything with Docker Compose: Postgres, API, worker, Caddy (serves the
 three PWAs, automatic HTTPS) and nightly backups. With no domain, hosts are `app.|cashier.|admin.<ip-dashed>.sslip.io`.

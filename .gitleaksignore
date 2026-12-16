@@ -1,0 +1,2 @@
+# Example Idempotency-Key (a UUID) in the API documentation, not a secret
+ba6afd7f87c0be890017f71716ac361ebeb1496c:docs/04-api-and-flows.md:generic-api-key:53

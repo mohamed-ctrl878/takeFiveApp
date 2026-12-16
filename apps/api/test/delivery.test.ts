@@ -26,7 +26,8 @@ describe('OTP delivery providers', () => {
   it('codes reach the app in production only in the explicit screen mode', async () => {
     const load = async (provider: string) => {
       vi.resetModules();
-      for (const [k, v] of Object.entries({ NODE_ENV: 'production', OTP_PROVIDER: provider, JWT_SECRET: 'x'.repeat(44), OTP_HTTP_URL: 'https://sms.example',
+      // A production server never has the staging test-number prefix (config refuses it there).
+      for (const [k, v] of Object.entries({ NODE_ENV: 'production', TEST_PHONE_PREFIX: '', OTP_PROVIDER: provider, JWT_SECRET: 'x'.repeat(44), OTP_HTTP_URL: 'https://sms.example',
         FIELD_ENC_KEY: Buffer.alloc(32, 1).toString('base64'), HASH_PEPPER: Buffer.alloc(32, 2).toString('base64') })) vi.stubEnv(k, v);
       return (await import('../src/config.js')).config;
     };

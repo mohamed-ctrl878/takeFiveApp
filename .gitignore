@@ -9,3 +9,7 @@ apps/api/storage/
 apps/api/.test-storage/
 infra/certs/
 deploy/*.tar.gz
+
+# CI stack (scripts/ci/stack.sh)
+deploy/.env.ci
+deploy/.ci-backups/
