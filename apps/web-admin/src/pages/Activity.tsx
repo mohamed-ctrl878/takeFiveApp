@@ -8,7 +8,7 @@ import {
 import { api } from '../lib';
 
 /** Filters live in the address, so a filtered view survives a reload and can be shared. */
-function useParams() {
+export function useParams() {
   const [sp, setSp] = useSearchParams();
   const get = (k: string, d = '') => sp.get(k) ?? d;
   const set = (changes: Record<string, string | undefined>) => setSp((prev) => {
@@ -18,14 +18,14 @@ function useParams() {
   }, { replace: true });
   return { sp, get, set };
 }
-type P = ReturnType<typeof useParams>;
+export type P = ReturnType<typeof useParams>;
 
 const cairoDay = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(d);
 const shift = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 const PRESETS: [string, string][] = [['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'آخر ٧ أيام'], ['month', 'هذا الشهر'], ['last_month', 'الشهر الماضي'], ['all', 'الكل'], ['custom', 'فترة محددة']];
 
 /** The period as API bounds: local date, or date and time ("2026-12-15T18:00"). */
-function periodOf(p: P): { from?: string; to?: string } {
+export function periodOf(p: P): { from?: string; to?: string } {
   const today = cairoDay(new Date());
   switch (p.get('period', 'week')) {
     case 'today': return { from: today, to: today };
@@ -45,9 +45,9 @@ function periodOf(p: P): { from?: string; to?: string } {
   }
 }
 
-const query = (o: Record<string, string | undefined>) => new URLSearchParams(Object.entries(o).filter((e): e is [string, string] => !!e[1])).toString();
+export const query = (o: Record<string, string | undefined>) => new URLSearchParams(Object.entries(o).filter((e): e is [string, string] => !!e[1])).toString();
 
-function PeriodBar({ p }: { p: P }) {
+export function PeriodBar({ p }: { p: P }) {
   const period = p.get('period', 'week');
   return (
     <div className="card stack" style={{ gap: '.7rem' }}>
@@ -95,7 +95,7 @@ function Filters({ p, children }: { p: P; children: ReactNode }) {
   );
 }
 
-function Kpi({ icon, v, k, on, onClick }: { icon: ReactNode; v: ReactNode; k: string; on?: boolean; onClick?: () => void }) {
+export function Kpi({ icon, v, k, on, onClick }: { icon: ReactNode; v: ReactNode; k: string; on?: boolean; onClick?: () => void }) {
   const body = <><span className="ic">{icon}</span><span><span className="v">{v}</span><span className="k">{k}</span></span></>;
   return onClick
     ? <button type="button" aria-pressed={!!on} className="card stat" style={{ cursor: 'pointer', font: 'inherit', textAlign: 'start', border: `2px solid ${on ? 'var(--navy)' : 'transparent'}` }} onClick={onClick}>{body}</button>

@@ -206,3 +206,90 @@ export async function driverRank(f: z.infer<typeof rankFilter>) {
      ORDER BY ${sort} DESC, (with_passengers + alone) DESC, last_visit_at DESC
      LIMIT ${w.p(f.limit)}`, w.params);
 }
+
+// ───────── Driver flow: arrivals over time, alone vs with passengers ─────────
+
+export const BUCKETS = ['hour', 'day', 'week', 'month'] as const;
+export type Bucket = (typeof BUCKETS)[number];
+const MAX_POINTS = 400;
+const BUCKET_HOURS: Record<Bucket, number> = { hour: 1, day: 24, week: 168, month: 730 };
+
+export const flowFilter = z.object({
+  ...period,
+  /** One driver or a group: comma separated ids. Empty = all drivers. */
+  driver_ids: z.string().max(40 * 50).optional()
+    .transform((s) => (s ? [...new Set(s.split(',').map((x) => x.trim()).filter(Boolean))] : []))
+    .pipe(z.array(z.string().uuid()).max(50)),
+  bucket: z.enum(['auto', ...BUCKETS]).default('auto'),
+});
+export type FlowFilter = z.infer<typeof flowFilter>;
+
+/** The smallest step that keeps the chart readable; a step the owner picked is kept unless it would draw too many columns. */
+export function pickBucket(asked: FlowFilter['bucket'], spanHours: number): Bucket {
+  const auto: Bucket = spanHours <= 48 ? 'hour' : spanHours <= 92 * 24 ? 'day' : spanHours <= 730 * 24 ? 'week' : 'month';
+  let b: Bucket = asked === 'auto' ? auto : asked;
+  while (b !== 'month' && spanHours / BUCKET_HOURS[b] > MAX_POINTS) b = BUCKETS[BUCKETS.indexOf(b) + 1]!;
+  return b;
+}
+
+/**
+ * Drivers only (companions do not bring passengers), rewarded arrivals only: «with passengers» = POINTS_AND_CASH,
+ * «alone» = POINTS. Visits recorded without a reward are not part of the flow. Times are the rest's local time.
+ */
+export async function driverFlow(f: FlowFilter) {
+  const tz = await timezone();
+  const w = new Where();
+  const t = w.p(tz);
+  w.add(`dp.member_type = 'driver'`);
+  w.add(`v.outcome IN ('POINTS', 'POINTS_AND_CASH')`);
+  w.period('v.occurred_at', tz, f);
+  if (f.driver_ids.length) w.add(`v.driver_id = ANY(${w.p(f.driver_ids)}::uuid[])`);
+  const base = `SELECT (v.occurred_at AT TIME ZONE ${t}) AS lt, v.outcome, v.driver_id
+    FROM visits v JOIN driver_profiles dp ON dp.user_id = v.driver_id ${w.sql}`;
+  const wp = `count(*) FILTER (WHERE outcome = 'POINTS_AND_CASH')::int AS with_passengers, count(*) FILTER (WHERE outcome = 'POINTS')::int AS alone`;
+
+  // Queries that do not draw the time axis use only the filter's own parameters (unused ones make Postgres fail).
+  const own = [...w.params];
+  // The span drawn: the chosen period (up to now), or from the first to the last arrival.
+  const nowLocal = `(now() AT TIME ZONE ${t})`;
+  const lo = f.from ? `${w.p(f.from)}::timestamp` : `(SELECT min(lt) FROM base)`;
+  const hi = f.to
+    ? `LEAST(${w.p(f.to.length === 10 ? nextDay(f.to) : f.to)}::timestamp - interval '1 second', ${nowLocal})`
+    : f.from ? nowLocal : `(SELECT max(lt) FROM base)`;
+  const span = await one(pool,
+    `WITH base AS (${base}) SELECT to_char(${lo}, 'YYYY-MM-DD"T"HH24:MI') AS lo, to_char(${hi}, 'YYYY-MM-DD"T"HH24:MI') AS hi,
+       EXTRACT(EPOCH FROM (${hi}) - (${lo})) / 3600 AS hours`, w.params);
+  const bucket = pickBucket(f.bucket, Math.max(0, Number(span?.hours ?? 0)));
+
+  const [totals, series, byHour, byWeekday, byDriver] = await Promise.all([
+    one(pool, `WITH base AS (${base}) SELECT count(*)::int AS total, ${wp}, count(DISTINCT driver_id)::int AS drivers FROM base`, own),
+    span?.lo && span?.hi
+      ? many(pool,
+        `WITH base AS (${base}),
+           g AS (SELECT generate_series(date_trunc('${bucket}', ${lo}), date_trunc('${bucket}', ${hi}), interval '1 ${bucket}') AS t)
+         SELECT to_char(g.t, 'YYYY-MM-DD"T"HH24:MI') AS t,
+           count(b.lt) FILTER (WHERE b.outcome = 'POINTS_AND_CASH')::int AS with_passengers,
+           count(b.lt) FILTER (WHERE b.outcome = 'POINTS')::int AS alone
+         FROM g LEFT JOIN base b ON date_trunc('${bucket}', b.lt) = g.t GROUP BY g.t ORDER BY g.t`, w.params)
+      : Promise.resolve([]),
+    many(pool,
+      `WITH base AS (${base}) SELECT h.h AS hour,
+         count(b.lt) FILTER (WHERE b.outcome = 'POINTS_AND_CASH')::int AS with_passengers, count(b.lt) FILTER (WHERE b.outcome = 'POINTS')::int AS alone
+       FROM generate_series(0, 23) h(h) LEFT JOIN base b ON EXTRACT(HOUR FROM b.lt) = h.h GROUP BY h.h ORDER BY h.h`, own),
+    // 0 = Saturday … 6 = Friday (the Egyptian week).
+    many(pool,
+      `WITH base AS (${base}) SELECT d.d AS day,
+         count(b.lt) FILTER (WHERE b.outcome = 'POINTS_AND_CASH')::int AS with_passengers, count(b.lt) FILTER (WHERE b.outcome = 'POINTS')::int AS alone
+       FROM generate_series(0, 6) d(d) LEFT JOIN base b ON (EXTRACT(DOW FROM b.lt)::int + 1) % 7 = d.d GROUP BY d.d ORDER BY d.d`, own),
+    many(pool,
+      `WITH base AS (${base}) SELECT b.driver_id, u.name AS driver_name, dp.plate, count(*)::int AS total, ${wp},
+         to_char(max(b.lt), 'YYYY-MM-DD"T"HH24:MI') AS last_at
+       FROM base b JOIN users u ON u.id = b.driver_id JOIN driver_profiles dp ON dp.user_id = b.driver_id
+       GROUP BY b.driver_id, u.name, dp.plate ORDER BY total DESC, with_passengers DESC, u.name LIMIT 100`, own),
+  ]);
+  const selected = f.driver_ids.length
+    ? await many(pool, `SELECT u.id AS driver_id, u.name AS driver_name, p.plate FROM users u JOIN driver_profiles p ON p.user_id = u.id
+        WHERE u.id = ANY($1::uuid[]) ORDER BY u.name`, [f.driver_ids])
+    : [];
+  return { bucket, from: span?.lo ?? null, to: span?.hi ?? null, totals, series, by_hour: byHour, by_weekday: byWeekday, by_driver: byDriver, selected };
+}

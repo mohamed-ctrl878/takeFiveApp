@@ -17,7 +17,7 @@ import { snapshotRules } from '../services/reward-table.js';
 import { getRest } from '../services/settings.js';
 import { resolveFlagged } from '../services/sync.js';
 import { decideGrant, listGrantRequests } from '../services/grant-requests.js';
-import { driverRank, listOrders, listVisits, orderFilter, rankFilter, salesSummary, visitFilter, visitSummary } from '../services/reports.js';
+import { driverFlow, driverRank, flowFilter, listOrders, listVisits, orderFilter, rankFilter, salesSummary, visitFilter, visitSummary } from '../services/reports.js';
 import { cancelCard, cardsForPrint, createCards, linkCard } from '../services/cards.js';
 import { adjustFood, decideExtra, foodHistory, foodWallet } from '../services/food.js';
 import { withdrawalRoutes } from './withdrawals.js';
@@ -605,6 +605,7 @@ adminRouter.get('/orders', h(async (req, res) => { res.json(await listOrders(ord
 /** Counts for the visits and sales page: same filters as the lists, without their row limit. */
 adminRouter.get('/reports/visits', h(async (req, res) => { res.json(await visitSummary(visitFilter.parse(req.query))); }));
 adminRouter.get('/reports/sales', h(async (req, res) => { res.json(await salesSummary(orderFilter.parse(req.query))); }));
+adminRouter.get('/reports/flow', h(async (req, res) => { res.json(await driverFlow(flowFilter.parse(req.query))); }));
 adminRouter.get('/reports/driver-rank', h(async (req, res) => { res.json(await driverRank(rankFilter.parse(req.query))); }));
 
 // ───────── Admin grants (owner and admins) ─────────
