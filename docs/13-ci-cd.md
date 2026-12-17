@@ -13,12 +13,12 @@ flowchart LR
   push --> sec[Security<br/>audit + secrets]
   push --> img[Production images<br/>+ image scan]
   img --> e2e[E2E + load test<br/>on the images, CI stack]
-  build & unit & int & sec & e2e --> dep{master?}
+  build & unit & int & sec & e2e --> dep{main?}
   dep -->|yes| deploy[Deploy to staging<br/>backup, migrate, start<br/>auto rollback if down]
   deploy --> e2es[E2E + light load<br/>on staging]
 ```
 
-Every push and pull request runs jobs 1 to 6. A push to `master` with everything green also deploys the
+Every push and pull request runs jobs 1 to 6. A push to `main` with everything green also deploys the
 **same images that were tested** to staging, then tests staging. Nothing is rebuilt on the server.
 
 | Kind | What | Where |
@@ -67,14 +67,14 @@ additive, so the previous version keeps working.
 ## One-time setup
 
 1. GitHub: create a **private** repository, then on the PC:
-   `git remote add origin https://github.com/<user>/<repo>.git` and `git push -u origin master`.
+   `git remote add origin https://github.com/<user>/<repo>.git` and `git push -u origin main`.
 2. Server (once, by hand, with the package that contains these changes): `tf update /root/takefive-deploy.tar.gz`,
    then `tf staging on`, then `tf ci-key 164.92.208.204`.
 3. GitHub → Settings → Secrets and variables → Actions: add `STAGING_HOST`, `STAGING_KNOWN_HOSTS`, `STAGING_SSH_KEY`
    with the values `tf ci-key` printed.
-4. Optional: Settings → Branches → protect `master` (require the CI checks) and work in branches with pull requests.
+4. Optional: Settings → Branches → protect `main` (require the CI checks) and work in branches with pull requests.
 
-From then on every push to `master` is tested and deployed automatically.
+From then on every push to `main` is tested and deployed automatically.
 
 ## Running the tests on a PC
 

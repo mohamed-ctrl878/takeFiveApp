@@ -2,7 +2,7 @@
 #
 # Every push and pull request:  typecheck + build → unit → integration (PostgreSQL) → security → images
 #                               → E2E + performance on those images (throw-away stack on the runner)
-# Push to master, all green:    deploy the same images to the staging server → E2E + light performance on staging
+# Push to main, all green:    deploy the same images to the staging server → E2E + light performance on staging
 #
 # Secrets (Settings → Secrets and variables → Actions), printed by `tf ci-key` on the server:
 #   STAGING_HOST, STAGING_KNOWN_HOSTS, STAGING_SSH_KEY
@@ -12,12 +12,12 @@ on:
   push:
     branches: ['**']
   pull_request:
-    branches: [master]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -219,7 +219,7 @@ jobs:
   deploy-staging:
     name: Deploy to staging
     needs: [build, unit, integration, security, e2e]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: staging
