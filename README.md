@@ -139,3 +139,5 @@ All settings live in `apps/api/.env` (template: `apps/api/.env.example`).
   - `twilio` sends by SMS or WhatsApp (`OTP_CHANNEL`).
   - `http` works with any SMS gateway that has an HTTP API, through a URL and body template with `{phone}`, `{phone_local}`, `{phone_intl}`, `{code}` and `{message}`.
 - **Phone notifications:** `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` from `pnpm gen-vapid`. Without them, notifications stay in-app only. Drivers turn them on from the Notifications tab.
+#   t a k e F i v e A p p  
+ 
