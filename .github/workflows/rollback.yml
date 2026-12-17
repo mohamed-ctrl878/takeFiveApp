@@ -17,7 +17,8 @@ jobs:
           HOST: ${{ secrets.STAGING_HOST }}
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "$KEY" > ~/.ssh/staging && chmod 600 ~/.ssh/staging
-          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
+          printf '%s\n' "$KEY" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' > ~/.ssh/staging && chmod 600 ~/.ssh/staging
+          ssh-keygen -y -f ~/.ssh/staging > /dev/null || { echo "::error::STAGING_SSH_KEY is not a valid key. Run 'tf ci-key' on the server again and copy from the BEGIN line to the END line, both included"; exit 1; }
+          printf '%s\n' "$KNOWN" | tr -d '\r' | sed 's/^[[:space:]]*//' | grep -v '^$' > ~/.ssh/known_hosts
           ssh -i ~/.ssh/staging -o BatchMode=yes "root@$HOST" rollback
           ssh -i ~/.ssh/staging -o BatchMode=yes "root@$HOST" version | tee -a "$GITHUB_STEP_SUMMARY"
