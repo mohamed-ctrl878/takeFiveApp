@@ -172,8 +172,8 @@ jobs:
       E2E_DRIVER_URL: https://driver.localhost
       E2E_CASHIER_URL: https://cashier.localhost
       E2E_ADMIN_URL: https://admin.localhost
-      E2E_SEED_CMD: bash scripts/ci/stack.sh seed
-      E2E_CLEANUP_CMD: bash scripts/ci/stack.sh cleanup
+      E2E_SEED_CMD: bash ${{ github.workspace }}/scripts/ci/stack.sh seed
+      E2E_CLEANUP_CMD: bash ${{ github.workspace }}/scripts/ci/stack.sh cleanup
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
