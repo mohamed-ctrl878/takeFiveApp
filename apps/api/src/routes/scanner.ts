@@ -4,7 +4,7 @@ import { DomainError } from '@tf/domain';
 import { many, one, pool, tx } from '../db.js';
 import { h } from '../http/async.js';
 import { actorOf, uuidParam } from '../http/ctx.js';
-import { auth, requireAuth, requireStation } from '../auth/middleware.js';
+import { auth, isKitchen, requireAuth, requireStation } from '../auth/middleware.js';
 import { newObjectKey, signedUrl } from '../lib/storage.js';
 import { emitRealtime } from '../services/notify.js';
 import { driverCard, scanDriverQr, useDriverQr, useKitchenQr } from '../services/drivers.js';
@@ -14,8 +14,10 @@ import { listGrantRequests, requestGrant } from '../services/grant-requests.js';
 import { counterWithdrawal } from '../services/withdrawals.js';
 import { cashierExtraLeft, foodWallet, redeemFood, requestExtra } from '../services/food.js';
 import { withdrawalRoutes } from './withdrawals.js';
+import { cashBalance, cashMovements, createReport, myReports, reportInput, stationMaterials } from '../services/staff-reports.js';
 
 export const scannerRouter = Router();
+const counter = (req: Parameters<typeof auth>[0]) => { const s = auth(req).station; return isKitchen(s) ? (s as 'food' | 'drinks') : undefined; };
 scannerRouter.use(requireAuth(['scanner']));
 
 // ───────── Kitchen / cafe: menu → scan → points deducted → receipt ─────────
@@ -51,7 +53,7 @@ scannerRouter.post('/kitchen/scan', requireStation('kitchen'), h(async (req, res
       `SELECT u.id AS driver_id, u.name, p.member_type, p.plate FROM users u JOIN driver_profiles p ON p.user_id = u.id
        WHERE u.id = $1 AND u.status = 'active' AND p.verification_status = 'approved'`, [p.mid]);
     if (!person) throw new DomainError('DRIVER_NOT_ACTIVE', 'Account is not active');
-    return { body: { person, card_serial: p.cardSerial ?? null, wallet: await foodWallet(c, p.mid), cashier_extra_left: await cashierExtraLeft(c, a.userId) }, used: p.realtime };
+    return { body: { person, card_serial: p.cardSerial ?? null, wallet: await foodWallet(c, p.mid, counter(req)), cashier_extra_left: await cashierExtraLeft(c, a.userId) }, used: p.realtime };
   });
   emitRealtime(r.used);
   res.json(r.body);
@@ -67,6 +69,7 @@ scannerRouter.post('/kitchen/redeem', requireStation('kitchen'), h(async (req, r
     const x = await redeemFood(c, {
       driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, lines: b.lines.map((l) => ({ itemId: l.item_id, qty: l.qty })),
       allowExtra: b.allow_extra, reason: b.reason, clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial },
+      station: counter(req),
     });
     return { ...x, receipt: await orderReceipt(c, x.orderId, a.userId), used: p.realtime };
   });
@@ -84,6 +87,7 @@ scannerRouter.post('/kitchen/extra-requests', requireStation('kitchen'), h(async
     const row = await requestExtra(c, {
       clientKey: b.client_key, driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null,
       lines: b.lines.map((l) => ({ itemId: l.item_id, qty: l.qty })), reason: b.reason, actor: { ...actorOf(req), cardSerial: p.cardSerial },
+      station: counter(req),
     });
     return { row, replayed: false };
   });
@@ -108,6 +112,28 @@ scannerRouter.get('/kitchen/sales', requireStation('kitchen'), h(async (req, res
        (SELECT COALESCE(sum(i.extra_qty), 0)::int FROM order_items i WHERE i.order_id = o.id) AS extra_units,
        (SELECT string_agg(i.name_snapshot || ' × ' || i.qty, '، ' ORDER BY i.name_snapshot) FROM order_items i WHERE i.order_id = o.id) AS items
      FROM orders o JOIN users u ON u.id = o.driver_id WHERE o.scanner_id = $1 AND o.status = 'paid' ORDER BY o.occurred_at DESC LIMIT 100`, [auth(req).userId]));
+}));
+
+// ───────── Reports of what the cashier receives (every station, its own kinds) ─────────
+/** What the report screen needs: the gate's cash in hand, or the counter's materials with their last approved count. */
+scannerRouter.get('/reports/form', h(async (req, res) => {
+  const a = auth(req);
+  const c = await pool.connect();
+  try {
+    if (a.station === 'gate') res.json({ station: 'gate', cash: await cashBalance(c, a.userId), movements: await cashMovements(c, a.userId, {}, 30) });
+    else res.json({ station: a.station, materials: (await stationMaterials(c, a.station as 'food' | 'drinks')).map((m) => ({ ...m, last_count: m.last_count && { ...m.last_count, qty: Number(m.last_count.qty) } })) });
+  } finally { c.release(); }
+}));
+scannerRouter.get('/reports', h(async (req, res) => {
+  const c = await pool.connect();
+  try { res.json(await myReports(c, auth(req).userId)); } finally { c.release(); }
+}));
+/** Online only. Idempotent on client_key: a report sent twice (lost answer) is recorded once. */
+scannerRouter.post('/reports', h(async (req, res) => {
+  const b = reportInput.parse(req.body);
+  const a = auth(req);
+  const r = await tx((c) => createReport(c, { input: b, scannerId: a.userId, deviceId: a.deviceId ?? null, station: a.station ?? 'gate', actor: actorOf(req) }));
+  res.status(r.replayed ? 200 : 201).json(r.report);
 }));
 
 // Everything below (rewards, withdrawals, additions, confirmed orders) is for gate cashiers.

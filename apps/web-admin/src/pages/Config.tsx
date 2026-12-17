@@ -3,21 +3,21 @@ import QRCode from 'qrcode';
 import {
   CheckCircle2, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users, UtensilsCrossed,
 } from 'lucide-react';
-import { ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
+import { ActionButton, askConfirm, askText, Badge, errorText, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
 import { api, isOwner } from '../lib';
 
 const pounds = (minor: number | null | undefined) => (minor == null ? '' : String(minor / 100));
 
-interface FoodKind { id: string; code: string; name_ar: string; sort: number; extra_max: number; active: boolean }
+interface FoodKind { id: string; code: string; name_ar: string; sort: number; extra_max: number; station: 'food' | 'drinks'; active: boolean }
 
 /** Food kinds of the visit meal. extra_max: what a kitchen cashier may add per person per visit without asking. */
 function FoodKinds({ kinds, onSaved }: { kinds: FoodKind[]; onSaved: () => Promise<unknown> }) {
-  const empty = { id: '', code: '', name_ar: '', extra_max: '1', sort: '0', active: true };
+  const empty = { id: '', code: '', name_ar: '', extra_max: '1', sort: '0', station: 'food', active: true };
   const [f, setF] = useState(empty);
   const [error, setError] = useState<unknown>();
   const save = async () => {
     setError(undefined);
-    const body = { code: f.code, name_ar: f.name_ar, extra_max: Number(f.extra_max), sort: Number(f.sort || 0), active: f.active };
+    const body = { code: f.code, name_ar: f.name_ar, extra_max: Number(f.extra_max), sort: Number(f.sort || 0), station: f.station, active: f.active };
     try {
       if (f.id) await api.patch(`/v1/admin/food/kinds/${f.id}`, body); else await api.post('/v1/admin/food/kinds', body);
       toast(f.id ? 'تم حفظ البند' : 'تمت إضافة البند'); setF(empty); await onSaved();
@@ -31,6 +31,7 @@ function FoodKinds({ kinds, onSaved }: { kinds: FoodKind[]; onSaved: () => Promi
       <div className="toolbar">
         <Field label="الرمز"><input className="ltr" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} placeholder="SANDWICH" /></Field>
         <Field label="البند"><input value={f.name_ar} onChange={(e) => setF({ ...f, name_ar: e.target.value })} placeholder="ساندويتش" /></Field>
+        <Field label="يصرفه"><select value={f.station} onChange={(e) => setF({ ...f, station: e.target.value })}><option value="food">كاشير الطعام</option><option value="drinks">كاشير المشروبات</option></select></Field>
         <Field label="الزيادة المسموحة"><input inputMode="numeric" style={{ width: 90 }} value={f.extra_max} onChange={(e) => setF({ ...f, extra_max: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
         <Field label="الترتيب"><input inputMode="numeric" style={{ width: 70 }} value={f.sort} onChange={(e) => setF({ ...f, sort: e.target.value.replace(/\D/g, '').slice(0, 3) })} /></Field>
         <label className="check"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> مفعّل</label>
@@ -40,12 +41,12 @@ function FoodKinds({ kinds, onSaved }: { kinds: FoodKind[]; onSaved: () => Promi
       <ErrorBox error={error} />
       {kinds.length > 0 && (
         <div className="table-wrap"><table>
-          <thead><tr><th>البند</th><th className="num">الزيادة المسموحة</th><th>الحالة</th><th /></tr></thead>
+          <thead><tr><th>البند</th><th>يصرفه</th><th className="num">الزيادة المسموحة</th><th>الحالة</th><th /></tr></thead>
           <tbody>{kinds.map((k) => (
             <tr key={k.id} style={{ opacity: k.active ? 1 : 0.5 }}>
-              <td>{k.name_ar} <span className="muted small ltr">{k.code}</span></td><td className="num">{k.extra_max}</td>
+              <td>{k.name_ar} <span className="muted small ltr">{k.code}</span></td><td>{k.station === 'drinks' ? 'المشروبات' : 'الطعام'}</td><td className="num">{k.extra_max}</td>
               <td><span className={`badge ${k.active ? 's-active' : 's-suspended'}`}>{k.active ? 'مفعّل' : 'موقوف'}</span></td>
-              <td><button className="btn small ghost" onClick={() => setF({ id: k.id, code: k.code, name_ar: k.name_ar, extra_max: String(k.extra_max), sort: String(k.sort), active: k.active })}><Pencil {...ic} />تعديل</button></td>
+              <td><button className="btn small ghost" onClick={() => setF({ id: k.id, code: k.code, name_ar: k.name_ar, extra_max: String(k.extra_max), sort: String(k.sort), station: k.station, active: k.active })}><Pencil {...ic} />تعديل</button></td>
             </tr>
           ))}</tbody>
         </table></div>
@@ -113,7 +114,7 @@ export function Catalog() {
 }
 
 // ───────── Staff and scanner devices (FR-4) ─────────
-export const STATION_AR: Record<string, string> = { gate: 'كاشير', kitchen: 'كاشير المطبخ والمقهى' };
+export const STATION_AR: Record<string, string> = { gate: 'كاشير البوابة', food: 'كاشير الطعام', drinks: 'كاشير المشروبات', kitchen: 'كاشير المطبخ' };
 export const ROLE_AR: Record<string, string> = { owner: 'المالك', admin: 'مدير', scanner: 'كاشير' };
 
 export function Staff() {
@@ -134,7 +135,7 @@ export function Staff() {
           <div className="card-head"><h2><UserPlus {...ic} />موظف جديد</h2></div>
           <Field label="الاسم"><input value={s.name} onChange={(e) => setS({ ...s, name: e.target.value })} /></Field>
           <Field label="الدور"><select value={s.role === 'admin' ? 'admin' : s.station} onChange={(e) => setS({ ...s, ...(e.target.value === 'admin' ? { role: 'admin', station: 'gate' } : { role: 'scanner', station: e.target.value }) })}>
-            <option value="gate">كاشير (مسح ومكافآت وسحوبات)</option><option value="kitchen">كاشير المطبخ والمقهى (بيع وطباعة فقط)</option>{isOwner() && <option value="admin">مدير (لوحة الإدارة)</option>}
+            <option value="gate">كاشير البوابة (مسح ومكافآت وسحوبات)</option><option value="food">كاشير الطعام (يصرف الساندويتش وما شابه)</option><option value="drinks">كاشير المشروبات (يصرف المياه والمشروبات)</option>{isOwner() && <option value="admin">مدير (لوحة الإدارة)</option>}
           </select></Field>
           <Field label="الهاتف"><input type="tel" value={s.phone} onChange={(e) => setS({ ...s, phone: e.target.value })} /></Field>
           {s.role === 'admin' && <Field label="البريد الإلكتروني"><input type="email" value={s.email} onChange={(e) => setS({ ...s, email: e.target.value })} /></Field>}
@@ -184,9 +185,12 @@ export function Staff() {
                     done={u.status === 'active' ? 'تم إيقاف الموظف' : 'تم تفعيل الموظف'}
                     onClick={async () => { await api.patch(`/v1/admin/staff/${u.id}`, { status: u.status === 'active' ? 'suspended' : 'active' }); await staff.reload(); }}>
                     {u.status === 'active' ? 'إيقاف' : 'تفعيل'}</ActionButton>
-                  {u.role === 'scanner' && <ActionButton className="btn small ghost" confirm={`تحويل ${u.name} إلى «${STATION_AR[u.station === 'kitchen' ? 'gate' : 'kitchen']}»؟`}
-                    confirmBody="تتغير صلاحياته فوراً، ويحتاج إلى تسجيل الخروج ثم الدخول من جديد في تطبيقه." done="تم تغيير نوع الكاشير"
-                    onClick={async () => { await api.patch(`/v1/admin/staff/${u.id}`, { station: u.station === 'kitchen' ? 'gate' : 'kitchen' }); await staff.reload(); }}>{u.station === 'kitchen' ? 'تحويل لكاشير عادي' : 'تحويل للمطبخ'}</ActionButton>}
+                  {u.role === 'scanner' && <select value={u.station} aria-label={`نوع الكاشير ${u.name}`} onChange={async (e) => {
+                    const to = e.target.value;
+                    if (!(await askConfirm(`تحويل ${u.name} إلى «${STATION_AR[to]}»؟`, { body: 'تتغير صلاحياته فوراً، ويحتاج إلى تسجيل الخروج ثم الدخول من جديد في تطبيقه.' }))) return;
+                    try { await api.patch(`/v1/admin/staff/${u.id}`, { station: to }); toast('تم تغيير نوع الكاشير'); } catch (err) { toast(errorText(err), 'error'); }
+                    await staff.reload();
+                  }}>{['gate', 'food', 'drinks'].map((s) => <option key={s} value={s}>{STATION_AR[s]}</option>)}</select>}
                   <ActionButton className="btn small ghost" onClick={async () => {
                     const p = await askText(`كلمة مرور جديدة لـ ${u.name}`, { label: 'كلمة المرور الجديدة', type: 'password', minLength: 8, body: 'ستُلغى جلساته الحالية ويدخل بكلمة المرور الجديدة.' });
                     if (p) { await api.patch(`/v1/admin/staff/${u.id}`, { password: p }); toast('تم تغيير كلمة المرور'); }

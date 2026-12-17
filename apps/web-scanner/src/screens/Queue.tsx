@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Gift, History, RefreshCw, ShoppingBag } from 'lucide-react';
 import { ActionButton, Badge, Empty, fmtDateTime, fmtMoney, fmtPoints, ic, Notice, NotifyPanel, reasonText, useOnline } from '@tf/web-common';
-import { api, staff } from '../lib/session';
+import { api, isKitchen, staff } from '../lib/session';
 import { db, getSnapshot, type QueuedEvent, type Snapshot } from '../lib/db';
 import { lastSummary, onSyncChange, syncNow, type SyncSummary } from '../lib/sync';
 
@@ -20,7 +20,7 @@ export function QueueScreen() {
 
   return (
     <div className="stack">
-      <NotifyPanel api={api} what={staff.get()?.station === 'kitchen' ? 'ردود الإدارة' : 'طلبات السحب الجديدة وردود الإدارة على طلبات إضافة الرصيد'} />
+      <NotifyPanel api={api} what={isKitchen(staff.get()?.station) ? 'ردود الإدارة' : 'طلبات السحب الجديدة وردود الإدارة على طلبات إضافة الرصيد'} />
       <div className="card stack">
         <div className="card-head" style={{ margin: 0 }}>
           <h2><RefreshCw {...ic} />المزامنة</h2>

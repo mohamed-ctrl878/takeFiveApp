@@ -4,7 +4,7 @@ import { saveState, TARGET, type Cashier, type Seed } from './lib/env.js';
 
 /**
  * Before the browser tests: a fresh test admin (E2E_SEED_CMD runs `e2e-seed` on the target), then everything the
- * journey needs, made through the admin API: a test vehicle with a one-item meal, a gate and a kitchen cashier with
+ * journey needs, made through the admin API: a test vehicle with a one-item meal, a material, a gate and a food cashier with
  * their devices, and the phone number the test driver will sign up with. All of it is marked E2E and closed afterwards.
  */
 export default async function globalSetup() {
@@ -34,7 +34,13 @@ export default async function globalSetup() {
     : await t('POST', '/v1/admin/vehicle-classes', { code: 'E2E_VAN', name_ar: vehicleName, reward_points: 10 });
   await t('PUT', `/v1/admin/vehicle-classes/${vc.id}/food`, { items: [{ food_kind_id: kind.id, qty: 1 }] });
 
-  const cashier = async (station: 'gate' | 'kitchen'): Promise<Cashier> => {
+  const materialName = 'خامة اختبار E2E';
+  let material = (await t<any[]>('GET', '/v1/admin/stock-materials')).find((m) => m.name_ar === materialName && m.station === 'food');
+  material = material
+    ? await t('PATCH', `/v1/admin/stock-materials/${material.id}`, { active: true })
+    : await t('POST', '/v1/admin/stock-materials', { name_ar: materialName, station: 'food', measure: 'count', unit_ar: 'علبة', sort: 900 });
+
+  const cashier = async (station: 'gate' | 'food'): Promise<Cashier> => {
     const password = `e2e-${seed.run}-${station}`;
     const name = `E2E ${station === 'gate' ? 'كاشير بوابة' : 'كاشير مطبخ'} ${seed.run}`;
     for (let attempt = 0; ; attempt++) {
@@ -55,7 +61,8 @@ export default async function globalSetup() {
     vehicle: { id: vc.id, name: vehicleName },
     food: { kindId: kind.id, kindName: 'وجبة اختبار', itemId: item.id, itemName },
     gate: await cashier('gate'),
-    kitchen: await cashier('kitchen'),
+    kitchen: await cashier('food'),
+    material: { id: material.id, name: materialName },
     driver: { phone: testPhone(seed.test_phone_prefix), name: `سائق اختبار آلي ${seed.run}`, plate: `E2E ${seed.run.slice(0, 4)}`, license: `E2E${seed.run}` },
   });
 }

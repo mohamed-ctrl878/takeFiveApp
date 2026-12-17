@@ -25,6 +25,8 @@ export interface RunState {
   tokenAt: number;
   vehicle: { id: string; name: string };
   food: { kindId: string; kindName: string; itemId: string; itemName: string };
+  /** A counted material of the food counter, for the materials report. */
+  material: { id: string; name: string };
   gate: Cashier;
   kitchen: Cashier;
   driver: { phone: string; name: string; plate: string; license: string };

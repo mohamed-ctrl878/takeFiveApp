@@ -11,6 +11,7 @@ export default async function globalTeardown() {
       await call(token, 'PATCH', `/v1/admin/vehicle-classes/${s.vehicle.id}`, { active: false });
       await call(token, 'PATCH', `/v1/admin/catalog-items/${s.food.itemId}`, { active: false });
       await call(token, 'PATCH', `/v1/admin/food/kinds/${s.food.kindId}`, { active: false });
+      if (s.material) await call(token, 'PATCH', `/v1/admin/stock-materials/${s.material.id}`, { active: false });
     } catch (e) {
       console.warn('[e2e] could not switch the test vehicle/meal off:', String(e));
     }

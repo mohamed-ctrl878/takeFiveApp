@@ -40,10 +40,15 @@ const ACTION_AR: Record<string, string> = {
   'grant_request.create': 'طلب إضافة رصيد يدوية إلى', 'grant_request.approve': 'وافق على إضافة رصيد إلى', 'grant_request.reject': 'رفض إضافة رصيد إلى',
   'sync.flagged': 'أرسل عملية بدون إنترنت أُحيلت للمراجعة', 'flagged.approve': 'وافق على عملية مُحالة', 'flagged.reject': 'رفض عملية مُحالة', 'flagged.write_off': 'شطب عملية كخسارة',
   'alert.ack': 'راجع تنبيهاً', 'alert.dismiss': 'تجاهل تنبيهاً',
+  'staff_report.cash_in': 'أبلغ باستلام نقدية من الإدارة', 'staff_report.cash_out': 'أبلغ بتسليم نقدية للإدارة',
+  'staff_report.stock_in': 'أبلغ باستلام خامات', 'staff_report.stock_count': 'أرسل جرد المتبقي',
+  'staff_report.approve': 'اعتمد تقرير كاشير', 'staff_report.reject': 'رفض تقرير كاشير',
+  'stock_material.create': 'أضاف خامة', 'stock_material.update': 'عدّل خامة',
 };
 const ENTITY_AR: Record<string, string> = {
   visit: 'الزيارات', order: 'المبيعات', withdrawal: 'السحوبات', grant_request: 'طلبات إضافة الرصيد', driver: 'السائقون والمرافقون', driver_device: 'الهواتف', card: 'الكروت المطبوعة', user: 'الموظفون والدخول',
   scanner_device: 'أجهزة الكاشير', catalog_item: 'الأصناف', vehicle_class: 'المركبات والنقاط', nationality: 'الجنسيات', vehicle_rate: 'أسعار الرحلات', flagged_event: 'العمليات المُحالة', rest_settings: 'الإعدادات', anomaly_alert: 'التنبيهات',
+  staff_report: 'تقارير الكاشيرات', stock_material: 'الخامات',
 };
 const SOURCE_AR: Record<string, string> = { online: 'مباشر', offline: 'بدون إنترنت', admin: 'إداري' };
 const FIELD_AR: Record<string, string> = {

@@ -21,6 +21,11 @@ import { driverFlow, driverRank, flowFilter, listOrders, listVisits, orderFilter
 import { cancelCard, cardsForPrint, createCards, linkCard } from '../services/cards.js';
 import { adjustFood, decideExtra, foodHistory, foodWallet } from '../services/food.js';
 import { withdrawalRoutes } from './withdrawals.js';
+import { cashFilter, cashMovements, cashSummary, decideReport, listReports, reportFilter, stockFilter, stockSummary } from '../services/staff-reports.js';
+import { timezone } from '../services/reports.js';
+
+/** Cashier stations. 'kitchen' is the old single kitchen counter: older screens may still send it, it means food. */
+const STATION = z.enum(['gate', 'food', 'drinks', 'kitchen']).transform((s) => (s === 'kitchen' ? 'food' : s));
 
 export const adminRouter = Router();
 const ownerOnly = requireAuth(['owner']);
@@ -297,7 +302,7 @@ adminRouter.patch('/catalog-items/:id', h(async (req, res) => {
 // ───────── Food wallet: kinds, the meal of each vehicle / companion type, extra requests ─────────
 adminRouter.get('/food', h(async (_req, res) => {
   res.json({
-    kinds: await many(pool, `SELECT id, code, name_ar, sort, extra_max, active FROM food_kinds ORDER BY sort, name_ar`),
+    kinds: await many(pool, `SELECT id, code, name_ar, sort, extra_max, station, active FROM food_kinds ORDER BY sort, name_ar`),
     allowances: await many(pool, `SELECT vehicle_class_id, food_kind_id, qty FROM vehicle_food_allowances ORDER BY vehicle_class_id, food_kind_id`),
   });
 }));
@@ -306,14 +311,16 @@ const foodKindSchema = z.object({
   name_ar: z.string().trim().min(1).max(60),
   sort: z.number().int().min(0).max(999).default(0),
   extra_max: z.number().int().min(0).max(20).default(1),
+  /** The counter that hands it out. */
+  station: z.enum(['food', 'drinks']).default('food'),
   active: z.boolean().default(true),
 });
 adminRouter.post('/food/kinds', h(async (req, res) => {
   const b = foodKindSchema.parse(req.body);
   const row = await tx(async (c) => {
     if (await one(c, `SELECT 1 FROM food_kinds WHERE code = $1`, [b.code])) throw new DomainError('DUPLICATE', 'Code already used', { field: 'code' });
-    const r = await one(c, `INSERT INTO food_kinds (code, name_ar, sort, extra_max, active) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [b.code, b.name_ar, b.sort, b.extra_max, b.active]);
+    const r = await one(c, `INSERT INTO food_kinds (code, name_ar, sort, extra_max, active, station) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [b.code, b.name_ar, b.sort, b.extra_max, b.active, b.station]);
     await audit(c, actorOf(req), 'food_kind.create', 'food_kind', r.id, b);
     return r;
   });
@@ -328,8 +335,8 @@ adminRouter.patch('/food/kinds/:id', h(async (req, res) => {
     if (b.code && b.code !== before.code && await one(c, `SELECT 1 FROM food_kinds WHERE code = $1`, [b.code])) throw new DomainError('DUPLICATE', 'Code already used', { field: 'code' });
     const r = await one(c,
       `UPDATE food_kinds SET code = COALESCE($2, code), name_ar = COALESCE($3, name_ar), sort = COALESCE($4, sort),
-         extra_max = COALESCE($5, extra_max), active = COALESCE($6, active) WHERE id = $1 RETURNING *`,
-      [id, b.code ?? null, b.name_ar ?? null, b.sort ?? null, b.extra_max ?? null, b.active ?? null]);
+         extra_max = COALESCE($5, extra_max), active = COALESCE($6, active), station = COALESCE($7, station) WHERE id = $1 RETURNING *`,
+      [id, b.code ?? null, b.name_ar ?? null, b.sort ?? null, b.extra_max ?? null, b.active ?? null, b.station ?? null]);
     await audit(c, actorOf(req), 'food_kind.update', 'food_kind', id, { before, after: r });
     return r;
   });
@@ -393,6 +400,77 @@ adminRouter.post('/drivers/:id/food-adjust', h(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ───────── Cashiers' reports: cash received and handed back (gate), materials received and counted (food, drinks) ─────────
+const materialSchema = z.object({
+  name_ar: z.string().trim().min(1).max(60),
+  station: z.enum(['food', 'drinks']),
+  measure: z.enum(['weight', 'count']),
+  unit_ar: z.string().trim().min(1).max(20).default('قطعة'),
+  food_kind_id: z.string().uuid().nullable().default(null),
+  sort: z.number().int().min(0).max(999).default(0),
+  active: z.boolean().default(true),
+});
+adminRouter.get('/stock-materials', h(async (_req, res) => {
+  res.json(await many(pool,
+    `SELECT m.*, k.name_ar AS food_kind FROM stock_materials m LEFT JOIN food_kinds k ON k.id = m.food_kind_id ORDER BY m.station, m.sort, m.name_ar`));
+}));
+adminRouter.post('/stock-materials', h(async (req, res) => {
+  const b = materialSchema.parse(req.body);
+  const row = await tx(async (c) => {
+    if (await one(c, `SELECT 1 FROM stock_materials WHERE station = $1 AND name_ar = $2`, [b.station, b.name_ar])) throw new DomainError('DUPLICATE', 'Name already used at this counter', { field: 'name_ar' });
+    const r = await one(c,
+      `INSERT INTO stock_materials (name_ar, station, measure, unit_ar, food_kind_id, sort, active) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [b.name_ar, b.station, b.measure, b.measure === 'weight' ? 'كجم' : b.unit_ar, b.food_kind_id, b.sort, b.active]);
+    await audit(c, actorOf(req), 'stock_material.create', 'stock_material', r.id, b);
+    return r;
+  });
+  res.status(201).json(row);
+}));
+/** The counter and the measure stay: past reports were written in them. Make a new material instead. */
+adminRouter.patch('/stock-materials/:id', h(async (req, res) => {
+  const b = materialSchema.omit({ station: true, measure: true }).partial().parse(req.body);
+  const id = uuidParam(req);
+  const row = await tx(async (c) => {
+    const before = await one(c, `SELECT * FROM stock_materials WHERE id = $1 FOR UPDATE`, [id]);
+    if (!before) throw new DomainError('NOT_FOUND');
+    if (b.name_ar && b.name_ar !== before.name_ar && await one(c, `SELECT 1 FROM stock_materials WHERE station = $1 AND name_ar = $2`, [before.station, b.name_ar])) {
+      throw new DomainError('DUPLICATE', 'Name already used at this counter', { field: 'name_ar' });
+    }
+    const r = await one(c,
+      `UPDATE stock_materials SET name_ar = COALESCE($2, name_ar), unit_ar = CASE WHEN measure = 'weight' THEN unit_ar ELSE COALESCE($3, unit_ar) END,
+         food_kind_id = CASE WHEN $4 THEN $5::uuid ELSE food_kind_id END, sort = COALESCE($6, sort), active = COALESCE($7, active)
+       WHERE id = $1 RETURNING *`,
+      [id, b.name_ar ?? null, b.unit_ar ?? null, b.food_kind_id !== undefined, b.food_kind_id ?? null, b.sort ?? null, b.active ?? null]);
+    await audit(c, actorOf(req), 'stock_material.update', 'stock_material', id, { before, after: r });
+    return r;
+  });
+  res.json(row);
+}));
+adminRouter.get('/staff-reports', h(async (req, res) => {
+  const f = reportFilter.parse(req.query);
+  const c = await pool.connect();
+  try { res.json(await listReports(c, f, await timezone())); } finally { c.release(); }
+}));
+adminRouter.get('/staff-reports/cash', h(async (req, res) => {
+  const f = cashFilter.parse(req.query);
+  const c = await pool.connect();
+  try {
+    res.json({ ...(await cashSummary(c, f)), ...(f.scanner_id ? { movements: await cashMovements(c, f.scanner_id, f) } : {}) });
+  } finally { c.release(); }
+}));
+adminRouter.get('/staff-reports/stock', h(async (req, res) => {
+  const f = stockFilter.parse(req.query);
+  const c = await pool.connect();
+  try { res.json(await stockSummary(c, f)); } finally { c.release(); }
+}));
+for (const action of ['approve', 'reject'] as const) {
+  adminRouter.post(`/staff-reports/:id/${action}`, h(async (req, res) => {
+    const b = z.object({ note: z.string().trim().max(300).optional() }).parse(req.body ?? {});
+    if (action === 'reject' && !(b.note && b.note.length >= 2)) throw new DomainError('VALIDATION_FAILED', 'A reason is required', { field: 'note' });
+    res.json(await tx((c) => decideReport(c, { id: uuidParam(req), approve: action === 'approve', note: b.note, actor: actorOf(req) })));
+  }));
+}
+
 // ───────── Staff and scanner devices (FR-4) ─────────
 adminRouter.get('/staff', h(async (_req, res) => {
   res.json(await many(pool,
@@ -405,7 +483,7 @@ adminRouter.post('/staff', h(async (req, res) => {
   const b = z.object({
     name: z.string().trim().min(2).max(100),
     role: z.enum(['scanner', 'admin']),
-    station: z.enum(['gate', 'kitchen']).default('gate'),
+    station: STATION.default('gate'),
     phone: z.string().optional(),
     email: z.string().email().optional(),
     password: z.string().min(8).max(200),
@@ -428,7 +506,7 @@ adminRouter.patch('/staff/:id', h(async (req, res) => {
     status: z.enum(['active', 'suspended']).optional(),
     password: z.string().min(8).max(200).optional(),
     name: z.string().trim().min(2).optional(),
-    station: z.enum(['gate', 'kitchen']).optional(),
+    station: STATION.optional(),
   }).parse(req.body);
   const id = uuidParam(req);
   const row = await tx(async (c) => {
@@ -585,6 +663,7 @@ adminRouter.get('/reports/summary', h(async (req, res) => {
               (SELECT count(*) FROM withdrawals WHERE status IN ('pending','approved'))::int AS withdrawals,
               (SELECT count(*) FROM grant_requests WHERE status = 'pending')::int AS grant_requests,
               (SELECT count(*) FROM food_extra_requests WHERE status = 'pending' AND expires_at > now())::int AS food_requests,
+              (SELECT count(*) FROM staff_reports WHERE status = 'pending')::int AS staff_reports,
               (SELECT count(*) FROM flagged_events WHERE status = 'open')::int AS flagged,
               (SELECT count(*) FROM anomaly_alerts WHERE status = 'open')::int AS alerts`);
     const liabilities = await one(c,

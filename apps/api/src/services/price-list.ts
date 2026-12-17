@@ -23,8 +23,8 @@ export const TRIPS: { code: string; name: string; match: RegExp; cash: Record<st
 /** The visit meal of the list as food-wallet kinds: one of each per person (drivers of the listed vehicles, all companions). */
 const FOOD = [
   { code: 'SANDWICH', name: 'ساندويتش', sort: 1, item: 0 },
-  { code: 'WATER', name: 'مياه 1 لتر', sort: 2, item: 2 },
-  { code: 'HOT', name: 'مشروب ساخن', sort: 3, item: 1 },
+  { code: 'WATER', name: 'مياه 1 لتر', sort: 2, item: 2, station: 'drinks' },
+  { code: 'HOT', name: 'مشروب ساخن', sort: 3, item: 1, station: 'drinks' },
 ];
 
 const ITEMS = [
@@ -118,7 +118,7 @@ export async function loadPriceList(c: Db): Promise<{ changes: string[]; notInLi
   for (const f of FOOD) {
     let k = await one(c, `SELECT * FROM food_kinds WHERE code = $1 FOR UPDATE`, [f.code]);
     if (!k) {
-      k = await one(c, `INSERT INTO food_kinds (code, name_ar, sort) VALUES ($1,$2,$3) RETURNING *`, [f.code, f.name, f.sort]);
+      k = await one(c, `INSERT INTO food_kinds (code, name_ar, sort, station) VALUES ($1,$2,$3,$4) RETURNING *`, [f.code, f.name, f.sort, f.station ?? 'food']);
       await audit(c, actor, 'food_kind.create', 'food_kind', k.id, { code: f.code, name_ar: f.name });
       changes.push(`بند طعام جديد: ${f.name}`);
     } else if (!k.active) {

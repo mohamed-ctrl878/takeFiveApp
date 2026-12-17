@@ -1,9 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { Activity as ActivityIcon, Banknote, CloudOff, CloudUpload, Lock, LogOut, ReceiptText, RefreshCw, ScanLine, UtensilsCrossed } from 'lucide-react';
+import { Activity as ActivityIcon, Banknote, ClipboardList, CloudOff, CloudUpload, Lock, LogOut, ReceiptText, RefreshCw, ScanLine, UtensilsCrossed } from 'lucide-react';
 import { ApiError, askConfirm, ic, InstallBanner, LiveDot, Logo, SecureContextNotice, secureContextOk, toast, UiHost, useInterval, useLive, useNotifySound, useOnline } from '@tf/web-common';
 import { getSnapshot, type Snapshot } from './lib/db';
-import { api, device, staff } from './lib/session';
+import { api, device, isKitchen, staff, STATION_AR } from './lib/session';
 import { bootstrap, loadOffset, now, onSyncChange, pendingCount, syncNow } from './lib/sync';
 import { Setup } from './screens/Setup';
 import { Login } from './screens/Login';
@@ -12,6 +12,7 @@ import { QueueScreen } from './screens/Queue';
 import { Activity } from './screens/Activity';
 import { Kitchen, KitchenSales } from './screens/Kitchen';
 import { Withdrawals } from './screens/Withdrawals';
+import { Reports } from './screens/Reports';
 
 export function App() {
   const tokens = useSyncExternalStore(api.subscribe, () => api.tokens);
@@ -25,7 +26,7 @@ export function App() {
 function Main() {
   const online = useOnline();
   const [pending, setPending] = useState(0);
-  const kitchen = staff.get()?.station === 'kitchen';
+  const kitchen = isKitchen(staff.get()?.station);
   const [toPay, setToPay] = useState(0);
   const [snap, setSnap] = useState<Snapshot | undefined>();
   const refresh = async () => { setPending(await pendingCount()); setSnap(await getSnapshot()); };
@@ -80,7 +81,7 @@ function Main() {
     <div className="app">
       <header className="topbar">
         <Logo />
-        <h1>{staff.get()?.name}<span className="sub">{snap?.rest_name ?? 'الكاشير'} <LiveDot live={api.live} /></span></h1>
+        <h1>{staff.get()?.name}<span className="sub">{STATION_AR[staff.get()?.station ?? 'gate']} · {snap?.rest_name ?? 'الكاشير'} <LiveDot live={api.live} /></span></h1>
         <button onClick={logout} aria-label="خروج"><LogOut {...ic} />خروج</button>
       </header>
       {locked ? (
@@ -97,6 +98,7 @@ function Main() {
           <Route path="/queue" element={<QueueScreen />} />
           {!kitchen && <Route path="/withdrawals" element={<Withdrawals onChange={countWithdrawals} />} />}
           <Route path="/activity" element={kitchen ? <KitchenSales /> : <Activity />} />
+          <Route path="/reports" element={<Reports />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </main>
@@ -105,6 +107,7 @@ function Main() {
         {!kitchen && <NavLink to="/withdrawals"><Banknote {...ic} />السحوبات{toPay ? <span className="dot-count">{toPay}</span> : null}</NavLink>}
         <NavLink to="/queue"><RefreshCw {...ic} />المزامنة{pending ? <span className="dot-count">{pending}</span> : null}</NavLink>
         <NavLink to="/activity">{kitchen ? <><ReceiptText {...ic} />مبيعاتي</> : <><ActivityIcon {...ic} />نشاطي</>}</NavLink>
+        <NavLink to="/reports"><ClipboardList {...ic} />التقارير</NavLink>
       </nav>
       <UiHost />
       <InstallBanner />

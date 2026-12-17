@@ -20,7 +20,7 @@ describe('notifications for every app', () => {
     await makeVehicleClass(admin.token);
     const gate = await makeScanner(admin.token, 'بوابة');
     const kitchen = await makeScanner(admin.token, 'مطبخ');
-    await api().patch(`/v1/admin/staff/${kitchen.id}`).set(bearer(admin.token)).send({ station: 'kitchen' }).expect(200);
+    await api().patch(`/v1/admin/staff/${kitchen.id}`).set(bearer(admin.token)).send({ station: 'food' }).expect(200);
     const driver = await makeDriver(admin.token);
     await owner.query(`UPDATE users SET name = 'سائق التنبيه' WHERE id = $1`, [driver.id]);
     return { admin, gate, kitchen, driver };

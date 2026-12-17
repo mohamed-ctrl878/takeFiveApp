@@ -6,12 +6,13 @@ import { config } from '../config.js';
  * (migration 010); here each becomes a `live` socket event `{ topic, id }` for the rooms that show it.
  * Screens then reload what they display, so the message carries no data of its own.
  *
- * Rooms: `user:<id>`, `admins` (owner and admins), `scanners` (all cashiers), `gate` and `kitchen` (by station).
+ * Rooms: `user:<id>`, `admins` (owner and admins), `scanners` (all cashiers), `gate`, `food` and `drinks` (by station),
+ * and `kitchen` (food and drinks together).
  */
 export interface Change { t: string; op?: string | null; id?: string | null; u?: string | null; s?: string | null; st?: string | null; r?: string | null }
 export interface LiveSend { room: string; topic: string; id?: string; op?: 'new' }
 
-const CONFIG = new Set(['catalog_items', 'vehicle_classes', 'nationalities', 'vehicle_nationality_rates', 'rest_settings', 'food_kinds', 'vehicle_food_allowances']);
+const CONFIG = new Set(['catalog_items', 'vehicle_classes', 'nationalities', 'vehicle_nationality_rates', 'rest_settings', 'food_kinds', 'vehicle_food_allowances', 'stock_materials']);
 
 export function routeChange(c: Change): LiveSend[] {
   const out: LiveSend[] = [];
@@ -33,6 +34,7 @@ export function routeChange(c: Change): LiveSend[] {
     case 'notifications': user(c.u, 'notifications'); break;
     case 'food_lots': to('admins', 'food'); user(c.u, 'food'); break;
     case 'food_extra_requests': to('admins', 'food_requests'); user(c.s, 'food_requests'); break;
+    case 'staff_reports': to('admins', 'staff_reports'); user(c.s, 'my_reports'); break;
     case 'users':
       if (c.r === 'driver') { to('admins', 'drivers'); user(c.u, 'account'); } else { to('admins', 'staff'); user(c.u, 'session'); }
       break;

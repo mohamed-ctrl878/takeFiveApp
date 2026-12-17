@@ -7,8 +7,8 @@ export interface AuthContext {
   userId: string;
   role: Role;
   scope: Scope;
-  /** Cashiers only: 'kitchen' sells menu items and nothing else. */
-  station?: 'gate' | 'kitchen';
+  /** Cashiers only: 'gate' scans arrivals and pays; 'food' and 'drinks' are the two kitchen counters. */
+  station?: 'gate' | 'food' | 'drinks';
   deviceId?: string;
   /** true when the scanner device has been revoked (only sync uploads are allowed then) */
   deviceRevoked?: boolean;
@@ -65,7 +65,12 @@ export function requireAuth(roles: Role[], opts: Opts = {}): RequestHandler {
   };
 }
 
-/** Use after requireAuth(['scanner']): keeps each kind of cashier to its own endpoints. */
+export const isKitchen = (s?: string | null) => s === 'food' || s === 'drinks';
+
+/** Use after requireAuth(['scanner']): keeps each kind of cashier to its own endpoints. 'kitchen' = food or drinks. */
 export function requireStation(station: 'gate' | 'kitchen'): RequestHandler {
-  return (req, _res, next) => next(auth(req).station === station ? undefined : new DomainError('FORBIDDEN', `Only ${station} cashiers can do this`));
+  return (req, _res, next) => {
+    const s = auth(req).station;
+    next((station === 'kitchen' ? isKitchen(s) : s === station) ? undefined : new DomainError('FORBIDDEN', `Only ${station} cashiers can do this`));
+  };
 }

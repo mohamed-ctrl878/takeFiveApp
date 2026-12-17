@@ -36,7 +36,7 @@ describe('printed cards', () => {
 
     const item = await makeItem(boss.token, 10, 1000);
     const cook = await makeScanner(boss.token, 'مطبخ');
-    await api().patch(`/v1/admin/staff/${cook.id}`).set(bearer(boss.token)).send({ station: 'kitchen' }).expect(200);
+    await api().patch(`/v1/admin/staff/${cook.id}`).set(bearer(boss.token)).send({ station: 'food' }).expect(200);
     const sale = { client_event_id: uuid(), qr: k.code, items: [{ item_id: item, qty: 1 }], expected_total: 10 };
     expect((await cashier('kitchen/sales', sale, cook.token)).body.balance_after).toBe(40);
     expect((await cashier('kitchen/sales', sale, cook.token)).status).toBe(200); // a retry charges nothing more

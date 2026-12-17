@@ -97,7 +97,7 @@ const remap: Partial<Record<ErrorCode, string>> = {
  * every event ends accepted or flagged. Duplicate client_event_ids return the original result.
  */
 export async function processEvents(
-  c: Db, ctx: { userId: string; deviceId: string; deviceRevokedAt?: Date | null; station?: 'gate' | 'kitchen'; actor: AuditActor }, events: SyncEvent[],
+  c: Db, ctx: { userId: string; deviceId: string; deviceRevokedAt?: Date | null; station?: 'gate' | 'food' | 'drinks'; actor: AuditActor }, events: SyncEvent[],
 ): Promise<{ results: EventResult[]; realtime: RealtimeEvent[] }> {
   const { settings } = await getRest(c);
   const dev = await one(c, `SELECT last_sync_at, created_at FROM scanner_devices WHERE id = $1`, [ctx.deviceId]);
@@ -143,7 +143,7 @@ export async function processEvents(
         // The driver's phone could not know about an offline scan, so a scan elsewhere is not a reason to flag.
         if (await markScanned(c, payload, ctx.userId)) realtime.push(qrUsed(payload));
 
-        if (ctx.station === 'kitchen' && (ev.type === 'REWARD' || ev.payload.pay_asset === 'EGP')) {
+        if ((ctx.station === 'food' || ctx.station === 'drinks') && (ev.type === 'REWARD' || ev.payload.pay_asset === 'EGP')) {
           throw new DomainError('FORBIDDEN', 'Kitchen cashiers can only sell for points');
         }
         if (ev.type === 'REWARD') {

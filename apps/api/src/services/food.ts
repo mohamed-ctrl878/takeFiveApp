@@ -57,21 +57,25 @@ async function currentVisit(c: Db, userId: string) {
 }
 
 export interface FoodKindView {
-  id: string; code: string; name_ar: string; available: number; expires_at: string | null; extra_max: number; extra_used: number;
+  id: string; code: string; name_ar: string; station: 'food' | 'drinks'; available: number; expires_at: string | null; extra_max: number; extra_used: number;
   items: { id: string; name_ar: string }[];
 }
 export interface FoodWallet { visit_at: string | null; valid_until: string | null; kinds: FoodKindView[] }
 
-/** Balance per kind (only units not yet ended), and the extras already given on the current visit. */
-export async function foodWallet(c: Db, userId: string): Promise<FoodWallet> {
+/**
+ * Balance per kind (only units not yet ended), and the extras already given on the current visit.
+ * With a counter ('food' or 'drinks'): only the kinds that counter hands out.
+ */
+export async function foodWallet(c: Db, userId: string, station?: 'food' | 'drinks'): Promise<FoodWallet> {
   const visit = await currentVisit(c, userId);
   const rows = await many(c,
-    `SELECT k.id, k.code, k.name_ar, k.extra_max,
+    `SELECT k.id, k.code, k.name_ar, k.extra_max, k.station,
        COALESCE((SELECT sum(remaining) FROM food_lots l WHERE l.user_id = $1 AND l.kind_id = k.id AND l.closed_at IS NULL AND l.expires_at > now()), 0)::int AS available,
        (SELECT min(expires_at) FROM food_lots l WHERE l.user_id = $1 AND l.kind_id = k.id AND l.remaining > 0 AND l.closed_at IS NULL AND l.expires_at > now()) AS expires_at,
        COALESCE((SELECT -sum(e.qty) FROM food_entries e WHERE e.user_id = $1 AND e.kind_id = k.id AND e.reason = 'extra' AND e.created_at >= $2), 0)::int AS extra_used,
        COALESCE((SELECT json_agg(json_build_object('id', i.id, 'name_ar', i.name_ar) ORDER BY i.name_ar) FROM catalog_items i WHERE i.food_kind_id = k.id AND i.active), '[]') AS items
-     FROM food_kinds k WHERE k.active ORDER BY k.sort, k.name_ar`, [userId, visit?.occurred_at ?? new Date()]);
+     FROM food_kinds k WHERE k.active AND ($3::text IS NULL OR k.station = $3) ORDER BY k.sort, k.name_ar`,
+    [userId, visit?.occurred_at ?? new Date(), station ?? null]);
   return { visit_at: visit?.occurred_at ?? null, valid_until: visit?.valid_until ?? null, kinds: rows as FoodKindView[] };
 }
 
@@ -93,12 +97,12 @@ interface Planned {
   extra: number;
 }
 
-/** Splits the order per kind into "from the balance" and "extra". Locks the person's open lots. */
-async function plan(c: Db, driverId: string, input: FoodLineInput[]): Promise<Planned> {
+/** Splits the order per kind into "from the balance" and "extra". Locks the person's open lots. A counter hands out only its own kinds. */
+async function plan(c: Db, driverId: string, input: FoodLineInput[], station?: 'food' | 'drinks'): Promise<Planned> {
   const ids = [...new Set(input.map((l) => l.itemId))];
   if (ids.length !== input.length) throw new DomainError('VALIDATION_FAILED', 'Each item once', { field: 'lines' });
   const items = await many(c,
-    `SELECT i.id, i.name_ar, i.active, i.food_kind_id, k.name_ar AS kind_name, k.active AS kind_active, k.extra_max
+    `SELECT i.id, i.name_ar, i.active, i.food_kind_id, k.name_ar AS kind_name, k.active AS kind_active, k.extra_max, k.station
      FROM catalog_items i LEFT JOIN food_kinds k ON k.id = i.food_kind_id WHERE i.id = ANY($1::uuid[])`, [ids]);
   await c.query(`SELECT id FROM food_lots WHERE user_id = $1 AND closed_at IS NULL AND remaining > 0 ORDER BY id FOR UPDATE`, [driverId]);
   const wallet = await foodWallet(c, driverId);
@@ -107,6 +111,7 @@ async function plan(c: Db, driverId: string, input: FoodLineInput[]): Promise<Pl
   for (const l of input) {
     const it = items.find((x) => x.id === l.itemId);
     if (!it || !it.active || !it.food_kind_id || !it.kind_active) throw new DomainError('ITEM_UNAVAILABLE', 'Item is not handed out from the food wallet', { item_id: l.itemId });
+    if (station && it.station !== station) throw new DomainError('ITEM_UNAVAILABLE', 'Item is handed out at the other counter', { item_id: l.itemId, station: it.station });
     const w = wallet.kinds.find((k) => k.id === it.food_kind_id);
     const k = kinds.get(it.food_kind_id) ?? { name_ar: it.kind_name, need: 0, fromBalance: 0, extra: 0, extraMax: it.extra_max, extraUsed: w?.extra_used ?? 0 };
     // The balance covers the first units of the kind, in the order the cashier added them; the rest is extra.
@@ -166,14 +171,14 @@ async function apply(c: Db, a: {
  */
 export async function redeemFood(c: Db, a: {
   driverId: string; scannerId: string; deviceId: string | null; lines: FoodLineInput[]; allowExtra: boolean; reason?: string;
-  clientEventId: string; actor: AuditActor;
+  clientEventId: string; actor: AuditActor; station?: 'food' | 'drinks';
 }): Promise<{ orderId: string; replayed: boolean; realtime: RealtimeEvent[] }> {
   const ex = await one(c, `SELECT id, driver_id FROM orders WHERE client_event_id = $1`, [a.clientEventId]);
   if (ex) {
     if (ex.driver_id !== a.driverId) throw new DomainError('CONFLICT', 'This was already handed to another person');
     return { orderId: ex.id, replayed: true, realtime: [] };
   }
-  const p = await plan(c, a.driverId, a.lines);
+  const p = await plan(c, a.driverId, a.lines, a.station);
   if (p.extra) {
     const short = [...p.kinds.values()].filter((k) => k.extra).map((k) => ({ kind: k.name_ar, extra: k.extra }));
     if (!a.allowExtra) throw new DomainError('FOOD_INSUFFICIENT', 'Not enough food balance', { short });
@@ -192,10 +197,11 @@ export async function redeemFood(c: Db, a: {
 /** Above the limits: the cashier asks the administration; approval hands it out as an order in the cashier's name. */
 export async function requestExtra(c: Db, a: {
   clientKey: string; driverId: string; scannerId: string; deviceId: string | null; lines: FoodLineInput[]; reason: string; actor: AuditActor;
+  station?: 'food' | 'drinks';
 }) {
   const ex = await one(c, `SELECT * FROM food_extra_requests WHERE client_key = $1`, [a.clientKey]);
   if (ex) return ex;
-  const p = await plan(c, a.driverId, a.lines);
+  const p = await plan(c, a.driverId, a.lines, a.station);
   if (!p.extra) throw new DomainError('VALIDATION_FAILED', 'The balance covers this order: hand it out directly');
   const { settings } = await getRest(c);
   const r = await one(c,

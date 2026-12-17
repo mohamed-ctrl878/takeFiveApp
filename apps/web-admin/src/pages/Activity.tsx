@@ -73,7 +73,7 @@ function SearchField({ p, label }: { p: P; label: string }) {
   return <Field label={label}><input type="search" value={v} onChange={(e) => setV(e.target.value)} placeholder="اكتب للبحث" /></Field>;
 }
 
-function Select({ p, k, label, options, all = 'الكل' }: { p: P; k: string; label: string; options: [string, string][]; all?: string | null }) {
+export function Select({ p, k, label, options, all = 'الكل' }: { p: P; k: string; label: string; options: [string, string][]; all?: string | null }) {
   return (
     <Field label={label}>
       <select value={p.get(k)} onChange={(e) => p.set({ [k]: e.target.value || undefined })}>
@@ -85,7 +85,7 @@ function Select({ p, k, label, options, all = 'الكل' }: { p: P; k: string; l
 }
 
 /** Filter box: open on a computer, folded on a phone so the numbers show first. */
-function Filters({ p, children }: { p: P; children: ReactNode }) {
+export function Filters({ p, children }: { p: P; children: ReactNode }) {
   const active = [...p.sp.keys()].filter((k) => !KEEP.includes(k) && k !== 'limit').length;
   return (
     <details className="card" open={typeof window === 'undefined' || window.innerWidth >= 900}>
@@ -266,7 +266,7 @@ function Sales({ p, lists }: { p: P; lists: Lists }) {
           <Select p={p} k="category" label="القسم" options={lists.categories} all="كل الأقسام" />
           <Select p={p} k="asset" label="الدفع" options={[['FOOD', 'من وجبة الزيارة'], ['POINTS', 'بالنقاط'], ['EGP', 'بالرصيد النقدي']]} />
           <Select p={p} k="food" label="الوجبات" options={[['meal', 'من الوجبة فقط'], ['extra', 'فيها زيادة']]} />
-          <Select p={p} k="station" label="المكان" options={[['gate', 'كاشير البوابة'], ['kitchen', 'المطبخ والكافيه']]} />
+          <Select p={p} k="station" label="المكان" options={[['gate', 'كاشير البوابة'], ['kitchen', 'الطعام والمشروبات معاً'], ['food', 'كاشير الطعام'], ['drinks', 'كاشير المشروبات']]} />
           <Select p={p} k="cashier" label="الكاشير" options={lists.cashiers} />
           <SearchField p={p} label="بحث بالاسم أو اللوحة أو رقم الإيصال" />
       </Filters>
@@ -322,7 +322,7 @@ function Sales({ p, lists }: { p: P; lists: Lists }) {
               <tbody>{rows.data.map((o: any) => (
                 <tr key={o.id}>
                   <td>{fmtDateTime(o.occurred_at)}</td><td><Link to={`/drivers/${o.driver_id}`}>{o.driver_name}</Link></td>
-                  <td>{o.scanner_name}<div className="muted small">{o.station === 'kitchen' ? 'المطبخ' : 'البوابة'}</div></td>
+                  <td>{o.scanner_name}<div className="muted small">{o.station === 'food' ? 'الطعام' : o.station === 'drinks' ? 'المشروبات' : 'البوابة'}</div></td>
                   <td>{o.items}{o.extra_units ? <div className="small" style={{ color: 'var(--warn)' }}>منها {fmtNum(o.extra_units)} زيادة</div> : null}</td><td className="num">{fmtAsset(o.total, o.pay_asset)}</td><td>{o.receipt_no ?? '—'}</td><td><Badge status={o.status} /></td>
                 </tr>
               ))}</tbody>

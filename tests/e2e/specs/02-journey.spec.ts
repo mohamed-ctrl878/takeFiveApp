@@ -116,8 +116,43 @@ test('admin: the driver record shows the visit and the meal', async () => {
   expect(JSON.stringify(food)).toContain('redeem');
 });
 
+test('gate cashier reports cash received; the admin approves it; the cashier holds it', async () => {
+  await gate.goto(URLS.cashier + '/reports');
+  const before = await gate.getByTestId('cash-balance').innerText();
+  await gate.getByLabel('المبلغ (ج.م)').fill('250');
+  await gate.getByLabel('ملاحظة (اختياري)').fill(`E2E ${s.seed.run}`);
+  await btn(gate, 'إرسال للمراجعة').click();
+  await confirmModal(gate, 'تأكيد');
+  await expect(gate.getByTestId('my-reports')).toContainText('قيد المراجعة');
+
+  await admin.goto(URLS.admin + '/staff-reports?status=pending&period=all');
+  const row = admin.locator('tr', { hasText: s.gate.name });
+  await expect(row).toContainText(`E2E ${s.seed.run}`); // the cashier's note (the amount is shown in Arabic digits)
+  await row.getByRole('button', { name: 'اعتماد' }).click();
+  await confirmModal(admin, 'تأكيد');
+  await expect(row).toHaveCount(0);
+  // The decision reaches the cashier live.
+  await expect(gate.getByTestId('my-reports').locator('li').first()).toContainText('مقبول', { timeout: 15_000 });
+  await expect(gate.getByTestId('cash-balance')).not.toHaveText(before);
+});
+
+test('food cashier reports materials received; the admin rejects with a reason; the cashier sees why', async () => {
+  await kitchen.goto(URLS.cashier + '/reports');
+  await kitchen.getByLabel(new RegExp(s.material.name)).fill('5');
+  await btn(kitchen, 'إرسال للمراجعة').click();
+  await confirmModal(kitchen, 'تأكيد');
+  await admin.goto(URLS.admin + '/staff-reports?status=pending&period=all');
+  const row = admin.locator('tr', { hasText: s.kitchen.name });
+  await expect(row).toContainText(s.material.name);
+  await row.getByRole('button', { name: 'رفض' }).click();
+  await admin.getByLabel(/سبب الرفض/).fill('العدد غير مطابق');
+  await confirmModal(admin, 'حفظ');
+  await expect(kitchen.getByTestId('my-reports')).toContainText('العدد غير مطابق', { timeout: 15_000 });
+});
+
 const ADMIN_PAGES = ['', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
-  'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings'];
+  'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
+  'staff-reports?tab=stock', 'staff-reports?tab=materials'];
 
 test('admin: every screen on desktop and phone is clean and has no serious accessibility problem', async () => {
   const report: string[] = [];
@@ -140,7 +175,7 @@ test('admin: every screen on desktop and phone is clean and has no serious acces
 });
 
 test('driver and cashier screens are clean on a phone', async () => {
-  for (const [p, base, paths] of [[driver, URLS.driver, ['', 'history', 'withdraw', 'notifications']], [gate, URLS.cashier, ['', 'queue', 'activity']], [kitchen, URLS.cashier, ['', 'activity']]] as const) {
+  for (const [p, base, paths] of [[driver, URLS.driver, ['', 'history', 'withdraw', 'notifications']], [gate, URLS.cashier, ['', 'queue', 'activity', 'reports']], [kitchen, URLS.cashier, ['', 'activity', 'reports']]] as const) {
     for (const path of paths) {
       await p.goto(`${base}/${path}`);
       await p.waitForTimeout(700);

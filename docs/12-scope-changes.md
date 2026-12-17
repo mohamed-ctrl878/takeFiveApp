@@ -93,3 +93,15 @@ Everything else in docs 01–06 is implemented as specified.
 - **Buying with points is off by default** (`pointsSpendingEnabled: false`). Points are still granted and shown, but kitchen, gate and offline purchases with points return `POINTS_SPENDING_OFF`. Cash sales at the gate work as before. The Settings switch brings points spending back with no code change.
 - `tf price-list apply` creates the three kinds and links the list's items to them. It sets 1 + 1 + 1 for every listed vehicle and every companion type.
 - Reports: units handed out per item, of which extra, and extras per kitchen cashier.
+
+## Food and drinks counters, and cashiers' reports (migration 013)
+
+- The kitchen station is split into **food** and **drinks** (`users.station`: gate / food / drinks). Existing kitchen cashiers become food cashiers, and the administration moves the drinks cashiers (Staff page, one select per cashier). Each food kind belongs to one counter (`food_kinds.station`; WATER and HOT are drinks). A counter's scan shows only its own kinds, and `/kitchen/redeem` refuses the other counter's items (`ITEM_UNAVAILABLE`, `station`). A person shows a fresh QR at the second counter. The API still accepts the old value `kitchen` and stores it as food.
+- **Reports** (`staff_reports`, `staff_report_lines`) are made in the cashier app's «التقارير» tab, separate from scanning:
+  - gate: `cash_in` (cash received from the administration) and `cash_out` (cash handed back);
+  - food / drinks: `stock_in` (materials received) and `stock_count` (a full count of what is left, every material of the counter).
+- Every report is `pending` until an owner or admin approves it, or rejects it with a reason. The cashier is notified either way. A report is never edited or deleted; a trigger enforces this, and only the decision may be set, once. Reports are idempotent on `client_key`.
+- **Materials** (`stock_materials`) are set by the administration per counter, weighed (kg, to the gram) or counted (whole numbers, with a unit word). They can optionally be linked to a food kind. The counter and the measure cannot change after creation.
+- **Cash held by a gate cashier** = approved cash_in − approved cash_out − cash withdrawals that cashier paid (`withdrawals.method = 'cash'`, `processed_by`). A hand-back above that, counting pending hand-backs, is refused. The admin page shows each cashier's opening, received, handed back, paid out and closing amounts for any period, and the cashier's movements with a running balance.
+- **Material use** = the approved count at (or just before) the start of the period + approved receipts after it − the last approved count in the period. For a material linked to a kind, the units of that kind handed out between the same two counts are shown beside it, with the use per unit.
+- Admin: «تقارير الكاشيرات» (`/staff-reports`) has a log with filters (period, status, kind, counter, cashier, material), cashier cash, materials use, and the materials list. Pending reports are counted in the menu and sent as urgent notifications.

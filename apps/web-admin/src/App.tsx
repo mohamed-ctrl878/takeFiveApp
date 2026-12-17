@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
   Activity as ActivityIcon, BarChart3, Banknote, BellRing, UtensilsCrossed, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
-  ShieldAlert, Smartphone, Users, UserCog,
+  ShieldAlert, Smartphone, Users, UserCog, ClipboardList,
 } from 'lucide-react';
 import { askConfirm, fmtNum, ic, InstallBanner, LiveDot, Logo, NotifyPanel, PageHead, useNotifySound, Notice, UiHost, useInterval, useLive, useLoad } from '@tf/web-common';
 import { api, currentUser, isOwner } from './lib';
@@ -16,6 +16,7 @@ import { Analytics } from './pages/Analytics';
 import { Catalog, Settings, Staff } from './pages/Config';
 import { Cards } from './pages/Cards';
 import { Vehicles } from './pages/Vehicles';
+import { StaffReports } from './pages/StaffReports';
 
 export function App() {
   const tokens = useSyncExternalStore(api.subscribe, () => api.tokens);
@@ -25,7 +26,7 @@ export function App() {
 
 function Shell() {
   const summary = useLoad(() => api.get('/v1/admin/reports/summary'));
-  useLive(api.live, ['drivers', 'devices', 'withdrawals', 'grant_requests', 'food_requests', 'flagged', 'alerts'], summary.reload);
+  useLive(api.live, ['drivers', 'devices', 'withdrawals', 'grant_requests', 'food_requests', 'staff_reports', 'flagged', 'alerts'], summary.reload);
   useNotifySound(api);
   useInterval(() => void summary.reload(), 5 * 60_000); // backup: counts normally change over the socket
   const [open, setOpen] = useState(false);
@@ -56,6 +57,7 @@ function Shell() {
         {link('/withdrawals', 'طلبات السحب', Banknote, p.withdrawals)}
         {link('/grant-requests', 'طلبات إضافة الرصيد', HandCoins, p.grant_requests)}
         {link('/food-requests', 'طلبات الطعام الإضافية', UtensilsCrossed, p.food_requests)}
+        {link(p.staff_reports ? '/staff-reports?status=pending&period=all' : '/staff-reports', 'تقارير الكاشيرات', ClipboardList, p.staff_reports)}
         {link('/flagged', 'أحداث للمراجعة', Flag, p.flagged)}
         {link('/alerts', 'تنبيهات الاحتيال', ShieldAlert, p.alerts)}
         <div className="group">السجلات</div>
@@ -89,6 +91,7 @@ function Shell() {
           <Route path="/withdrawals" element={<Withdrawals />} />
           <Route path="/grant-requests" element={<GrantRequests />} />
           <Route path="/food-requests" element={<FoodRequests />} />
+          <Route path="/staff-reports" element={<StaffReports />} />
           <Route path="/flagged" element={<Flagged />} />
           <Route path="/alerts" element={<Alerts />} />
           <Route path="/activity" element={<Activity />} />
@@ -97,7 +100,7 @@ function Shell() {
           <Route path="/vehicle-classes" element={<Vehicles />} />
           <Route path="/staff" element={<Staff />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="/notify" element={<div className="stack"><PageHead title="التنبيهات والصوت" sub="فعّلها على كل جهاز تستخدمه للإدارة: الكمبيوتر والهاتف" /><NotifyPanel api={api} what="طلبات التسجيل والسحب وإضافة الرصيد والهواتف الجديدة وتنبيهات الاحتيال" /></div>} />
+          <Route path="/notify" element={<div className="stack"><PageHead title="التنبيهات والصوت" sub="فعّلها على كل جهاز تستخدمه للإدارة: الكمبيوتر والهاتف" /><NotifyPanel api={api} what="طلبات التسجيل والسحب وإضافة الرصيد والهواتف الجديدة وتقارير الكاشيرات وتنبيهات الاحتيال" /></div>} />
           <Route path="/audit" element={<Audit />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>

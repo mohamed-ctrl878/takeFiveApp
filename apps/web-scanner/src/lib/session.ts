@@ -13,7 +13,10 @@ export const device = {
   clear: () => localStorage.removeItem(CREDS),
 };
 
-export interface StaffUser { id: string; name: string; station?: 'gate' | 'kitchen' }
+/** 'kitchen' was the single kitchen counter before food and drinks were split: a session saved then still means a kitchen counter. */
+export interface StaffUser { id: string; name: string; station?: 'gate' | 'food' | 'drinks' | 'kitchen' }
+export const isKitchen = (s?: string) => !!s && s !== 'gate';
+export const STATION_AR: Record<string, string> = { gate: 'كاشير البوابة', food: 'كاشير الطعام', drinks: 'كاشير المشروبات', kitchen: 'كاشير المطبخ' };
 export const staff = {
   get: (): StaffUser | null => JSON.parse(localStorage.getItem(USER) ?? 'null'),
   set: (u: StaffUser) => localStorage.setItem(USER, JSON.stringify(u)),

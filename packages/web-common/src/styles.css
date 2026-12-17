@@ -368,3 +368,8 @@ dl.kv dd { margin: 0; font-weight: 700; }
 .live-dot::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #b8bcc8; }
 .live-dot.on { color: #1d8a4e; }
 .live-dot.on::before { background: #22a55b; box-shadow: 0 0 0 3px rgba(34, 165, 91, .18); }
+
+/* ───── Cashier reports ───── */
+.big-number { font-size: 2rem; font-weight: 800; color: var(--navy); font-variant-numeric: tabular-nums; }
+.field small.err { color: var(--red); }
+ul.plain { list-style: none; margin: 0; padding: 0; }

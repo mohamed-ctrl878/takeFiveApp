@@ -24,7 +24,7 @@ export function attachRealtime(server: HttpServer, opts: { databaseUrl?: string 
       if (!u || u.status === 'suspended') throw new Error('inactive');
       socket.data.userId = claims.sub;
       socket.data.rooms = [`user:${claims.sub}`,
-        ...(u.role === 'owner' || u.role === 'admin' ? ['admins'] : u.role === 'scanner' ? ['scanners', u.station ?? 'gate'] : [])];
+        ...(u.role === 'owner' || u.role === 'admin' ? ['admins'] : u.role === 'scanner' ? ['scanners', u.station ?? 'gate', ...(u.station === 'food' || u.station === 'drinks' ? ['kitchen'] : [])] : [])];
       next();
     } catch {
       next(new Error('UNAUTHENTICATED'));

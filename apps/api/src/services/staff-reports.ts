@@ -1,0 +1,317 @@
+import { z } from 'zod';
+import { DomainError } from '@tf/domain';
+import { many, one, type Db } from '../db.js';
+import { audit, type AuditActor } from './audit.js';
+import { notifyUser } from './notify.js';
+import { period, Where } from './reports.js';
+
+/**
+ * Cashiers' reports (migration 013). Gate cashiers report the cash they receive from the administration (cash_in) and hand
+ * back to it (cash_out); food and drinks cashiers report the materials they receive (stock_in) and count what is left
+ * (stock_count). Nothing counts until the administration approves it. Reports are never edited: a wrong one is rejected
+ * with a reason and reported again.
+ *
+ * A gate cashier's cash = approved cash_in − approved cash_out − cash withdrawals they paid to drivers.
+ * A material's use between two approved counts = first count + approved receipts in between − second count.
+ */
+
+export type Station = 'gate' | 'food' | 'drinks';
+export type ReportKind = 'cash_in' | 'cash_out' | 'stock_in' | 'stock_count';
+export const KINDS_FOR: Record<Station, ReportKind[]> = { gate: ['cash_in', 'cash_out'], food: ['stock_in', 'stock_count'], drinks: ['stock_in', 'stock_count'] };
+
+export const KIND_AR: Record<ReportKind, string> = {
+  cash_in: 'استلام نقدية من الإدارة', cash_out: 'تسليم نقدية للإدارة', stock_in: 'استلام خامات', stock_count: 'جرد المتبقي',
+};
+const money = (m: number | string) => `${(Number(m) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م`;
+const qtyText = (q: number, measure: string, unit: string) => measure === 'weight' ? `${q} كجم` : `${q} ${unit}`;
+const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+
+export const reportInput = z.object({
+  client_key: z.string().uuid(),
+  kind: z.enum(['cash_in', 'cash_out', 'stock_in', 'stock_count']),
+  amount_minor: z.number().int().positive().max(100_000_000).optional(),
+  note: z.string().trim().max(300).optional().transform((s) => s || undefined),
+  lines: z.array(z.object({ material_id: z.string().uuid(), qty: z.number().min(0).max(1_000_000) })).max(100).optional(),
+});
+export type ReportInput = z.infer<typeof reportInput>;
+
+// ───────── Cash ─────────
+
+/** Every cash movement of gate cashiers: approved reports and cash withdrawals they paid. */
+const CASH_EVENTS = `
+  SELECT r.scanner_id AS uid, r.created_at AS at, 'report' AS src, r.id, r.ref::text AS ref, r.kind, r.note,
+         CASE WHEN r.kind = 'cash_in' THEN r.amount_minor ELSE -r.amount_minor END AS delta
+  FROM staff_reports r WHERE r.status = 'approved' AND r.kind IN ('cash_in','cash_out')
+  UNION ALL
+  SELECT w.processed_by, w.paid_at, 'withdrawal', w.id, w.reference::text, 'paid_cash', d.name, -w.amount_minor
+  FROM withdrawals w JOIN users d ON d.id = w.driver_id
+  WHERE w.status = 'paid' AND w.method = 'cash' AND w.processed_by IS NOT NULL AND w.paid_at IS NOT NULL`;
+
+export interface CashBalance { received_minor: number; returned_minor: number; paid_cash_minor: number; balance_minor: number; pending_in_minor: number; pending_out_minor: number }
+
+/** What this gate cashier should be holding now. */
+export async function cashBalance(c: Db, scannerId: string): Promise<CashBalance> {
+  const r = await one(c,
+    `SELECT COALESCE(sum(delta) FILTER (WHERE kind = 'cash_in'), 0)::bigint AS received,
+            COALESCE(-sum(delta) FILTER (WHERE kind = 'cash_out'), 0)::bigint AS returned,
+            COALESCE(-sum(delta) FILTER (WHERE kind = 'paid_cash'), 0)::bigint AS paid,
+            COALESCE(sum(delta), 0)::bigint AS balance,
+            (SELECT COALESCE(sum(amount_minor), 0) FROM staff_reports WHERE scanner_id = $1 AND status = 'pending' AND kind = 'cash_in')::bigint AS pin,
+            (SELECT COALESCE(sum(amount_minor), 0) FROM staff_reports WHERE scanner_id = $1 AND status = 'pending' AND kind = 'cash_out')::bigint AS pout
+     FROM (${CASH_EVENTS}) e WHERE e.uid = $1`, [scannerId]);
+  return {
+    received_minor: Number(r.received), returned_minor: Number(r.returned), paid_cash_minor: Number(r.paid),
+    balance_minor: Number(r.balance), pending_in_minor: Number(r.pin), pending_out_minor: Number(r.pout),
+  };
+}
+
+/** Bounds of a local period as timestamps (open ends: the beginning of time and now). */
+async function bounds(c: Db, f: { from?: string; to?: string }) {
+  const w = new Where();
+  const tz = `(SELECT timezone FROM rest_settings WHERE id = 1)`;
+  const to = f.to ? (f.to.length === 10 ? new Date(Date.parse(`${f.to}T00:00:00Z`) + 86400_000).toISOString().slice(0, 10) : f.to) : null;
+  const r = await one(c,
+    `SELECT COALESCE((${w.p(f.from ?? null)}::timestamp AT TIME ZONE ${tz}), 'epoch'::timestamptz) AS from_ts,
+            LEAST(COALESCE((${w.p(to)}::timestamp AT TIME ZONE ${tz}), 'infinity'::timestamptz), now() + interval '1 second') AS to_ts`, w.params);
+  return { from: r.from_ts as Date, to: r.to_ts as Date };
+}
+
+export const cashFilter = z.object({ ...period, scanner_id: z.string().uuid().optional() });
+
+/** Per gate cashier for a period: opening, received, handed back, paid to drivers in cash, closing. */
+export async function cashSummary(c: Db, f: z.infer<typeof cashFilter>) {
+  const b = await bounds(c, f);
+  const rows = await many(c,
+    `SELECT u.id AS scanner_id, u.name, u.station, u.status,
+       COALESCE(sum(e.delta) FILTER (WHERE e.at < $1), 0)::bigint AS opening,
+       COALESCE(sum(e.delta) FILTER (WHERE e.kind = 'cash_in' AND e.at >= $1 AND e.at < $2), 0)::bigint AS received,
+       COALESCE(-sum(e.delta) FILTER (WHERE e.kind = 'cash_out' AND e.at >= $1 AND e.at < $2), 0)::bigint AS returned,
+       COALESCE(-sum(e.delta) FILTER (WHERE e.kind = 'paid_cash' AND e.at >= $1 AND e.at < $2), 0)::bigint AS paid_cash,
+       count(*) FILTER (WHERE e.kind = 'paid_cash' AND e.at >= $1 AND e.at < $2)::int AS paid_count,
+       COALESCE(sum(e.delta) FILTER (WHERE e.at < $2), 0)::bigint AS closing,
+       (SELECT count(*) FROM staff_reports p WHERE p.scanner_id = u.id AND p.status = 'pending' AND p.kind IN ('cash_in','cash_out'))::int AS pending
+     FROM users u LEFT JOIN (${CASH_EVENTS}) e ON e.uid = u.id
+     WHERE u.role = 'scanner' AND (u.station = 'gate' OR e.uid IS NOT NULL) AND ($3::uuid IS NULL OR u.id = $3)
+     GROUP BY u.id ORDER BY u.name`, [b.from, b.to, f.scanner_id ?? null]);
+  const n = (k: string) => rows.reduce((s, r) => s + Number(r[k]), 0);
+  const cashiers = rows.map((r) => ({
+    scanner_id: r.scanner_id, name: r.name, station: r.station, status: r.status, pending: r.pending, paid_count: r.paid_count,
+    opening_minor: Number(r.opening), received_minor: Number(r.received), returned_minor: Number(r.returned),
+    paid_cash_minor: Number(r.paid_cash), closing_minor: Number(r.closing),
+  }));
+  return {
+    cashiers,
+    totals: { opening_minor: n('opening'), received_minor: n('received'), returned_minor: n('returned'), paid_cash_minor: n('paid_cash'), closing_minor: n('closing') },
+  };
+}
+
+/** One cashier's cash movements in a period, newest first, each with the balance after it. */
+export async function cashMovements(c: Db, scannerId: string, f: { from?: string; to?: string }, limit = 200) {
+  const b = await bounds(c, f);
+  const rows = await many(c,
+    `SELECT * FROM (
+       SELECT e.*, sum(e.delta) OVER (ORDER BY e.at, e.id) AS balance FROM (${CASH_EVENTS}) e WHERE e.uid = $1
+     ) x WHERE x.at >= $2 AND x.at < $3 ORDER BY x.at DESC, x.id DESC LIMIT $4`, [scannerId, b.from, b.to, limit]);
+  return rows.map((r) => ({
+    at: r.at, source: r.src, id: r.id, ref: r.ref, kind: r.kind, delta_minor: Number(r.delta), balance_minor: Number(r.balance),
+    // For a withdrawal the note column carries the driver's name.
+    ...(r.src === 'withdrawal' ? { driver_name: r.note } : { note: r.note }),
+  }));
+}
+
+// ───────── Materials and stock ─────────
+
+export async function stationMaterials(c: Db, station: 'food' | 'drinks') {
+  return many(c,
+    `SELECT m.id, m.name_ar, m.measure, m.unit_ar, m.sort,
+       (SELECT json_build_object('qty', l.qty, 'at', r.created_at) FROM staff_report_lines l JOIN staff_reports r ON r.id = l.report_id
+         WHERE l.material_id = m.id AND r.kind = 'stock_count' AND r.status = 'approved' ORDER BY r.created_at DESC LIMIT 1) AS last_count
+     FROM stock_materials m WHERE m.station = $1 AND m.active ORDER BY m.sort, m.name_ar`, [station]);
+}
+
+export const stockFilter = z.object({ ...period, station: z.enum(['food', 'drinks']).optional() });
+
+/**
+ * Per material for a period: what was received in it, and its use between the two approved counts that cover the
+ * period best (the last count at or before its start, else the first inside it; and the last count before its end).
+ * When the material is linked to a food kind, the units handed out between the same counts are given beside it.
+ */
+export async function stockSummary(c: Db, f: z.infer<typeof stockFilter>) {
+  const b = await bounds(c, f);
+  const mats = await many(c,
+    `SELECT m.id, m.name_ar, m.station, m.measure, m.unit_ar, m.active, m.food_kind_id, k.name_ar AS food_kind
+     FROM stock_materials m LEFT JOIN food_kinds k ON k.id = m.food_kind_id
+     WHERE ($1::text IS NULL OR m.station = $1) ORDER BY m.station, m.sort, m.name_ar`, [f.station ?? null]);
+  const lines = await many(c,
+    `SELECT l.material_id, l.qty, r.kind, r.created_at AS at FROM staff_report_lines l JOIN staff_reports r ON r.id = l.report_id
+     WHERE r.status = 'approved' AND r.created_at < $1 AND l.material_id = ANY($2::uuid[]) ORDER BY r.created_at`,
+    [b.to, mats.map((m) => m.id)]);
+  const out = [];
+  for (const m of mats) {
+    const mine = lines.filter((l) => l.material_id === m.id).map((l) => ({ kind: l.kind, at: new Date(l.at), qty: Number(l.qty) }));
+    const counts = mine.filter((l) => l.kind === 'stock_count');
+    const ins = mine.filter((l) => l.kind === 'stock_in');
+    const received = ins.filter((l) => l.at >= b.from).reduce((s, l) => s + l.qty, 0);
+    const start = [...counts].reverse().find((x) => x.at <= b.from) ?? counts.find((x) => x.at > b.from);
+    const end = counts.length ? counts[counts.length - 1] : undefined;
+    let use: null | { from: Date; to: Date; start_qty: number; received: number; end_qty: number; used: number; served: number | null } = null;
+    if (start && end && end.at > start.at) {
+      const between = ins.filter((l) => l.at > start.at && l.at <= end.at).reduce((s, l) => s + l.qty, 0);
+      let served: number | null = null;
+      if (m.food_kind_id) {
+        const r = await one(c,
+          `SELECT COALESCE(sum(i.qty), 0)::int AS n FROM order_items i JOIN orders o ON o.id = i.order_id
+           WHERE i.food_kind_id = $1 AND o.pay_asset = 'FOOD' AND o.status = 'paid' AND o.occurred_at > $2 AND o.occurred_at <= $3`,
+          [m.food_kind_id, start.at, end.at]);
+        served = r.n;
+      }
+      use = { from: start.at, to: end.at, start_qty: start.qty, received: round3(between), end_qty: end.qty, used: round3(start.qty + between - end.qty), served };
+    }
+    if (!m.active && !received && !use) continue;
+    out.push({
+      material_id: m.id, name_ar: m.name_ar, station: m.station, measure: m.measure, unit_ar: m.unit_ar, food_kind: m.food_kind,
+      received: round3(received), last_count: end ? { at: end.at, qty: end.qty } : null, use,
+      per_served: use && use.served ? round3(use.used / use.served) : null,
+    });
+  }
+  return { materials: out };
+}
+const round3 = (x: number) => Math.round(x * 1000) / 1000;
+
+// ───────── Reports: create, decide, list ─────────
+
+export async function createReport(c: Db, a: { input: ReportInput; scannerId: string; deviceId: string | null; station: Station; actor: AuditActor }) {
+  const b = a.input;
+  const ex = await one(c, `SELECT id, scanner_id FROM staff_reports WHERE client_key = $1`, [b.client_key]);
+  if (ex) {
+    if (ex.scanner_id !== a.scannerId) throw new DomainError('CONFLICT', 'This report key belongs to someone else');
+    return { report: await reportView(c, ex.id), replayed: true };
+  }
+  if (!KINDS_FOR[a.station].includes(b.kind)) throw new DomainError('FORBIDDEN', 'This report is not for your counter');
+  const cash = b.kind === 'cash_in' || b.kind === 'cash_out';
+  let lineRows: { material_id: string; qty: number; name_ar: string; measure: string; unit_ar: string }[] = [];
+  if (cash) {
+    if (!b.amount_minor) throw new DomainError('VALIDATION_FAILED', 'Amount is required', { field: 'amount_minor' });
+    if (b.lines?.length) throw new DomainError('VALIDATION_FAILED', 'A cash report has no materials', { field: 'lines' });
+    // Serialise this cashier's cash reports, so two hand-backs cannot both pass the check below.
+    await c.query(`SELECT id FROM users WHERE id = $1 FOR UPDATE`, [a.scannerId]);
+    if (b.kind === 'cash_out') {
+      const bal = await cashBalance(c, a.scannerId);
+      const can = bal.balance_minor - bal.pending_out_minor;
+      if (b.amount_minor > can) throw new DomainError('VALIDATION_FAILED', 'More than the cash you hold', { field: 'amount_minor', available_minor: Math.max(0, can) });
+    }
+  } else {
+    if (b.amount_minor) throw new DomainError('VALIDATION_FAILED', 'A materials report has no amount', { field: 'amount_minor' });
+    const lines = b.lines ?? [];
+    if (new Set(lines.map((l) => l.material_id)).size !== lines.length) throw new DomainError('VALIDATION_FAILED', 'Each material once', { field: 'lines' });
+    const mats = await many(c, `SELECT id, name_ar, measure, unit_ar FROM stock_materials WHERE station = $1 AND active`, [a.station]);
+    for (const l of lines) {
+      const m = mats.find((x) => x.id === l.material_id);
+      if (!m) throw new DomainError('VALIDATION_FAILED', 'Material is not used at your counter', { field: 'lines', material_id: l.material_id });
+      if (m.measure === 'count' && !Number.isInteger(l.qty)) throw new DomainError('VALIDATION_FAILED', 'Counted materials are whole numbers', { field: 'lines', material: m.name_ar });
+      if (m.measure === 'weight' && Math.round(l.qty * 1000) !== l.qty * 1000) throw new DomainError('VALIDATION_FAILED', 'Weight to the gram at most', { field: 'lines', material: m.name_ar });
+      lineRows.push({ ...m, material_id: m.id, qty: l.qty });
+    }
+    if (b.kind === 'stock_in') {
+      lineRows = lineRows.filter((l) => l.qty > 0);
+      if (!lineRows.length) throw new DomainError('VALIDATION_FAILED', 'Nothing received', { field: 'lines' });
+    } else {
+      // A count is a full count: every material of the counter, zero included.
+      const missing = mats.filter((m) => !lineRows.some((l) => l.material_id === m.id)).map((m) => m.name_ar);
+      if (!mats.length) throw new DomainError('VALIDATION_FAILED', 'No materials are set for your counter', { field: 'lines' });
+      if (missing.length) throw new DomainError('VALIDATION_FAILED', 'Count every material', { field: 'lines', missing });
+    }
+  }
+  const r = await one(c,
+    `INSERT INTO staff_reports (client_key, kind, scanner_id, device_id, station, amount_minor, note) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, ref`,
+    [b.client_key, b.kind, a.scannerId, a.deviceId, a.station, cash ? b.amount_minor : null, b.note ?? null]);
+  for (const l of lineRows) {
+    await c.query(`INSERT INTO staff_report_lines (report_id, material_id, qty) VALUES ($1,$2,$3)`, [r.id, l.material_id, l.qty]);
+  }
+  await audit(c, a.actor, `staff_report.${b.kind}`, 'staff_report', r.id, {
+    ref: Number(r.ref), amount_minor: b.amount_minor, note: b.note, lines: lineRows.map((l) => ({ material: l.name_ar, qty: l.qty })),
+  });
+  const who = await one(c, `SELECT name FROM users WHERE id = $1`, [a.scannerId]);
+  const what = cash ? money(b.amount_minor!) : lineRows.slice(0, 4).map((l) => `${l.name_ar} ${qtyText(l.qty, l.measure, l.unit_ar)}`).join('، ') + (lineRows.length > 4 ? '…' : '');
+  const { rows: admins } = await c.query(`SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`);
+  for (const ad of admins) {
+    await notifyUser(c, ad.id, 'staff_report.pending', `${KIND_AR[b.kind]} يحتاج مراجعة`, `${who.name}: ${what}`, { staff_report_id: r.id });
+  }
+  return { report: await reportView(c, r.id), replayed: false };
+}
+
+export async function decideReport(c: Db, a: { id: string; approve: boolean; note?: string; actor: AuditActor }) {
+  const r = await one(c, `SELECT * FROM staff_reports WHERE id = $1 FOR UPDATE`, [a.id]);
+  if (!r) throw new DomainError('NOT_FOUND');
+  if (r.status !== 'pending') throw new DomainError('INVALID_STATE', `Report is ${r.status}`);
+  const note = a.note?.trim() || null;
+  if (!a.approve && !note) throw new DomainError('VALIDATION_FAILED', 'A reason is required', { field: 'note' });
+  if (a.approve && r.kind === 'cash_out') {
+    // The cashier may have paid drivers since asking: never approve a hand-back above what they hold.
+    const bal = await cashBalance(c, r.scanner_id);
+    if (r.amount_minor > bal.balance_minor) throw new DomainError('VALIDATION_FAILED', 'More than the cash this cashier holds', { available_minor: bal.balance_minor });
+  }
+  await c.query(`UPDATE staff_reports SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4 WHERE id = $1`,
+    [r.id, a.approve ? 'approved' : 'rejected', a.actor.userId, note]);
+  await audit(c, a.actor, a.approve ? 'staff_report.approve' : 'staff_report.reject', 'staff_report', r.id, { ref: Number(r.ref), kind: r.kind, note });
+  const what = r.amount_minor ? ` (${money(r.amount_minor)})` : '';
+  await notifyUser(c, r.scanner_id, `staff_report.${a.approve ? 'approved' : 'rejected'}`,
+    `${a.approve ? 'قبلت' : 'رفضت'} الإدارة تقرير ${KIND_AR[r.kind as ReportKind]} رقم ${r.ref}${what}`,
+    note ? (a.approve ? `ملاحظة: ${note}` : `السبب: ${note}`) : '', { staff_report_id: r.id });
+  return reportView(c, r.id);
+}
+
+const REPORT_SELECT = `
+  SELECT r.id, r.ref, r.kind, r.station, r.amount_minor, r.note, r.status, r.created_at, r.decided_at, r.decision_note,
+    r.scanner_id, s.name AS scanner_name, x.name AS decided_by_name, sd.name AS device_name,
+    COALESCE((SELECT json_agg(json_build_object('material_id', m.id, 'name_ar', m.name_ar, 'measure', m.measure, 'unit_ar', m.unit_ar, 'qty', l.qty)
+      ORDER BY m.sort, m.name_ar) FROM staff_report_lines l JOIN stock_materials m ON m.id = l.material_id WHERE l.report_id = r.id), '[]') AS lines
+  FROM staff_reports r JOIN users s ON s.id = r.scanner_id LEFT JOIN users x ON x.id = r.decided_by LEFT JOIN scanner_devices sd ON sd.id = r.device_id`;
+
+const shape = (r: any) => r && {
+  ...r, ref: Number(r.ref), amount_minor: num(r.amount_minor),
+  lines: (r.lines as any[]).map((l) => ({ ...l, qty: Number(l.qty) })),
+};
+
+export async function reportView(c: Db, id: string) {
+  return shape(await one(c, `${REPORT_SELECT} WHERE r.id = $1`, [id]));
+}
+
+export const reportFilter = z.object({
+  ...period,
+  kind: z.enum(['cash_in', 'cash_out', 'stock_in', 'stock_count', 'cash', 'stock']).optional(),
+  status: z.enum(['pending', 'approved', 'rejected']).optional(),
+  station: z.enum(['gate', 'food', 'drinks']).optional(),
+  scanner_id: z.string().uuid().optional(),
+  material_id: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+
+/** The log of reports for the administration (newest first), with counts for the same filter. */
+export async function listReports(c: Db, f: z.infer<typeof reportFilter>, tz: string) {
+  const w = new Where();
+  w.period('r.created_at', tz, f);
+  if (f.kind === 'cash') w.add(`r.kind IN ('cash_in','cash_out')`);
+  else if (f.kind === 'stock') w.add(`r.kind IN ('stock_in','stock_count')`);
+  else if (f.kind) w.add(`r.kind = ${w.p(f.kind)}`);
+  if (f.status) w.add(`r.status = ${w.p(f.status)}`);
+  if (f.station) w.add(`r.station = ${w.p(f.station)}`);
+  if (f.scanner_id) w.add(`r.scanner_id = ${w.p(f.scanner_id)}`);
+  if (f.material_id) w.add(`EXISTS (SELECT 1 FROM staff_report_lines l WHERE l.report_id = r.id AND l.material_id = ${w.p(f.material_id)})`);
+  const totals = await one(c,
+    `SELECT count(*)::int AS total, count(*) FILTER (WHERE r.status = 'pending')::int AS pending,
+       count(*) FILTER (WHERE r.status = 'approved')::int AS approved, count(*) FILTER (WHERE r.status = 'rejected')::int AS rejected,
+       COALESCE(sum(r.amount_minor) FILTER (WHERE r.kind = 'cash_in' AND r.status = 'approved'), 0)::bigint AS cash_in_minor,
+       COALESCE(sum(r.amount_minor) FILTER (WHERE r.kind = 'cash_out' AND r.status = 'approved'), 0)::bigint AS cash_out_minor
+     FROM staff_reports r ${w.sql}`, w.params);
+  const items = await many(c, `${REPORT_SELECT} ${w.sql} ORDER BY r.created_at DESC LIMIT ${w.p(f.limit)}`, w.params);
+  return {
+    totals: { ...totals, cash_in_minor: Number(totals.cash_in_minor), cash_out_minor: Number(totals.cash_out_minor) },
+    items: items.map(shape),
+  };
+}
+
+/** A cashier's own recent reports. */
+export async function myReports(c: Db, scannerId: string, limit = 50) {
+  return (await many(c, `${REPORT_SELECT} WHERE r.scanner_id = $1 ORDER BY r.created_at DESC LIMIT $2`, [scannerId, limit])).map(shape);
+}

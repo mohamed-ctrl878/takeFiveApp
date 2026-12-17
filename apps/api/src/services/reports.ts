@@ -7,8 +7,8 @@ import { many, one, pool } from '../db.js';
  * and time ("2026-12-15T18:30") in the rest's timezone. A date-only `to` includes that whole day; with a time it
  * is exclusive.
  */
-const LOCAL = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/;
-const period = { from: z.string().regex(LOCAL).optional(), to: z.string().regex(LOCAL).optional() };
+export const LOCAL = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/;
+export const period = { from: z.string().regex(LOCAL).optional(), to: z.string().regex(LOCAL).optional() };
 const id = z.string().uuid().optional();
 const search = z.string().trim().max(50).optional().transform((s) => s || undefined);
 
@@ -32,7 +32,8 @@ export const orderFilter = z.object({
   pay_asset: z.enum(['POINTS', 'EGP', 'FOOD']).optional(),
   /** FOOD lines: only extras, or only from the meal. */
   food: z.enum(['extra', 'meal']).optional(),
-  station: z.enum(['gate', 'kitchen']).optional(),
+  /** kitchen = food and drinks together (the old single counter). */
+  station: z.enum(['gate', 'food', 'drinks', 'kitchen']).optional(),
   q: search,
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
@@ -47,7 +48,7 @@ export const rankFilter = z.object({
 const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400_000).toISOString().slice(0, 10);
 
 /** Collects SQL conditions with numbered parameters. */
-class Where {
+export class Where {
   params: unknown[] = [];
   parts: string[] = [];
   p(v: unknown) { this.params.push(v); return `$${this.params.length}`; }
@@ -62,7 +63,7 @@ class Where {
   get sql() { return this.parts.length ? `WHERE ${this.parts.join(' AND ')}` : ''; }
 }
 
-const timezone = async () => (await one(pool, `SELECT timezone FROM rest_settings WHERE id = 1`)).timezone as string;
+export const timezone = async () => (await one(pool, `SELECT timezone FROM rest_settings WHERE id = 1`)).timezone as string;
 
 const KIND_SQL = {
   with_passengers: `v.outcome = 'POINTS_AND_CASH'`,
@@ -128,7 +129,8 @@ function orderWhere(f: OrderFilter, tz: string) {
   if (f.scanner_id) w.add(`o.scanner_id = ${w.p(f.scanner_id)}`);
   if (f.status) w.add(`o.status = ${w.p(f.status)}`);
   if (f.pay_asset) w.add(`o.pay_asset = ${w.p(f.pay_asset)}`);
-  if (f.station) w.add(`s.station = ${w.p(f.station)}`);
+  if (f.station === 'kitchen') w.add(`s.station IN ('food','drinks')`);
+  else if (f.station) w.add(`s.station = ${w.p(f.station)}`);
   if (f.food === 'extra') w.add(`o.pay_asset = 'FOOD' AND EXISTS (SELECT 1 FROM order_items x WHERE x.order_id = o.id AND x.extra_qty > 0)`);
   if (f.food === 'meal') w.add(`o.pay_asset = 'FOOD' AND NOT EXISTS (SELECT 1 FROM order_items x WHERE x.order_id = o.id AND x.extra_qty > 0)`);
   if (f.item_id) w.add(`EXISTS (SELECT 1 FROM order_items x WHERE x.order_id = o.id AND x.item_id = ${w.p(f.item_id)})`);

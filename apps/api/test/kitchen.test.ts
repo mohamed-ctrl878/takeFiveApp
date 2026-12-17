@@ -94,11 +94,11 @@ describe('kitchen cashier', () => {
 
   it('the admin picks the kind of cashier, and login tells the app', async () => {
     const { boss } = await world(0);
-    const s = await api().post('/v1/admin/staff').set(bearer(boss.token)).send({ name: 'مطبخ', role: 'scanner', station: 'kitchen', phone: '01012345679', password: 'scannerpass1' });
-    expect(s.body.station).toBe('kitchen');
+    const s = await api().post('/v1/admin/staff').set(bearer(boss.token)).send({ name: 'مطبخ', role: 'scanner', station: 'drinks', phone: '01012345679', password: 'scannerpass1' });
+    expect(s.body.station).toBe('drinks');
     const d = await api().post('/v1/admin/scanner-devices').set(bearer(boss.token)).send({ name: 'جهاز', staff_ids: [s.body.id] });
     const l = await api().post('/v1/auth/staff/login').send({ login: '01012345679', password: 'scannerpass1', device_id: d.body.id, device_secret: d.body.device_secret });
-    expect(l.body.user.station).toBe('kitchen');
+    expect(l.body.user.station).toBe('drinks');
     expect((await api().patch(`/v1/admin/staff/${boss.id}`).set(bearer(boss.token)).send({ station: 'kitchen' })).status).toBe(403);
   });
 });

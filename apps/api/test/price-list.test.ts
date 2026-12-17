@@ -45,7 +45,7 @@ describe('tips list of 18/8/2026', () => {
     const boss = await makeAdmin();
     await load();
     const s = await makeScanner(boss.token), cook = await makeScanner(boss.token, 'مطبخ');
-    await api().patch(`/v1/admin/staff/${cook.id}`).set(bearer(boss.token)).send({ station: 'kitchen' }).expect(200);
+    await api().patch(`/v1/admin/staff/${cook.id}`).set(bearer(boss.token)).send({ station: 'food' }).expect(200);
     const d = await makeDriver(boss.token);
     const rate = (await api().get('/v1/admin/vehicle-rates').set(bearer(boss.token))).body.find((x: any) => x.vehicle === 'هايس' && x.nationality === 'عرب 48');
     const g = await api().post('/v1/scanner/rewards').set(bearer(s.token)).send({ client_event_id: uuid(), qr: await d.qr(), outcome: 'POINTS_AND_CASH',

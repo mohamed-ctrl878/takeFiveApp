@@ -54,7 +54,7 @@ describe('QR lives until it is scanned or one hour passes', () => {
 
   it('a code scanned at the gate cannot be spent in the kitchen; a refused sale does not burn the code', async () => {
     const w = await world();
-    await api().patch(`/v1/admin/staff/${w.b.id}`).set(bearer(w.boss.token)).send({ station: 'kitchen' }).expect(200);
+    await api().patch(`/v1/admin/staff/${w.b.id}`).set(bearer(w.boss.token)).send({ station: 'food' }).expect(200);
     await api().post(`/v1/admin/drivers/${w.d.id}/grants`).set(bearer(w.boss.token)).set('Idempotency-Key', uuid()).send({ asset: 'POINTS', amount: 15 }).expect(201);
     const tea = await makeItem(w.boss.token, 10, null);
     const sell = (qr: string, qty: number) => api().post('/v1/scanner/kitchen/sales').set(bearer(w.b.token))

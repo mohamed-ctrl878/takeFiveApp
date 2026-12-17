@@ -54,7 +54,7 @@ describe('cashier pays a withdrawal after scanning', () => {
     expect((await pay(w.cashier.token, qr, { method: 'gift' })).status).toBe(400);
     const other = await makeScanner(w.boss.token, 'كاشير آخر');
     expect((await pay(other.token, qr)).body.code).toBe('QR_REPLAYED');
-    await api().patch(`/v1/admin/staff/${other.id}`).set(bearer(w.boss.token)).send({ station: 'kitchen' }).expect(200);
+    await api().patch(`/v1/admin/staff/${other.id}`).set(bearer(w.boss.token)).send({ station: 'food' }).expect(200);
     expect((await pay(other.token, await w.driver.qr())).status).toBe(403);
     expect(await cash(w)).toBe(30000);
     expect((await pay(w.cashier.token, qr, { amount_minor: 30000 })).status).toBe(201); // a refused try does not burn the scan

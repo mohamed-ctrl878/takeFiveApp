@@ -9,7 +9,7 @@ type Admin = Awaited<ReturnType<typeof makeAdmin>>;
 
 async function kitchen(admin: string, name = 'كاشير المطبخ') {
   const s = await makeScanner(admin, name);
-  await api().patch(`/v1/admin/staff/${s.id}`).set(bearer(admin)).send({ station: 'kitchen' }).expect(200);
+  await api().patch(`/v1/admin/staff/${s.id}`).set(bearer(admin)).send({ station: 'food' }).expect(200);
   return s;
 }
 let sort = 0;

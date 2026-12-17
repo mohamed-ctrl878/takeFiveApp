@@ -86,7 +86,7 @@ describe('live updates for open screens', () => {
     await makeVehicleClass(admin.token, 50, 0);
     const gate = await makeScanner(admin.token, 'بوابة');
     const kitchen = await makeScanner(admin.token, 'مطبخ');
-    await api().patch(`/v1/admin/staff/${kitchen.id}`).set(bearer(admin.token)).send({ station: 'kitchen' }).expect(200);
+    await api().patch(`/v1/admin/staff/${kitchen.id}`).set(bearer(admin.token)).send({ station: 'food' }).expect(200);
     const other = await makeDriver(admin.token);
     const [a, g, k, o] = await Promise.all([admin, gate, kitchen, other].map(async (x) => watch(await open(x.token))));
 
