@@ -181,6 +181,19 @@ jobs:
       - run: gunzip -c images.tar.gz | docker load
       - name: Local host names
         run: echo "127.0.0.1 driver.localhost cashier.localhost admin.localhost" | sudo tee -a /etc/hosts
+      - name: Free ports 80 and 443
+        # The stack's web server needs them. Some runner images start a web server of their own on them;
+        # the runner is thrown away after the job, so stopping it is safe.
+        run: |
+          sudo ss -ltnp '( sport = :80 or sport = :443 )' || true
+          sudo systemctl stop nginx apache2 caddy 2>/dev/null || true
+          docker ps -q --filter publish=443 | xargs -r docker rm -f
+          docker ps -q --filter publish=80 | xargs -r docker rm -f
+          sudo fuser -k 80/tcp 443/tcp 2>/dev/null || true
+          sleep 1
+          if sudo ss -ltn '( sport = :80 or sport = :443 )' | grep -q LISTEN; then
+            echo "::error::Ports 80/443 are still in use on the runner"; sudo ss -ltnp '( sport = :80 or sport = :443 )'; exit 1
+          fi
       - name: Start the production stack (staging mode, throw-away database)
         run: bash scripts/ci/stack.sh up
       - uses: pnpm/action-setup@v4
