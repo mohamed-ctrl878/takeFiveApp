@@ -7,7 +7,7 @@ Git is the version control, GitHub hosts the code, and GitHub Actions runs the p
 
 ```mermaid
 flowchart LR
-  push[push / pull request] --> build[Typecheck + build<br/>bundle budget]
+  push[pull request / merge into main] --> build[Typecheck + build<br/>bundle budget]
   push --> unit[Unit tests]
   push --> int[Integration tests<br/>API + PostgreSQL]
   push --> sec[Security<br/>audit + secrets]
@@ -18,8 +18,28 @@ flowchart LR
   deploy --> e2es[E2E + light load<br/>on staging]
 ```
 
-Every push and pull request runs jobs 1 to 6. A push to `main` with everything green also deploys the
-**same images that were tested** to staging, then tests staging. Nothing is rebuilt on the server.
+Every pull request to `main` runs jobs 1 to 6. A merge into `main` runs them again on the merged code and,
+with everything green, deploys the **same images that were tested** to staging, then tests staging. Nothing
+is rebuilt on the server. Pushing a branch without a pull request runs nothing.
+
+## Branches and pull requests
+
+1. Each change gets its own branch from an up-to-date `main`, named after the topic:
+   `feature/<topic>`, `fix/<topic>`, `ci/<topic>`, `docs/<topic>`.
+2. Push the branch and open a pull request to `main`. The workflow runs on it, and on every new push to it.
+3. When all checks are green, the owner merges it (squash or merge commit). Merging deploys to staging.
+4. Delete the branch after the merge, then `git switch main && git pull`.
+
+`main` is protected by a ruleset (Settings → Rules → Rulesets), target the default branch:
+
+| Rule | Setting |
+|---|---|
+| Restrict deletions | on |
+| Block force pushes | on |
+| Require a pull request before merging | on, 0 required approvals (one developer) |
+| Require status checks to pass | on, with "Require branches to be up to date"; checks: `Typecheck, build, bundle budget`, `Unit tests`, `Integration tests (API + PostgreSQL)`, `Security scan`, `Build production images`, `E2E + performance (CI stack)` |
+
+The checks can be picked only after they have run once on a pull request.
 
 | Kind | What | Where |
 |---|---|---|
@@ -72,9 +92,9 @@ additive, so the previous version keeps working.
    then `tf staging on`, then `tf ci-key 164.92.208.204`.
 3. GitHub → Settings → Secrets and variables → Actions: add `STAGING_HOST`, `STAGING_KNOWN_HOSTS`, `STAGING_SSH_KEY`
    with the values `tf ci-key` printed.
-4. Optional: Settings → Branches → protect `main` (require the CI checks) and work in branches with pull requests.
+4. Settings → Rules → Rulesets: protect `main` as described in "Branches and pull requests".
 
-From then on every push to `main` is tested and deployed automatically.
+From then on every pull request is tested, and every merge into `main` is tested and deployed automatically.
 
 ## Running the tests on a PC
 

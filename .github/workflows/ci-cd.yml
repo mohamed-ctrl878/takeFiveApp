@@ -1,8 +1,10 @@
 # Take 5 — CI/CD on GitHub Actions.
 #
-# Every push and pull request:  typecheck + build → unit → integration (PostgreSQL) → security → images
-#                               → E2E + performance on those images (throw-away stack on the runner)
-# Push to main, all green:    deploy the same images to the staging server → E2E + light performance on staging
+# Work happens in topic branches; changes reach main only through a pull request that the owner merges.
+# Pull request to main:  typecheck + build → unit → integration (PostgreSQL) → security → images
+#                        → E2E + performance on those images (throw-away stack on the runner)
+# Merge into main:       the same checks on the merged code, then deploy those images to the staging
+#                        server → E2E + light performance on staging
 #
 # Secrets (Settings → Secrets and variables → Actions), printed by `tf ci-key` on the server:
 #   STAGING_HOST, STAGING_KNOWN_HOSTS, STAGING_SSH_KEY
@@ -10,7 +12,7 @@ name: CI/CD
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
