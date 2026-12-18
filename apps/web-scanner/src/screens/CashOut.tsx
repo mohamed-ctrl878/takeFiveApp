@@ -9,7 +9,8 @@ const METHODS = [['cash', Banknote], ['instapay', Zap], ['wallet', Smartphone], 
 /** After the scan: who it is and what they have → amount → method → confirm. The money leaves the balance at once. Online only. */
 export function CashOut({ card, onDone }: { card: DriverCard; onDone: (text?: string) => void }) {
   const [amount, setAmount] = useState('');
-  const [method, setMethod] = useState<string>('cash');
+  const methods = METHODS.filter(([k]) => !card.withdrawal_methods || card.withdrawal_methods.includes(k));
+  const [method, setMethod] = useState<string>(methods[0]?.[0] ?? 'cash');
   const [bankRef, setBankRef] = useState('');
   const [key] = useState(uuidv7); // one scan = one withdrawal, also when the answer is lost and the cashier tries again
   const [error, setError] = useState<unknown>();
@@ -20,6 +21,7 @@ export function CashOut({ card, onDone }: { card: DriverCard; onDone: (text?: st
   const cash = method === 'cash';
   const blocked = card.offline ? 'السحب يحتاج اتصالاً بالإنترنت. اتصل ثم امسح رمزاً جديداً.'
     : isCompanion(card.member_type) ? 'هذا الحساب له نقاط طعام فقط، ولا يملك رصيداً نقدياً.'
+    : !methods.length ? 'كل طرق صرف المال للسائق متوقفة حالياً من الإدارة.'
     : balance < Math.max(1, min) ? `الرصيد أقل من الحد الأدنى للسحب (${fmtMoney(min)}).` : null;
 
   const confirm = async () => {
@@ -56,7 +58,7 @@ export function CashOut({ card, onDone }: { card: DriverCard; onDone: (text?: st
           <div className="field">
             <span className="field-label">طريقة السحب</span>
             <div className="choice-grid">
-              {METHODS.map(([k, I]) => <button key={k} type="button" className={`btn ${method === k ? '' : 'ghost'}`} onClick={() => setMethod(k)}><I {...ic} />{WITHDRAWAL_METHODS[k]}</button>)}
+              {methods.map(([k, I]) => <button key={k} type="button" className={`btn ${method === k ? '' : 'ghost'}`} onClick={() => setMethod(k)}><I {...ic} />{WITHDRAWAL_METHODS[k]}</button>)}
             </div>
           </div>
           {!cash && <Field label="رقم عملية التحويل (اختياري)"><input className="ltr" maxLength={100} value={bankRef} onChange={(e) => setBankRef(e.target.value)} /></Field>}

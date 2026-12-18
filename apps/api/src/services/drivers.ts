@@ -1,4 +1,4 @@
-import { DomainError, MEMBER_TYPE_AR, QR_FINISH_SEC, type CompanionType, type MemberType } from '@tf/domain';
+import { DomainError, enabledWithdrawalMethods, MEMBER_TYPE_AR, QR_FINISH_SEC, type CompanionType, type MemberType } from '@tf/domain';
 import { isCardCode, parseQr, verifyQr, type DriverDirectoryEntry, type QrPayload } from '@tf/qr-protocol';
 import { many, one, type Db } from '../db.js';
 import { encryptField, lookupHash } from '../lib/crypto.js';
@@ -296,6 +296,7 @@ export async function driverCard(c: Db, driverId: string) {
     member_type: d.member_type as MemberType,
     plate: d.plate,
     min_withdrawal_minor: settings.minWithdrawalMinor,
+    withdrawal_methods: enabledWithdrawalMethods(settings),
     /** Companions: their fixed points. Drivers: the vehicles, nationalities and prices the cashier picks from. */
     companion_points: (d.reward_points ?? null) as number | null,
     options: d.member_type === 'driver' ? await rewardOptions(c) : null,

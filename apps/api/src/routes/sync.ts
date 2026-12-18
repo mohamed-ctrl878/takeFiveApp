@@ -12,7 +12,9 @@ export const syncRouter = Router();
 syncRouter.get('/bootstrap', requireAuth(['scanner']), h(async (req, res) => {
   const q = z.object({ cursor: z.string().datetime().optional() }).parse(req.query);
   const a = auth(req);
-  res.json(await tx((c) => bootstrap(c, a.deviceId!, q.cursor ? new Date(q.cursor) : null)));
+  const data = await tx((c) => bootstrap(c, a.deviceId!, q.cursor ? new Date(q.cursor) : null));
+  // Who is signed in now: the app follows a new name or station set by the administration without signing in again.
+  res.json({ ...data, me: { id: a.userId, name: a.name, station: a.station ?? 'gate' } });
 }));
 
 const eventSchema = z.object({

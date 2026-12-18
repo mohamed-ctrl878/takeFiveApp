@@ -58,7 +58,7 @@ export function Withdrawals() {
   };
   return (
     <div>
-      <PageHead title="طلبات السحب" sub="وافق على الطلب، حوّل المبلغ خارج النظام، ثم اضغط «تم التحويل». الكاشير يستطيع تنفيذ نفس الخطوات من تطبيقه، وكل خطوة مسجّلة باسم من قام بها" />
+      <PageHead title="طلبات السحب" sub="وافق على الطلب، حوّل المبلغ خارج النظام، ثم اضغط «تم التحويل». موظف الإكرامية يستطيع تنفيذ نفس الخطوات من تطبيقه، وكل خطوة مسجّلة باسم من قام بها" />
       <div className="toolbar">
         <Field label="الحالة"><select value={status} onChange={(e) => setStatus(e.target.value)}>
           {['pending', 'approved', 'paid', 'rejected', 'cancelled', 'all'].map((s) => <option key={s} value={s}>{s === 'all' ? 'الكل' : statusText(s)}</option>)}
@@ -122,7 +122,7 @@ export function GrantRequests() {
   };
   return (
     <div>
-      <PageHead title="طلبات إضافة الرصيد" sub="رصيد أو نقاط طلب الكاشير إضافتها يدوياً. لا يصل شيء للسائق قبل موافقتك" />
+      <PageHead title="طلبات إضافة الرصيد" sub="رصيد أو نقاط طلب موظف الإكرامية إضافتها يدوياً. لا يصل شيء للسائق قبل موافقتك" />
       <div className="toolbar">
         <Field label="الحالة"><select value={status} onChange={(e) => setStatus(e.target.value)}>
           {['pending', 'approved', 'rejected', 'all'].map((s) => <option key={s} value={s}>{s === 'all' ? 'الكل' : statusText(s)}</option>)}
@@ -131,7 +131,7 @@ export function GrantRequests() {
       <ErrorBox error={list.error} />
       {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty /> : (
         <div className="table-wrap"><table>
-          <thead><tr><th>الكاشير</th><th>إلى</th><th className="num">المقدار</th><th>السبب</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
+          <thead><tr><th>موظف الإكرامية</th><th>إلى</th><th className="num">المقدار</th><th>السبب</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
           <tbody>{list.data.map((g: any) => (
             <tr key={g.id}>
               <td><b>{g.requested_by_name}</b>{g.device_name && <div className="muted small">{g.device_name}</div>}</td>

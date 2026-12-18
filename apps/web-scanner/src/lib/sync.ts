@@ -1,6 +1,6 @@
 import { ApiError } from '@tf/web-common';
 import { db, getMeta, getSnapshot, setMeta, type Snapshot } from './db';
-import { api } from './session';
+import { api, staff, type StaffUser } from './session';
 
 const listeners = new Set<() => void>();
 export const onSyncChange = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
@@ -34,6 +34,26 @@ export async function bootstrap(full = false) {
     await setMeta('snapshot', s);
   });
   notify();
+  followStaff(b.me);
+}
+
+/** Set by followStaff before the reload, read once by the app to say what changed. */
+export const STATION_CHANGED = 'tf.scanner.stationChanged';
+
+/**
+ * The administration renamed this person or moved them to another counter. The server already applies the new station;
+ * the app takes it over. A new station reloads the app so its screens and live rooms are the new counter's.
+ */
+function followStaff(me?: StaffUser) {
+  const cur = staff.get();
+  if (!me || !cur || cur.id !== me.id) return;
+  const moved = (cur.station ?? 'gate') !== me.station;
+  if (!moved && cur.name === me.name) return;
+  staff.set({ ...cur, name: me.name, station: me.station });
+  if (moved) {
+    sessionStorage.setItem(STATION_CHANGED, me.station ?? 'gate');
+    location.replace('/');
+  }
 }
 
 let running: Promise<SyncSummary | null> | null = null;

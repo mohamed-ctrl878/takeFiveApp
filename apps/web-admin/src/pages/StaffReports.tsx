@@ -10,7 +10,7 @@ const KIND_AR: Record<string, string> = { cash_in: 'استلام نقدية', ca
 const STATION_AR: Record<string, string> = { gate: 'البوابة', food: 'الطعام', drinks: 'المشروبات' };
 const MOVE_AR: Record<string, string> = { cash_in: 'استلام من الإدارة', cash_out: 'تسليم للإدارة', paid_cash: 'سحب نقدي لسائق' };
 const qtyText = (q: number, measure: string, unit: string) => (measure === 'weight' ? `${fmtNum(q)} كجم` : `${fmtNum(q)} ${unit}`);
-const TABS: [string, string][] = [['log', 'سجل التقارير'], ['cash', 'نقدية كاشير البوابة'], ['stock', 'خامات الطعام والمشروبات'], ['materials', 'قائمة الخامات']];
+const TABS: [string, string][] = [['log', 'سجل التقارير'], ['cash', 'نقدية موظفي الإكرامية'], ['stock', 'خامات الطعام والمشروبات'], ['materials', 'قائمة الخامات']];
 
 /**
  * What cashiers received: cash from the administration (gate) and materials (food and drinks counters), with counts of
@@ -110,17 +110,17 @@ function Cash({ p }: { p: P }) {
   const one = f.scanner_id && data.data?.cashiers[0];
   return <>
     <PeriodBar p={p} />
-    <Filters p={p}><Select p={p} k="scanner_id" label="الكاشير" options={cashiers} /></Filters>
-    <Notice>النقدية مع الكاشير = ما استلمه من الإدارة − ما سلّمه لها − ما صرفه للسائقين نقداً (السحوبات بطريقة «نقدي» فقط). التقارير غير المعتمدة لا تدخل في الحساب.</Notice>
+    <Filters p={p}><Select p={p} k="scanner_id" label="موظف الإكرامية" options={cashiers} /></Filters>
+    <Notice>النقدية مع موظف الإكرامية = ما استلمه من الإدارة − ما سلّمه لها − ما صرفه للسائقين نقداً (السحوبات بطريقة «نقدي» فقط). التقارير غير المعتمدة لا تدخل في الحساب.</Notice>
     <ErrorBox error={data.error} />
-    {!data.data ? <Spinner /> : !data.data.cashiers.length ? <Empty>لا يوجد كاشير بوابة</Empty> : <>
+    {!data.data ? <Spinner /> : !data.data.cashiers.length ? <Empty>لا يوجد موظف إكرامية</Empty> : <>
       {t && !f.scanner_id && <div className="stats">
-        <Kpi icon={<Coins {...ic} />} v={fmtMoney(t.closing_minor)} k="مع كل الكاشيرات في نهاية الفترة" />
+        <Kpi icon={<Coins {...ic} />} v={fmtMoney(t.closing_minor)} k="مع كل موظفي الإكرامية في نهاية الفترة" />
         <Kpi icon={<ArrowDownToLine {...ic} />} v={fmtMoney(t.received_minor)} k="استلموه في الفترة" />
         <Kpi icon={<ArrowUpFromLine {...ic} />} v={fmtMoney(t.paid_cash_minor)} k="صرفوه للسائقين في الفترة" />
       </div>}
       <div className="table-wrap"><table>
-        <thead><tr><th>الكاشير</th><th>في بداية الفترة</th><th>استلم من الإدارة</th><th>سلّم للإدارة</th><th>صرف للسائقين نقداً</th><th>معه في نهاية الفترة</th><th>بانتظار المراجعة</th></tr></thead>
+        <thead><tr><th>موظف الإكرامية</th><th>في بداية الفترة</th><th>استلم من الإدارة</th><th>سلّم للإدارة</th><th>صرف للسائقين نقداً</th><th>معه في نهاية الفترة</th><th>بانتظار المراجعة</th></tr></thead>
         <tbody>{data.data.cashiers.map((c: any) => (
           <tr key={c.scanner_id} style={{ cursor: 'pointer' }} onClick={() => p.set({ scanner_id: f.scanner_id === c.scanner_id ? undefined : c.scanner_id })}>
             <td><b>{c.name}</b>{c.status !== 'active' && <div className="muted small">موقوف</div>}</td>
@@ -150,7 +150,7 @@ function Cash({ p }: { p: P }) {
             </table></div>
           )}
         </div>
-      ) : <p className="muted small">اضغط على كاشير لعرض حركاته واحدة واحدة.</p>}
+      ) : <p className="muted small">اضغط على موظف لعرض حركاته واحدة واحدة.</p>}
     </>}
   </>;
 }

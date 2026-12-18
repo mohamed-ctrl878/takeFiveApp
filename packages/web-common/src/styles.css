@@ -123,6 +123,17 @@ input[inputmode="numeric"], input[type="tel"], .code-input { direction: ltr; tex
 textarea { min-height: 90px; }
 input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; min-height: 0; accent-color: var(--navy); }
 label.check { display: flex; align-items: center; gap: .55rem; font-weight: 600; cursor: pointer; padding: .3rem 0; }
+/* On/off switch: <label class="switch"><input type="checkbox" role="switch"><span class="knob" />text</label> */
+label.switch { position: relative; display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: var(--tap); padding: .35rem 0; font-weight: 600; cursor: pointer; border-bottom: 1px solid var(--line); }
+label.switch:last-child { border-bottom: 0; }
+label.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+label.switch .knob { flex: none; position: relative; width: 48px; height: 28px; border-radius: 999px; background: #c9cedb; transition: background .15s; order: 2; }
+label.switch .knob::after { content: ''; position: absolute; top: 3px; inset-inline-start: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: inset-inline-start .15s; }
+label.switch input:checked + .knob { background: var(--ok); }
+label.switch input:checked + .knob::after { inset-inline-start: 23px; }
+label.switch input:focus-visible + .knob { outline: 3px solid var(--navy); outline-offset: 2px; }
+label.switch input:disabled + .knob { opacity: .5; }
+label.switch .switch-state { font-size: .85rem; color: var(--muted); font-weight: 600; margin-inline-start: auto; order: 1; }
 .seg { display: inline-flex; background: var(--navy-soft); border-radius: 999px; padding: 3px; gap: 2px; }
 .seg button { border: 0; background: transparent; padding: .35rem 1rem; border-radius: 999px; font: inherit; font-weight: 700; color: var(--navy); cursor: pointer; }
 .seg button.on { background: var(--navy); color: #fff; }

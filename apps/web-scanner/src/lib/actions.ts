@@ -19,6 +19,8 @@ export interface DriverCard {
   companion_points: number | null;
   /** Online scans only. */
   phone?: string; min_withdrawal_minor?: number;
+  /** Ways of paying the driver that the administration has turned on, in display order. */
+  withdrawal_methods?: string[];
   /** Drivers: what the cashier picks from on this visit. */
   options: RewardOptions | null;
   cooldown: { active: boolean; next_eligible_at: string | null };
