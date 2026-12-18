@@ -172,6 +172,12 @@ test('admin moves the tip worker to the drinks counter; the cashier app switches
 });
 
 test('admin turns InstaPay off; the driver\'s withdrawal form stops offering it; turned on again', async () => {
+  if (s.seed.role !== 'owner') {
+    // Staging signs in as a manager, never the owner: the switches are the owner's alone, so they must be shown locked.
+    await admin.goto(URLS.admin + '/settings');
+    await expect(admin.getByTestId('payout-methods').getByRole('switch', { name: 'إنستاباي' })).toBeDisabled();
+    return;
+  }
   const flip = async (label: string) => {
     await admin.goto(URLS.admin + '/settings');
     const row = admin.getByTestId('payout-methods').locator('label', { hasText: 'إنستاباي' });
