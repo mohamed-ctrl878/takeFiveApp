@@ -150,6 +150,48 @@ test('food cashier reports materials received; the admin rejects with a reason; 
   await expect(kitchen.getByTestId('my-reports')).toContainText('العدد غير مطابق', { timeout: 15_000 });
 });
 
+test('admin moves the tip worker to the drinks counter; the cashier app switches by itself, without signing in again', async () => {
+  const move = async (to: string, label: string) => {
+    await admin.goto(URLS.admin + '/staff');
+    const select = admin.getByLabel(`عمل ${s.gate.name}`);
+    await select.selectOption(to);
+    await confirmModal(admin, 'تأكيد');
+    await expect(admin.getByRole('row').filter({ has: select })).toContainText(label);
+    await expect(gate.locator('header')).toContainText(label, { timeout: 20_000 });
+  };
+  await gate.goto(URLS.cashier + '/');
+  await expect(gate.locator('header')).toContainText('موظف الإكرامية');
+  try {
+    await move('drinks', 'كاشير المشروبات');
+    await expect(gate.getByRole('link', { name: 'الوجبات' })).toBeVisible();
+    await expect(gate.getByRole('link', { name: 'السحوبات' })).toHaveCount(0);
+  } finally {
+    await move('gate', 'موظف الإكرامية');
+  }
+  await expect(gate.getByRole('link', { name: 'السحوبات' })).toBeVisible();
+});
+
+test('admin turns InstaPay off; the driver\'s withdrawal form stops offering it; turned on again', async () => {
+  const flip = async (label: string) => {
+    await admin.goto(URLS.admin + '/settings');
+    const row = admin.getByTestId('payout-methods').locator('label', { hasText: 'إنستاباي' });
+    const saved = admin.waitForResponse((r) => r.url().includes('/v1/admin/settings') && r.request().method() === 'PATCH');
+    await row.click();
+    expect((await saved).ok()).toBe(true); // the label changes at once; wait for the save itself
+    await expect(row).toContainText(label);
+  };
+  await flip('متوقفة');
+  try {
+    await driver.goto(URLS.driver + '/withdraw');
+    await expect(driver.getByRole('button', { name: 'محفظة إلكترونية' })).toBeVisible();
+    await expect(driver.getByRole('button', { name: 'إنستاباي' })).toHaveCount(0);
+  } finally {
+    await flip('مفعّلة');
+  }
+  await driver.reload();
+  await expect(driver.getByRole('button', { name: 'إنستاباي' })).toBeVisible();
+});
+
 const ADMIN_PAGES = ['', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
   'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
   'staff-reports?tab=stock', 'staff-reports?tab=materials'];

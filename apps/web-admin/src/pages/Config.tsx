@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  CheckCircle2, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users, UtensilsCrossed,
+  Banknote, CheckCircle2, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users, UtensilsCrossed,
 } from 'lucide-react';
-import { ActionButton, askConfirm, askText, Badge, errorText, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
+import { ActionButton, askConfirm, askText, Badge, errorText, WITHDRAWAL_METHODS, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
 import { api, isOwner } from '../lib';
 
 const pounds = (minor: number | null | undefined) => (minor == null ? '' : String(minor / 100));
@@ -114,7 +114,7 @@ export function Catalog() {
 }
 
 // ───────── Staff and scanner devices (FR-4) ─────────
-export const STATION_AR: Record<string, string> = { gate: 'كاشير البوابة', food: 'كاشير الطعام', drinks: 'كاشير المشروبات', kitchen: 'كاشير المطبخ' };
+export const STATION_AR: Record<string, string> = { gate: 'موظف الإكرامية', food: 'كاشير الطعام', drinks: 'كاشير المشروبات', kitchen: 'كاشير المطبخ' };
 export const ROLE_AR: Record<string, string> = { owner: 'المالك', admin: 'مدير', scanner: 'كاشير' };
 
 export function Staff() {
@@ -135,7 +135,7 @@ export function Staff() {
           <div className="card-head"><h2><UserPlus {...ic} />موظف جديد</h2></div>
           <Field label="الاسم"><input value={s.name} onChange={(e) => setS({ ...s, name: e.target.value })} /></Field>
           <Field label="الدور"><select value={s.role === 'admin' ? 'admin' : s.station} onChange={(e) => setS({ ...s, ...(e.target.value === 'admin' ? { role: 'admin', station: 'gate' } : { role: 'scanner', station: e.target.value }) })}>
-            <option value="gate">كاشير البوابة (مسح ومكافآت وسحوبات)</option><option value="food">كاشير الطعام (يصرف الساندويتش وما شابه)</option><option value="drinks">كاشير المشروبات (يصرف المياه والمشروبات)</option>{isOwner() && <option value="admin">مدير (لوحة الإدارة)</option>}
+            <option value="gate">موظف الإكرامية (مسح ومكافآت وسحوبات)</option><option value="food">كاشير الطعام (يصرف الساندويتش وما شابه)</option><option value="drinks">كاشير المشروبات (يصرف المياه والمشروبات)</option>{isOwner() && <option value="admin">مدير (لوحة الإدارة)</option>}
           </select></Field>
           <Field label="الهاتف"><input type="tel" value={s.phone} onChange={(e) => setS({ ...s, phone: e.target.value })} /></Field>
           {s.role === 'admin' && <Field label="البريد الإلكتروني"><input type="email" value={s.email} onChange={(e) => setS({ ...s, email: e.target.value })} /></Field>}
@@ -185,10 +185,10 @@ export function Staff() {
                     done={u.status === 'active' ? 'تم إيقاف الموظف' : 'تم تفعيل الموظف'}
                     onClick={async () => { await api.patch(`/v1/admin/staff/${u.id}`, { status: u.status === 'active' ? 'suspended' : 'active' }); await staff.reload(); }}>
                     {u.status === 'active' ? 'إيقاف' : 'تفعيل'}</ActionButton>
-                  {u.role === 'scanner' && <select value={u.station} aria-label={`نوع الكاشير ${u.name}`} onChange={async (e) => {
+                  {u.role === 'scanner' && <select value={u.station} aria-label={`عمل ${u.name}`} onChange={async (e) => {
                     const to = e.target.value;
-                    if (!(await askConfirm(`تحويل ${u.name} إلى «${STATION_AR[to]}»؟`, { body: 'تتغير صلاحياته فوراً، ويحتاج إلى تسجيل الخروج ثم الدخول من جديد في تطبيقه.' }))) return;
-                    try { await api.patch(`/v1/admin/staff/${u.id}`, { station: to }); toast('تم تغيير نوع الكاشير'); } catch (err) { toast(errorText(err), 'error'); }
+                    if (!(await askConfirm(`تحويل ${u.name} إلى «${STATION_AR[to]}»؟`, { body: 'تتغير صلاحياته وشاشات تطبيقه فوراً، بدون تسجيل خروج.' }))) return;
+                    try { await api.patch(`/v1/admin/staff/${u.id}`, { station: to }); toast(`أصبح ${u.name} «${STATION_AR[to]}»`); } catch (err) { toast(errorText(err), 'error'); }
                     await staff.reload();
                   }}>{['gate', 'food', 'drinks'].map((s) => <option key={s} value={s}>{STATION_AR[s]}</option>)}</select>}
                   <ActionButton className="btn small ghost" onClick={async () => {
@@ -314,6 +314,7 @@ export function Settings() {
         <ErrorBox error={error ?? r.error} />
         {owner && <ActionButton onClick={save}>حفظ الإعدادات</ActionButton>}
       </div>
+      {r.data && <PayoutMethods settings={r.data.settings} owner={owner} onSaved={r.reload} />}
       {owner && (
         <div className="card">
           <div className="card-head"><h2><ShieldCheck {...ic} />مطابقة السجل المحاسبي</h2></div>
@@ -321,6 +322,46 @@ export function Settings() {
           <Reconcile />
         </div>
       )}
+    </div>
+  );
+}
+
+const PAYOUT_ORDER = ['cash', 'instapay', 'wallet', 'bank'];
+const PAYOUT_HINT: Record<string, string> = {
+  cash: 'يستلم السائق المبلغ من موظف الإكرامية',
+  instapay: 'تحويل إلى حساب إنستاباي السائق',
+  wallet: 'فودافون كاش وغيرها من المحافظ',
+  bank: 'تحويل إلى حساب بنكي',
+};
+
+/** One switch per way of paying a driver; each change is saved at once. Pending requests keep their method. */
+function PayoutMethods({ settings, owner, onSaved }: { settings: any; owner: boolean; onSaved: () => unknown }) {
+  const [on, setOn] = useState<Record<string, boolean>>(settings.withdrawalMethods ?? {});
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => setOn(settings.withdrawalMethods ?? {}), [settings]);
+  const flip = async (k: string, v: boolean) => {
+    setBusy(k); setOn({ ...on, [k]: v });
+    try {
+      await api.patch('/v1/admin/settings', { settings: { withdrawalMethods: { [k]: v } } });
+      toast(v ? `تم تفعيل «${WITHDRAWAL_METHODS[k]}»` : `تم إيقاف «${WITHDRAWAL_METHODS[k]}»`);
+      await onSaved();
+    } catch (e) { setOn(settings.withdrawalMethods ?? {}); toast(errorText(e), 'error'); } finally { setBusy(null); }
+  };
+  const count = PAYOUT_ORDER.filter((k) => on[k] !== false).length;
+  return (
+    <div className="card" data-testid="payout-methods">
+      <div className="card-head"><h2><Banknote {...ic} />طرق صرف المال للسائق</h2></div>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        الطريقة المتوقفة تختفي من تطبيق السائق ومن شاشة السحب عند موظف الإكرامية. الطلبات المرسلة قبل الإيقاف تبقى ويمكن صرفها.</p>
+      {!count && <Notice kind="warn">كل الطرق متوقفة: لن يستطيع أي سائق طلب سحب حتى تفعّل طريقة واحدة على الأقل.</Notice>}
+      {PAYOUT_ORDER.map((k) => (
+        <label key={k} className="switch">
+          <span><span style={{ display: 'block' }}>{WITHDRAWAL_METHODS[k]}</span><span className="muted small" style={{ fontWeight: 400 }}>{PAYOUT_HINT[k]}</span></span>
+          <span className="switch-state">{on[k] !== false ? 'مفعّلة' : 'متوقفة'}</span>
+          <input type="checkbox" role="switch" aria-label={WITHDRAWAL_METHODS[k]} disabled={!owner || busy !== null} checked={on[k] !== false} onChange={(e) => void flip(k, e.target.checked)} />
+          <span className="knob" />
+        </label>
+      ))}
     </div>
   );
 }

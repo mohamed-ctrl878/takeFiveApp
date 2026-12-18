@@ -105,3 +105,13 @@ Everything else in docs 01–06 is implemented as specified.
 - **Cash held by a gate cashier** = approved cash_in − approved cash_out − cash withdrawals that cashier paid (`withdrawals.method = 'cash'`, `processed_by`). A hand-back above that, counting pending hand-backs, is refused. The admin page shows each cashier's opening, received, handed back, paid out and closing amounts for any period, and the cashier's movements with a running balance.
 - **Material use** = the approved count at (or just before) the start of the period + approved receipts after it − the last approved count in the period. For a material linked to a kind, the units of that kind handed out between the same two counts are shown beside it, with the use per unit.
 - Admin: «تقارير الكاشيرات» (`/staff-reports`) has a log with filters (period, status, kind, counter, cashier, material), cashier cash, materials use, and the materials list. Pending reports are counted in the menu and sent as urgent notifications.
+
+## Ways of paying a driver, and moving staff between counters (no migration)
+
+- **Payout methods** are switched on and off by the owner (Settings → «طرق صرف المال للسائق», one switch per method, saved at once). They are stored in `rest_settings.settings.withdrawalMethods` (`cash`, `instapay`, `wallet`, `bank`, all on by default).
+  - A method that is off is not offered by the driver app (`GET /v1/driver/withdrawal-options`) or by the gate's cash-out screen (`withdrawal_methods` in the scan response).
+  - A new withdrawal with that method is refused with `WITHDRAWAL_METHOD_OFF` (409). The driver's request is checked before the sign-in code is used up.
+  - Requests sent before the switch keep their method and can still be approved and paid. With every method off, no withdrawal can be requested.
+- **The gate cashier is now called «موظف الإكرامية»** in every screen. The food and drinks cashiers keep their names.
+- **Moving a cashier to another counter takes effect at once.** Every request already read the station from the database. A station change no longer signs the person out; a suspension or a password reset still does.
+  - The bootstrap response now carries `me` (`id`, `name`, `station`). When the cashier app hears its live `session` event, it bootstraps. If the station changed, it stores the new one and reloads on the new counter's screens and live rooms, then tells the person what changed.

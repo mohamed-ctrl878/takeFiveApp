@@ -266,7 +266,7 @@ function Sales({ p, lists }: { p: P; lists: Lists }) {
           <Select p={p} k="category" label="القسم" options={lists.categories} all="كل الأقسام" />
           <Select p={p} k="asset" label="الدفع" options={[['FOOD', 'من وجبة الزيارة'], ['POINTS', 'بالنقاط'], ['EGP', 'بالرصيد النقدي']]} />
           <Select p={p} k="food" label="الوجبات" options={[['meal', 'من الوجبة فقط'], ['extra', 'فيها زيادة']]} />
-          <Select p={p} k="station" label="المكان" options={[['gate', 'كاشير البوابة'], ['kitchen', 'الطعام والمشروبات معاً'], ['food', 'كاشير الطعام'], ['drinks', 'كاشير المشروبات']]} />
+          <Select p={p} k="station" label="المكان" options={[['gate', 'موظف الإكرامية'], ['kitchen', 'الطعام والمشروبات معاً'], ['food', 'كاشير الطعام'], ['drinks', 'كاشير المشروبات']]} />
           <Select p={p} k="cashier" label="الكاشير" options={lists.cashiers} />
           <SearchField p={p} label="بحث بالاسم أو اللوحة أو رقم الإيصال" />
       </Filters>

@@ -523,8 +523,10 @@ adminRouter.patch('/staff/:id', h(async (req, res) => {
     if (b.status) {
       await c.query(`INSERT INTO user_status_events (user_id, status, by_user_id) VALUES ($1,$2,$3)`, [id, b.status, auth(req).userId]);
     }
-    // A new station, suspension or a password reset ends every existing session (the old password may be compromised).
-    if (b.status === 'suspended' || b.password || b.station) {
+    // Suspension or a password reset ends every existing session (the old password may be compromised).
+    // A new station does not: every request reads the station from the database, and the app switches by itself
+    // when it hears of the change (live 'session' event → bootstrap returns the new station).
+    if (b.status === 'suspended' || b.password) {
       await c.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [id]);
     }
     await audit(c, actorOf(req), 'staff.update', 'user', id, { status: b.status, name: b.name, station: b.station, password_reset: !!b.password });
@@ -778,6 +780,7 @@ const settingsSchema = z.object({
   foodValidHours: z.number().int().min(1).max(72),
   kitchenDailyExtraCap: z.number().int().min(0).max(10_000),
   pointsSpendingEnabled: z.boolean(),
+  withdrawalMethods: z.object({ cash: z.boolean(), instapay: z.boolean(), wallet: z.boolean(), bank: z.boolean() }).partial(),
   offline: z.object({
     maxOfflineHours: z.number().int().min(1).max(168),
     maxGrantsPerDevice: z.number().int().min(0),
@@ -796,6 +799,7 @@ adminRouter.patch('/settings', ownerOnly, h(async (req, res) => {
     const merged = mergeSettings({
       ...before.settings, ...(b.settings ?? {}),
       offline: { ...before.settings.offline, ...(b.settings?.offline ?? {}) },
+      withdrawalMethods: { ...before.settings.withdrawalMethods, ...(b.settings?.withdrawalMethods ?? {}) },
     });
     await c.query(`UPDATE rest_settings SET settings = $1, name = COALESCE($2, name), updated_at = now() WHERE id = 1`,
       [JSON.stringify(merged), b.name ?? null]);

@@ -26,9 +26,9 @@ export function Vehicles() {
   const anyPrice = rates.data.some((r: any) => r.active && r.vehicle_active && r.nationality_active);
   return (
     <div className="stack">
-      <PageHead title="المركبات والجنسيات" sub="ما يختار منه الكاشير عند كل زيارة. التغيير يسري على الزيارات الجديدة فقط." />
+      <PageHead title="المركبات والجنسيات" sub="ما يختار منه موظف الإكرامية عند كل زيارة. التغيير يسري على الزيارات الجديدة فقط." />
       {vehicles.length > 0 && !anyPrice && (
-        <Notice kind="warn">لا توجد أسعار رحلات مفعّلة، فلن يتمكن الكاشير من منح مبلغ مالي لسائق معه ركاب. أضف الجنسيات ثم حدّد الأسعار.</Notice>
+        <Notice kind="warn">لا توجد أسعار رحلات مفعّلة، فلن يتمكن موظف الإكرامية من منح مبلغ مالي لسائق معه ركاب. أضف الجنسيات ثم حدّد الأسعار.</Notice>
       )}
       <VehicleTypes rows={vehicles} onSaved={reload} />
       <Nationalities rows={nationalities.data} onSaved={reload} />
@@ -93,7 +93,7 @@ function Nationalities({ rows, onSaved }: StepProps) {
   return (
     <div className="card" id="step-nationalities">
       <div className="card-head"><h2><Flag {...ic} />٢. الجنسيات</h2></div>
-      <p className="muted small">جنسيات الركاب. إيقاف جنسية يخفيها عن الكاشير مع كل أسعارها.</p>
+      <p className="muted small">جنسيات الركاب. إيقاف جنسية يخفيها عن موظف الإكرامية مع كل أسعارها.</p>
       <div className="toolbar">
         <Field label="الجنسية"><input value={f.name_ar} onChange={(e) => setF({ ...f, name_ar: e.target.value })} placeholder="روسي" /></Field>
         <ActionButton disabled={f.name_ar.trim().length < 2} onClick={save}>{f.id ? 'حفظ التعديل' : 'إضافة جنسية'}</ActionButton>

@@ -42,7 +42,8 @@ export type ErrorCode =
   | 'FOOD_INSUFFICIENT'
   | 'FOOD_NO_VISIT'
   | 'FOOD_EXTRA_LIMIT'
-  | 'POINTS_SPENDING_OFF';
+  | 'POINTS_SPENDING_OFF'
+  | 'WITHDRAWAL_METHOD_OFF';
 
 export class DomainError extends Error {
   constructor(

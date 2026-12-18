@@ -4,7 +4,7 @@ import { Activity as ActivityIcon, Banknote, ClipboardList, CloudOff, CloudUploa
 import { ApiError, askConfirm, ic, InstallBanner, LiveDot, Logo, SecureContextNotice, secureContextOk, toast, UiHost, useInterval, useLive, useNotifySound, useOnline } from '@tf/web-common';
 import { getSnapshot, type Snapshot } from './lib/db';
 import { api, device, isKitchen, staff, STATION_AR } from './lib/session';
-import { bootstrap, loadOffset, now, onSyncChange, pendingCount, syncNow } from './lib/sync';
+import { bootstrap, loadOffset, now, onSyncChange, pendingCount, STATION_CHANGED, syncNow } from './lib/sync';
 import { Setup } from './screens/Setup';
 import { Login } from './screens/Login';
 import { ScanScreen } from './screens/Scan';
@@ -32,6 +32,8 @@ function Main() {
   const refresh = async () => { setPending(await pendingCount()); setSnap(await getSnapshot()); };
 
   useEffect(() => {
+    const moved = sessionStorage.getItem(STATION_CHANGED);
+    if (moved) { sessionStorage.removeItem(STATION_CHANGED); toast(`غيّرت الإدارة عملك إلى «${STATION_AR[moved] ?? moved}»`); }
     void (async () => {
       await loadOffset();
       await refresh();

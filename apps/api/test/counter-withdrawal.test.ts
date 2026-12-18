@@ -29,7 +29,7 @@ describe('cashier pays a withdrawal after scanning', () => {
     expect(await cash(w)).toBe(20000);
     const [log] = (await api().get('/v1/admin/audit-logs?action=withdrawal.counter').set(bearer(w.boss.token))).body.items;
     expect(log).toMatchObject({ actor_id: w.cashier.id, target: { id: w.driver.id }, about: { asset: 'EGP', amount: 10000, method: 'instapay', device: 'جهاز أحمد', reference: r.body.reference } });
-    expect((await api().get('/v1/driver/withdrawals').set(bearer(w.driver.token))).body[0]).toMatchObject({ status: 'paid', destination: 'من الكاشير مباشرة' });
+    expect((await api().get('/v1/driver/withdrawals').set(bearer(w.driver.token))).body[0]).toMatchObject({ status: 'paid', destination: 'من موظف الإكرامية مباشرة' });
     expect(JSON.stringify((await api().get('/v1/driver/notifications').set(bearer(w.driver.token))).body)).toContain('تم سحب 100.00 ج.م');
     expect((await api().post('/v1/admin/reconcile').set(bearer(w.boss.token))).body).toEqual({ ok: true, violations: [] });
   });

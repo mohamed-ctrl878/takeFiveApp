@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { COMPANION_TYPES, DomainError, isCompanion } from '@tf/domain';
+import { COMPANION_TYPES, DomainError, enabledWithdrawalMethods, isCompanion } from '@tf/domain';
 import { many, one, pool, tx } from '../db.js';
 import { h } from '../http/async.js';
 import { actorOf, idempotencyKey, uuidParam } from '../http/ctx.js';
@@ -11,7 +11,7 @@ import { emitRealtime } from '../services/notify.js';
 import { registerDevice, registerDriver, hasAnyDevice, memberTypeOf } from '../services/drivers.js';
 import { cancelOrder, confirmOrder, orderView } from '../services/orders.js';
 import { verifyOtp } from '../services/otp.js';
-import { transitionWithdrawal, requestWithdrawal, withdrawalView } from '../services/withdrawals.js';
+import { assertMethodOn, transitionWithdrawal, requestWithdrawal, withdrawalView } from '../services/withdrawals.js';
 import { getRest } from '../services/settings.js';
 import { cancelCard, cardOf, linkOwnCard } from '../services/cards.js';
 import { config } from '../config.js';
@@ -170,6 +170,15 @@ driverRouter.post('/orders/:id/decline', active, h(async (req, res) => {
   res.json(r.order);
 }));
 
+/** What the withdrawal form offers: the methods the administration has turned on, and the minimum amount. */
+driverRouter.get('/withdrawal-options', requireAuth(['driver']), h(async (_req, res) => {
+  const c = await pool.connect();
+  try {
+    const { settings } = await getRest(c);
+    res.json({ methods: enabledWithdrawalMethods(settings), min_withdrawal_minor: settings.minWithdrawalMinor });
+  } finally { c.release(); }
+}));
+
 driverRouter.get('/withdrawals', active, h(async (req, res) => {
   const rows = await many(pool, `SELECT id FROM withdrawals WHERE driver_id = $1 ORDER BY created_at DESC LIMIT 50`, [auth(req).userId]);
   const c = await pool.connect();
@@ -188,6 +197,7 @@ driverRouter.post('/withdrawals', requireAuth(['driver']), h(async (req, res) =>
   const key = idempotencyKey(req);
   const w = await tx(async (c) => {
     if (isCompanion(await memberTypeOf(c, a.userId))) throw new DomainError('FORBIDDEN', 'Companions have no cash balance');
+    assertMethodOn((await getRest(c)).settings, b.method); // before the code is used up
     const u = await one(c, `SELECT phone FROM users WHERE id = $1`, [a.userId]);
     await verifyOtp(c, u.phone, 'withdrawal', b.otp);
     return requestWithdrawal(c, { driverId: a.userId, amountMinor: b.amount_minor, method: b.method, destination: b.destination, idempotencyKey: key, actor: actorOf(req) });

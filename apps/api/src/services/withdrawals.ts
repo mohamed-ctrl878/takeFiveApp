@@ -1,4 +1,4 @@
-import { assertWithdrawalAmount, DomainError, nextWithdrawalStatus, releasesFunds, type WithdrawalAction } from '@tf/domain';
+import { assertWithdrawalAmount, DomainError, enabledWithdrawalMethods, nextWithdrawalStatus, type RestSettings, releasesFunds, type WithdrawalAction } from '@tf/domain';
 import { one, type Db } from '../db.js';
 import { decryptField, encryptField, lookupHash } from '../lib/crypto.js';
 import { balances, post } from '../ledger/ledger.js';
@@ -6,11 +6,19 @@ import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
 import { getRest } from './settings.js';
 
+/** A new withdrawal may only use a method the administration has turned on. Pending ones keep their method. */
+export function assertMethodOn(settings: RestSettings, method: string) {
+  if (!(enabledWithdrawalMethods(settings) as string[]).includes(method)) {
+    throw new DomainError('WITHDRAWAL_METHOD_OFF', 'This payment method is turned off', { method });
+  }
+}
+
 /** FR-13: request a withdrawal; funds are held immediately (WITHDRAW_HOLD). OTP re-verified by the route (T14). */
 export async function requestWithdrawal(c: Db, a: {
   driverId: string; amountMinor: number; method: string; destination: string; idempotencyKey: string; actor: AuditActor;
 }) {
   const { settings } = await getRest(c);
+  assertMethodOn(settings, a.method);
   assertWithdrawalAmount(a.amountMinor, settings.minWithdrawalMinor);
   const destHash = lookupHash(`${a.method}:${a.destination}`);
   const prior = await one(c,
@@ -76,8 +84,9 @@ export async function counterWithdrawal(c: Db, a: {
     }
     return { withdrawal: await withdrawalView(c, ex.id, true, true), replayed: true, realtime: [] };
   }
+  assertMethodOn(settings, a.method);
   assertWithdrawalAmount(a.amountMinor, settings.minWithdrawalMinor);
-  const destination = 'من الكاشير مباشرة';
+  const destination = 'من موظف الإكرامية مباشرة';
   const w = await one(c,
     `INSERT INTO withdrawals (driver_id, amount_minor, method, destination_enc, destination_hash, new_destination, status, hold_txn_id, at_counter)
      VALUES ($1,$2,$3,$4,$5,false,'approved',$6,true) RETURNING id, reference`,
@@ -94,7 +103,7 @@ export async function counterWithdrawal(c: Db, a: {
   await audit(c, a.actor, 'withdrawal.counter', 'withdrawal', w.id, { amount_minor: a.amountMinor, method: a.method, reference: w.reference, bank_reference: bankReference });
   const by = await one(c, `SELECT name FROM users WHERE id = $1`, [a.actor.userId]);
   await notifyUser(c, a.driverId, 'withdrawal.paid', `تم سحب ${(a.amountMinor / 100).toFixed(2)} ج.م من رصيدك`,
-    `${METHOD_AR[a.method] ?? a.method} · الكاشير ${by.name} · رقم المرجع ${w.reference}`, { withdrawal_id: w.id });
+    `${METHOD_AR[a.method] ?? a.method} · موظف الإكرامية ${by.name} · رقم المرجع ${w.reference}`, { withdrawal_id: w.id });
   return {
     withdrawal: await withdrawalView(c, w.id, true, true), replayed: false,
     realtime: [

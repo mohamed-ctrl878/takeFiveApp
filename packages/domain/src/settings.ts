@@ -35,7 +35,16 @@ export interface RestSettings {
   kitchenDailyExtraCap: number;
   /** Points keep being granted; when false nothing can be bought with them (kitchen, gate, offline). */
   pointsSpendingEnabled: boolean;
+  /** Ways a driver can be paid. A method turned off cannot be chosen for a new withdrawal (app or counter). */
+  withdrawalMethods: Record<WithdrawalMethod, boolean>;
 }
+
+export const WITHDRAWAL_METHOD_LIST = ['cash', 'instapay', 'wallet', 'bank'] as const;
+export type WithdrawalMethod = (typeof WITHDRAWAL_METHOD_LIST)[number];
+
+/** The methods turned on, in display order. */
+export const enabledWithdrawalMethods = (s: Pick<RestSettings, 'withdrawalMethods'>): WithdrawalMethod[] =>
+  WITHDRAWAL_METHOD_LIST.filter((m) => s.withdrawalMethods[m] !== false);
 
 /** After a scan the cashier has this much longer to finish, even if the QR's hour ends meanwhile. */
 export const QR_FINISH_SEC = 600;
@@ -63,6 +72,7 @@ export const DEFAULT_SETTINGS: RestSettings = {
   foodValidHours: 6,
   kitchenDailyExtraCap: 30,
   pointsSpendingEnabled: false,
+  withdrawalMethods: { cash: true, instapay: true, wallet: true, bank: true },
 };
 
 export function mergeSettings(partial: unknown): RestSettings {
@@ -71,5 +81,6 @@ export function mergeSettings(partial: unknown): RestSettings {
     ...DEFAULT_SETTINGS,
     ...p,
     offline: { ...DEFAULT_SETTINGS.offline, ...(p.offline ?? {}) },
+    withdrawalMethods: { ...DEFAULT_SETTINGS.withdrawalMethods, ...(p.withdrawalMethods ?? {}) },
   };
 }
