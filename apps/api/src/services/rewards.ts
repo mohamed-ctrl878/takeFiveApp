@@ -164,11 +164,11 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
 
   const visit = await one(c,
     `INSERT INTO visits (driver_id, scanner_id, device_id, vehicle_class_id, outcome, has_passengers, points, cash_minor,
-       rules_version, source, occurred_at, client_event_id, evidence_key, nationality_id, extra_points, extra_cash_minor, extra_reason)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+       rules_version, source, occurred_at, client_event_id, evidence_key, nationality_id, extra_points, extra_cash_minor, extra_reason, manual_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
     [input.driverId, input.scannerId, input.deviceId, vc?.id ?? null, input.outcome, withCash,
      amounts.points, amounts.cashMinor, input.rulesVersion ?? null, input.source, input.occurredAt, input.clientEventId,
-     input.evidenceKey ?? null, nationalityId, given.points, given.cashMinor, extraReason]);
+     input.evidenceKey ?? null, nationalityId, given.points, given.cashMinor, extraReason, input.actor.manualId ?? null]);
 
   let txnId: string | null = null;
   if (rewarding) {

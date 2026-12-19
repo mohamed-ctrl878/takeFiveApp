@@ -16,6 +16,7 @@ import { getRest } from '../services/settings.js';
 import { cancelCard, cardOf, linkOwnCard } from '../services/cards.js';
 import { config } from '../config.js';
 import { foodHistory, foodWallet } from '../services/food.js';
+import { pinState, setPin } from '../services/manual-id.js';
 
 export const driverRouter = Router();
 const onboarding = requireAuth(['driver'], { allowPendingDriver: true });
@@ -115,6 +116,17 @@ driverRouter.get('/food', active, h(async (req, res) => {
 driverRouter.get('/food/history', active, h(async (req, res) => {
   const c = await pool.connect();
   try { res.json(await foodHistory(c, auth(req).userId)); } finally { c.release(); }
+}));
+
+/** The PIN the driver types at the cashier when they come without phone or card. Never returned, only whether it is set. */
+driverRouter.get('/pin', active, h(async (req, res) => {
+  res.json(await tx((c) => pinState(c, auth(req).userId)));
+}));
+driverRouter.put('/pin', active, h(async (req, res) => {
+  const b = z.object({ pin: z.string().max(10), old_pin: z.string().max(10).optional() }).parse(req.body);
+  const r = await tx((c) => setPin(c, { userId: auth(req).userId, pin: b.pin, oldPin: b.old_pin, actor: actorOf(req) }));
+  if (r.error) throw r.error; // after the commit: a wrong old PIN is counted
+  res.json(await tx((c) => pinState(c, auth(req).userId)));
 }));
 
 /** The printed card of this account, if any. */

@@ -132,9 +132,9 @@ async function apply(c: Db, a: {
 }) {
   const total = a.p.lines.reduce((s, l) => s + l.qty, 0);
   const o = await one(c,
-    `INSERT INTO orders (driver_id, scanner_id, device_id, pay_asset, total, status, source, client_event_id, occurred_at, confirmed_at)
-     VALUES ($1,$2,$3,'FOOD',$4,'paid',$5,$6,now(),now()) RETURNING id`,
-    [a.driverId, a.scannerId, a.deviceId, total, a.source, a.clientEventId]);
+    `INSERT INTO orders (driver_id, scanner_id, device_id, pay_asset, total, status, source, client_event_id, occurred_at, confirmed_at, manual_id)
+     VALUES ($1,$2,$3,'FOOD',$4,'paid',$5,$6,now(),now(),$7) RETURNING id`,
+    [a.driverId, a.scannerId, a.deviceId, total, a.source, a.clientEventId, a.actor.manualId ?? null]);
   for (const l of a.p.lines) {
     await c.query(
       `INSERT INTO order_items (order_id, item_id, name_snapshot, qty, unit_price, line_total, extra_qty, food_kind_id) VALUES ($1,$2,$3,$4,0,$5,$6,$7)`,

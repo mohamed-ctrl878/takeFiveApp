@@ -12,6 +12,7 @@ import { cancelOrder, createOnlineOrder, orderReceipt, orderView, sellByQr } fro
 import { grantReward } from '../services/rewards.js';
 import { gateExtraLeft, listGrantRequests, requestGrant } from '../services/grant-requests.js';
 import { reasonChoices } from '../services/reasons.js';
+import { identificationStatus, identifyByPin, lookupByPhone, requestIdentify } from '../services/manual-id.js';
 import { counterWithdrawal } from '../services/withdrawals.js';
 import { cashierExtraLeft, foodWallet, redeemFood, requestExtra } from '../services/food.js';
 import { withdrawalRoutes } from './withdrawals.js';
@@ -35,7 +36,7 @@ scannerRouter.post('/kitchen/sales', requireStation('kitchen'), h(async (req, re
     const p = await useDriverQr(c, b.qr, { scannerId: a.userId, purpose: 'PURCHASE', clientEventId: b.client_event_id });
     const sale = await sellByQr(c, {
       driverId: p.mid, kid: p.kid, scannerId: a.userId, deviceId: a.deviceId ?? null, expectedTotal: b.expected_total,
-      items: b.items.map((i) => ({ itemId: i.item_id, qty: i.qty })), clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial },
+      items: b.items.map((i) => ({ itemId: i.item_id, qty: i.qty })), clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
     });
     return { ...sale, realtime: [...sale.realtime, ...p.realtime] };
   });
@@ -54,7 +55,7 @@ scannerRouter.post('/kitchen/scan', requireStation('kitchen'), h(async (req, res
       `SELECT u.id AS driver_id, u.name, p.member_type, p.plate FROM users u JOIN driver_profiles p ON p.user_id = u.id
        WHERE u.id = $1 AND u.status = 'active' AND p.verification_status = 'approved'`, [p.mid]);
     if (!person) throw new DomainError('DRIVER_NOT_ACTIVE', 'Account is not active');
-    return { body: { person, card_serial: p.cardSerial ?? null, wallet: await foodWallet(c, p.mid, counter(req)), cashier_extra_left: await cashierExtraLeft(c, a.userId) }, used: p.realtime };
+    return { body: { person, card_serial: p.cardSerial ?? null, manual: !!p.manualId, wallet: await foodWallet(c, p.mid, counter(req)), cashier_extra_left: await cashierExtraLeft(c, a.userId) }, used: p.realtime };
   });
   emitRealtime(r.used);
   res.json(r.body);
@@ -69,7 +70,7 @@ scannerRouter.post('/kitchen/redeem', requireStation('kitchen'), h(async (req, r
     const p = await useKitchenQr(c, b.qr, a.userId);
     const x = await redeemFood(c, {
       driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, lines: b.lines.map((l) => ({ itemId: l.item_id, qty: l.qty })),
-      allowExtra: b.allow_extra, reason: b.reason, clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial },
+      allowExtra: b.allow_extra, reason: b.reason, clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
       station: counter(req),
     });
     return { ...x, receipt: await orderReceipt(c, x.orderId, a.userId), used: p.realtime };
@@ -87,7 +88,7 @@ scannerRouter.post('/kitchen/extra-requests', requireStation('kitchen'), h(async
     const p = await useKitchenQr(c, b.qr, a.userId);
     const row = await requestExtra(c, {
       clientKey: b.client_key, driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null,
-      lines: b.lines.map((l) => ({ itemId: l.item_id, qty: l.qty })), reason: b.reason, actor: { ...actorOf(req), cardSerial: p.cardSerial },
+      lines: b.lines.map((l) => ({ itemId: l.item_id, qty: l.qty })), reason: b.reason, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
       station: counter(req),
     });
     return { row, replayed: false };
@@ -144,6 +145,32 @@ scannerRouter.get('/reasons/:context', h(async (req, res) => {
   res.json(await tx((c) => reasonChoices(c, context)));
 }));
 
+// ───────── A driver without phone or card (gate and kitchen): phone number → their PIN → a token used like a scan ─────────
+scannerRouter.post('/manual/lookup', h(async (req, res) => {
+  const b = z.object({ phone: z.string().min(6).max(20) }).parse(req.body);
+  res.json(await tx((c) => lookupByPhone(c, { phone: b.phone, actor: actorOf(req) })));
+}));
+scannerRouter.post('/manual/identify', h(async (req, res) => {
+  const b = z.object({ driver_id: z.string().uuid(), pin: z.string().max(10) }).parse(req.body);
+  const a = auth(req);
+  const r = await tx((c) => identifyByPin(c, { driverId: b.driver_id, pin: b.pin, scannerId: a.userId, deviceId: a.deviceId ?? null, actor: actorOf(req) }));
+  if (r.error) throw r.error; // after the commit: the wrong try is counted
+  const { error: _e, ...body } = r;
+  res.status(201).json(body);
+}));
+/** Forgotten PIN (or over the daily count): the administration approves; then the same token works. */
+scannerRouter.post('/manual/requests', h(async (req, res) => {
+  const b = z.object({ client_key: z.string().uuid(), token: z.string().max(80), driver_id: z.string().uuid(), reason: z.string().trim().min(1).max(300) }).parse(req.body);
+  const a = auth(req);
+  const r = await tx((c) => requestIdentify(c, {
+    clientKey: b.client_key, token: b.token, driverId: b.driver_id, reason: b.reason, scannerId: a.userId, deviceId: a.deviceId ?? null, actor: actorOf(req),
+  }));
+  res.status(r.replayed ? 200 : 201).json(r);
+}));
+scannerRouter.get('/manual/:id', h(async (req, res) => {
+  res.json(await tx((c) => identificationStatus(c, uuidParam(req), auth(req).userId)));
+}));
+
 scannerRouter.use(requireStation('gate'));
 
 /** FR-5: the scan. Ends the QR for everyone else and returns the driver card with eligibility. */
@@ -152,7 +179,7 @@ scannerRouter.post('/scan', h(async (req, res) => {
   const r = await tx(async (c) => {
     const p = await scanDriverQr(c, b.qr, auth(req).userId);
     // What this cashier may still give today above the table without approval (gate extra).
-    return { card: { ...(await driverCard(c, p.mid)), card_serial: p.cardSerial ?? null, extra_left: await gateExtraLeft(c, auth(req).userId) }, used: p.realtime };
+    return { card: { ...(await driverCard(c, p.mid)), card_serial: p.cardSerial ?? null, manual: !!p.manualId, extra_left: await gateExtraLeft(c, auth(req).userId) }, used: p.realtime };
   });
   emitRealtime(r.used);
   res.json(r.card);
@@ -186,7 +213,7 @@ scannerRouter.post('/rewards', h(async (req, res) => {
       driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, outcome: b.outcome, vehicleClassId: b.vehicle_class_id, nationalityId: b.nationality_id,
       override: b.override ? { points: b.override.points, cashMinor: b.override.cash_minor } : undefined,
       extra: b.extra ? { points: b.extra.points, cashMinor: b.extra.cash_minor, reason: b.extra.reason } : undefined,
-      occurredAt: new Date(), clientEventId: b.client_event_id, source: 'online', evidenceKey: b.evidence_key, actor: { ...actorOf(req), cardSerial: p.cardSerial },
+      occurredAt: new Date(), clientEventId: b.client_event_id, source: 'online', evidenceKey: b.evidence_key, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
     });
   });
   emitRealtime(r.realtime);
@@ -206,7 +233,7 @@ scannerRouter.post('/cash-outs', h(async (req, res) => {
   const r = await tx(async (c) => {
     const p = await useDriverQr(c, b.qr, { scannerId: auth(req).userId, purpose: 'WITHDRAW', clientEventId: b.client_event_id });
     const w = await counterWithdrawal(c, {
-      driverId: p.mid, amountMinor: b.amount_minor, method: b.method, bankReference: b.bank_reference, clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial },
+      driverId: p.mid, amountMinor: b.amount_minor, method: b.method, bankReference: b.bank_reference, clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
     });
     return { ...w, realtime: [...w.realtime, ...p.realtime] };
   });
@@ -257,7 +284,7 @@ scannerRouter.post('/orders', h(async (req, res) => {
     const p = await useDriverQr(c, b.qr, { scannerId: a.userId, purpose: 'PURCHASE', clientEventId: b.client_event_id });
     return createOnlineOrder(c, {
       card: p.cardSerial ? p.kid : undefined, driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, payAsset: b.pay_asset,
-      items: b.items.map((i) => ({ itemId: i.item_id, qty: i.qty })), clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial },
+      items: b.items.map((i) => ({ itemId: i.item_id, qty: i.qty })), clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
     });
   });
   emitRealtime(r.realtime);

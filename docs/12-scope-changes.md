@@ -123,3 +123,28 @@ Everything else in docs 01–06 is implemented as specified.
 - **Food extra.** Unchanged: the per-kind `food_kinds.extra_max` and `kitchenDailyExtraCap`. They are now also edited on the same page.
 - **Manual additions.** `settings.grantNoApproval` (points / cash, default 0 = always the administration). A request within it, and within the cashier's daily gate cap, is approved at once by the system (`auto_approved`, audit `grant_request.auto_approve`, `decided_by` = the cashier).
 - **Who edits.** Per-vehicle and per-rate limits and the reason lists: owner and admins (like the default amounts). Daily caps, `grantNoApproval` and «أخرى»: owner only.
+
+## Driver without phone or card (migration 015)
+
+A driver or companion who arrives with neither the phone nor the printed card can still be served at the gate (arrival reward) and at the kitchen (meal).
+
+- **The driver's own PIN.** The driver sets 4 digits in the app («الرقم السري للكاشير» on the home page).
+  - Easy PINs (1111, 1234, 9876…) are refused.
+  - Changing it needs the old PIN. A forgotten PIN is cleared by an owner or admin from the driver's profile, and the driver sets a new one.
+  - Only a scrypt hash is kept.
+- **At the cashier** («سائق بدون هاتف أو كارت»):
+  1. The cashier types the full phone number. There is no partial search, so no list of other people appears.
+  2. The driver's name, type, vehicle, plate and license photo (or ID photo for companions) are shown, and the lookup is audited.
+  3. The driver types the PIN on the cashier's device.
+  4. The cashier gets a token valid for 15 minutes. It works only for that cashier and is accepted everywhere a scanned code is: `/scan`, `/rewards`, `/kitchen/scan`, `/kitchen/redeem` and `/kitchen/extra-requests`.
+- **Only giving.** With the token, purchases and withdrawals are refused (`MANUAL_ID_NOT_ALLOWED`). It is online only, never queued offline.
+- **Wrong PINs.** 5 wrong tries lock the PIN for 30 minutes, and the driver is notified. The tries are committed although the request fails.
+- **Forgotten PIN, no PIN, locked, or the cashier over the daily count.**
+  - The cashier sends a request with a reason from the new `identify` list. The cashier's device makes the token; only its hash is stored.
+  - An owner or admin approves it on «خدمة بدون هاتف» (`/identify-requests`). The decision notifies the cashier, live, with sound, and the token then opens for 15 minutes.
+  - Requests undecided after 2 hours end.
+- **Trail.**
+  - `manual_identifications` holds every identification, by PIN or by approval.
+  - `visits.manual_id` and `orders.manual_id` link what was given; the reports show «بدون هاتف».
+  - Audit rows carry `manual_id`, and the driver is notified every time.
+- **Settings** (owner): `manualIdentify.enabled` (default on), and `manualIdentify.dailyCap` (PIN identifications per cashier per day, default 10). Both are on «الحدود والأسباب».

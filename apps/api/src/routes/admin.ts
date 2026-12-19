@@ -20,6 +20,7 @@ import { decideGrant, listGrantRequests } from '../services/grant-requests.js';
 import { driverFlow, driverRank, flowFilter, listOrders, listVisits, orderFilter, rankFilter, salesSummary, visitFilter, visitSummary } from '../services/reports.js';
 import { cancelCard, cardsForPrint, createCards, linkCard } from '../services/cards.js';
 import { adjustFood, decideExtra, foodHistory, foodWallet } from '../services/food.js';
+import { clearPin, decideIdentify, IDENTIFY_SELECT, IDENTIFY_STATUS, pinState, setPin } from '../services/manual-id.js';
 import { withdrawalRoutes } from './withdrawals.js';
 import { cashFilter, cashMovements, cashSummary, decideReport, listReports, reportFilter, stockFilter, stockSummary } from '../services/staff-reports.js';
 import { timezone } from '../services/reports.js';
@@ -115,7 +116,7 @@ adminRouter.get('/drivers/:id', h(async (req, res) => {
       national_id: d.national_id_enc ? decryptField(d.national_id_enc) : null,
       license_image_url: d.license_image_key ? signedUrl('get', d.license_image_key, 300) : null,
       id_image_url: d.id_image_key ? signedUrl('get', d.id_image_key, 300) : null,
-      balance: await balances(c, id), devices, recent_visits: visits,
+      balance: await balances(c, id), devices, recent_visits: visits, pin: await pinState(c, id),
     };
   });
   res.json(out);
@@ -393,6 +394,30 @@ for (const action of ['approve', 'reject'] as const) {
     res.json(await tx((c) => decideExtra(c, { id: uuidParam(req), approve: action === 'approve', reason: b.reason, actor: actorOf(req) })));
   }));
 }
+// ───────── Drivers without phone or card: identification requests (forgotten PIN), and clearing a PIN ─────────
+adminRouter.get('/identify-requests', h(async (req, res) => {
+  const q = z.object({ status: z.enum(['pending', 'active', 'ended', 'rejected', 'expired']).optional(), method: z.enum(['pin', 'approval']).optional() }).parse(req.query);
+  res.json(await many(pool,
+    `${IDENTIFY_SELECT} WHERE ($1::text IS NULL OR ${IDENTIFY_STATUS} = $1) AND ($2::text IS NULL OR m.method = $2) ORDER BY m.created_at DESC LIMIT 200`,
+    [q.status ?? null, q.method ?? null]));
+}));
+for (const action of ['approve', 'reject'] as const) {
+  adminRouter.post(`/identify-requests/:id/${action}`, h(async (req, res) => {
+    const b = z.object({ reason: z.string().trim().max(300).optional() }).parse(req.body ?? {});
+    if (action === 'reject' && !(b.reason && b.reason.length >= 2)) throw new DomainError('VALIDATION_FAILED', 'A reason is required', { field: 'reason' });
+    res.json(await tx((c) => decideIdentify(c, { id: uuidParam(req), approve: action === 'approve', reason: b.reason, actor: actorOf(req) })));
+  }));
+}
+/** A driver without a smartphone types their PIN at the administration, in person. */
+adminRouter.put('/drivers/:id/pin', h(async (req, res) => {
+  const b = z.object({ pin: z.string().max(10) }).parse(req.body);
+  await tx((c) => setPin(c, { userId: uuidParam(req), pin: b.pin, byStaff: true, actor: actorOf(req) }));
+  res.json(await tx((c) => pinState(c, uuidParam(req))));
+}));
+adminRouter.post('/drivers/:id/pin-clear', h(async (req, res) => {
+  await tx((c) => clearPin(c, { driverId: uuidParam(req), actor: actorOf(req) }));
+  res.json(await tx((c) => pinState(c, uuidParam(req))));
+}));
 adminRouter.get('/drivers/:id/food', h(async (req, res) => {
   const c = await pool.connect();
   try { res.json({ wallet: await foodWallet(c, uuidParam(req)), history: await foodHistory(c, uuidParam(req), 30) }); } finally { c.release(); }
@@ -672,6 +697,7 @@ adminRouter.get('/reports/summary', h(async (req, res) => {
               (SELECT count(*) FROM withdrawals WHERE status IN ('pending','approved'))::int AS withdrawals,
               (SELECT count(*) FROM grant_requests WHERE status = 'pending')::int AS grant_requests,
               (SELECT count(*) FROM food_extra_requests WHERE status = 'pending' AND expires_at > now())::int AS food_requests,
+              (SELECT count(*) FROM manual_identifications WHERE status = 'pending' AND created_at > now() - interval '120 minutes')::int AS identify_requests,
               (SELECT count(*) FROM staff_reports WHERE status = 'pending')::int AS staff_reports,
               (SELECT count(*) FROM flagged_events WHERE status = 'open')::int AS flagged,
               (SELECT count(*) FROM anomaly_alerts WHERE status = 'open')::int AS alerts`);
@@ -817,9 +843,10 @@ const settingsSchema = z.object({
   kitchenDailyExtraCap: z.number().int().min(0).max(10_000),
   pointsSpendingEnabled: z.boolean(),
   withdrawalMethods: z.object({ cash: z.boolean(), instapay: z.boolean(), wallet: z.boolean(), bank: z.boolean() }).partial(),
-  reasonOther: z.object({ food_extra: z.boolean(), reward_extra: z.boolean(), grant: z.boolean() }).partial(),
+  reasonOther: z.object({ food_extra: z.boolean(), reward_extra: z.boolean(), grant: z.boolean(), identify: z.boolean() }).partial(),
   gateDailyExtraCap: z.object({ points: z.number().int().min(0).max(10_000_000), cashMinor: z.number().int().min(0).max(100_000_000) }).partial(),
   grantNoApproval: z.object({ points: z.number().int().min(0).max(10_000_000), cashMinor: z.number().int().min(0).max(100_000_000) }).partial(),
+  manualIdentify: z.object({ enabled: z.boolean(), dailyCap: z.number().int().min(0).max(1000) }).partial(),
   offline: z.object({
     maxOfflineHours: z.number().int().min(1).max(168),
     maxGrantsPerDevice: z.number().int().min(0),
@@ -842,6 +869,7 @@ adminRouter.patch('/settings', ownerOnly, h(async (req, res) => {
       reasonOther: { ...before.settings.reasonOther, ...(b.settings?.reasonOther ?? {}) },
       gateDailyExtraCap: { ...before.settings.gateDailyExtraCap, ...(b.settings?.gateDailyExtraCap ?? {}) },
       grantNoApproval: { ...before.settings.grantNoApproval, ...(b.settings?.grantNoApproval ?? {}) },
+      manualIdentify: { ...before.settings.manualIdentify, ...(b.settings?.manualIdentify ?? {}) },
     });
     await c.query(`UPDATE rest_settings SET settings = $1, name = COALESCE($2, name), updated_at = now() WHERE id = 1`,
       [JSON.stringify(merged), b.name ?? null]);

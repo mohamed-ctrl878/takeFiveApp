@@ -43,10 +43,12 @@ export interface RestSettings {
   gateDailyExtraCap: { points: number; cashMinor: number };
   /** A manual addition up to this much is approved at once; 0 = always needs the administration. */
   grantNoApproval: { points: number; cashMinor: number };
+  /** A driver without phone or card: found by phone number and identified by their own PIN. Above dailyCap per cashier, the administration approves. */
+  manualIdentify: { enabled: boolean; dailyCap: number };
 }
 
 /** The places where a cashier gives a reason, each with its own list. */
-export const REASON_CONTEXTS = ['food_extra', 'reward_extra', 'grant'] as const;
+export const REASON_CONTEXTS = ['food_extra', 'reward_extra', 'grant', 'identify'] as const;
 export type ReasonContext = (typeof REASON_CONTEXTS)[number];
 
 export const WITHDRAWAL_METHOD_LIST = ['cash', 'instapay', 'wallet', 'bank'] as const;
@@ -83,9 +85,10 @@ export const DEFAULT_SETTINGS: RestSettings = {
   kitchenDailyExtraCap: 30,
   pointsSpendingEnabled: false,
   withdrawalMethods: { cash: true, instapay: true, wallet: true, bank: true },
-  reasonOther: { food_extra: true, reward_extra: true, grant: true },
+  reasonOther: { food_extra: true, reward_extra: true, grant: true, identify: true },
   gateDailyExtraCap: { points: 500, cashMinor: 500_00 },
   grantNoApproval: { points: 0, cashMinor: 0 },
+  manualIdentify: { enabled: true, dailyCap: 10 },
 };
 
 export function mergeSettings(partial: unknown): RestSettings {
@@ -98,5 +101,6 @@ export function mergeSettings(partial: unknown): RestSettings {
     reasonOther: { ...DEFAULT_SETTINGS.reasonOther, ...(p.reasonOther ?? {}) },
     gateDailyExtraCap: { ...DEFAULT_SETTINGS.gateDailyExtraCap, ...(p.gateDailyExtraCap ?? {}) },
     grantNoApproval: { ...DEFAULT_SETTINGS.grantNoApproval, ...(p.grantNoApproval ?? {}) },
+    manualIdentify: { ...DEFAULT_SETTINGS.manualIdentify, ...(p.manualIdentify ?? {}) },
   };
 }

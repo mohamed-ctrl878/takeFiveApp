@@ -49,6 +49,7 @@ export interface FoodKind {
 export interface FoodScan {
   person: { driver_id: string; name: string; member_type: string; plate: string | null };
   card_serial: number | null;
+  manual?: boolean;
   wallet: { visit_at: string | null; valid_until: string | null; kinds: FoodKind[] };
   cashier_extra_left: number;
 }

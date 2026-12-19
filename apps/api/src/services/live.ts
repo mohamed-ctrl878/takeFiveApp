@@ -33,6 +33,7 @@ export function routeChange(c: Change): LiveSend[] {
     case 'wallets': to('admins', 'wallets'); user(c.u, 'wallet'); user(c.u, 'history'); break;
     case 'notifications': user(c.u, 'notifications'); break;
     case 'food_lots': to('admins', 'food'); user(c.u, 'food'); break;
+    case 'manual_identifications': to('admins', 'identify_requests'); user(c.s, 'identify'); break;
     case 'food_extra_requests': to('admins', 'food_requests'); user(c.s, 'food_requests'); break;
     case 'staff_reports': to('admins', 'staff_reports'); user(c.s, 'my_reports'); break;
     case 'users':

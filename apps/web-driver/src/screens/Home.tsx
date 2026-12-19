@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { Car, CheckCircle2, IdCard, RefreshCw, ShoppingBag, UtensilsCrossed, X } from 'lucide-react';
 import { ErrorBox, fmtAsset, fmtMoney, fmtNum, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, playSound, toast, useInterval, useLive, useLoad, useRealtime } from '@tf/web-common';
 import { PrintedCard } from './PrintedCard';
+import { CashierPin } from './CashierPin';
 import { api, currentQr, qrLeft, signText, type DeviceKey, type Me, type ShownQr } from '../lib';
 
 interface Order {
@@ -98,6 +99,7 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
         <div className="grow"><b>{me.name}</b><div className="muted small">{companion ? MEMBER_TYPE_AR[me.member_type!] : <span className="ltr">{me.plate}</span>}</div></div>
       </div>
       <PrintedCard deviceKey={deviceKey} />
+      <CashierPin />
       {order && <ConfirmOrder order={order} deviceKey={deviceKey} onClose={(paid) => { setOrder(null); if (paid) flash('تم الدفع بنجاح'); }} />}
     </div>
   );

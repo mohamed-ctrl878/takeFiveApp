@@ -215,7 +215,7 @@ function Visits({ p, lists }: { p: P; lists: Lists }) {
                   <td>{fmtDateTime(v.occurred_at)}</td>
                   <td><Link to={`/drivers/${v.driver_id}`}>{v.driver_name}</Link><div className="muted small">{v.member_type !== 'driver' ? MEMBER_TYPE_AR[v.member_type as 'driver'] : v.plate}</div></td>
                   <td>{v.scanner_name}</td>
-                  <td>{v.outcome === 'POINTS_AND_CASH' ? <span className="chip red">مع وفد</span> : v.outcome === 'POINTS' ? <span className="chip">وحده</span> : outcomeText(v.outcome)}{v.has_evidence ? ' 📷' : ''}</td>
+                  <td>{v.outcome === 'POINTS_AND_CASH' ? <span className="chip red">مع وفد</span> : v.outcome === 'POINTS' ? <span className="chip">وحده</span> : outcomeText(v.outcome)}{v.has_evidence ? ' 📷' : ''}{v.manual ? <span className="chip" title="سائق بدون هاتف: بالرقم السري أو بموافقة الإدارة">بدون هاتف</span> : null}</td>
                   <td>{[v.vehicle, v.nationality].filter(Boolean).join(' · ') || '—'}</td>
                   <td className="num">{fmtNum(v.points)}</td><td className="num">{v.cash_minor ? fmtMoney(v.cash_minor) : '—'}</td>
                   <td>{v.source === 'offline' ? 'بدون إنترنت' : v.source === 'admin' ? 'إداري' : 'مباشر'}</td>
@@ -323,7 +323,7 @@ function Sales({ p, lists }: { p: P; lists: Lists }) {
                 <tr key={o.id}>
                   <td>{fmtDateTime(o.occurred_at)}</td><td><Link to={`/drivers/${o.driver_id}`}>{o.driver_name}</Link></td>
                   <td>{o.scanner_name}<div className="muted small">{o.station === 'food' ? 'الطعام' : o.station === 'drinks' ? 'المشروبات' : 'البوابة'}</div></td>
-                  <td>{o.items}{o.extra_units ? <div className="small" style={{ color: 'var(--warn)' }}>منها {fmtNum(o.extra_units)} زيادة</div> : null}</td><td className="num">{fmtAsset(o.total, o.pay_asset)}</td><td>{o.receipt_no ?? '—'}</td><td><Badge status={o.status} /></td>
+                  <td>{o.items}{o.manual ? <span className="chip" title="سائق بدون هاتف: بالرقم السري أو بموافقة الإدارة">بدون هاتف</span> : null}{o.extra_units ? <div className="small" style={{ color: 'var(--warn)' }}>منها {fmtNum(o.extra_units)} زيادة</div> : null}</td><td className="num">{fmtAsset(o.total, o.pay_asset)}</td><td>{o.receipt_no ?? '—'}</td><td><Badge status={o.status} /></td>
                 </tr>
               ))}</tbody>
             </table></div>

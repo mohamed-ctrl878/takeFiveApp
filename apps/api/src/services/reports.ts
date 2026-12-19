@@ -97,7 +97,7 @@ function visitWhere(f: VisitFilter, tz: string) {
 export async function listVisits(f: VisitFilter) {
   const w = visitWhere(f, await timezone());
   return many(pool,
-    `SELECT v.id, v.occurred_at, v.outcome, v.has_passengers, v.points, v.cash_minor, v.source, v.evidence_key IS NOT NULL AS has_evidence,
+    `SELECT v.id, v.occurred_at, v.outcome, v.has_passengers, v.points, v.cash_minor, v.source, v.evidence_key IS NOT NULL AS has_evidence, v.manual_id IS NOT NULL AS manual,
        v.driver_id, d.name AS driver_name, dp.member_type, dp.plate, s.name AS scanner_name, sd.name AS device_name,
        vc.name_ar AS vehicle, n.name_ar AS nationality
      ${VISIT_FROM} ${w.sql} ORDER BY v.occurred_at DESC LIMIT ${w.p(f.limit)}`, w.params);
@@ -145,7 +145,7 @@ function orderWhere(f: OrderFilter, tz: string) {
 export async function listOrders(f: OrderFilter) {
   const w = orderWhere(f, await timezone());
   return many(pool,
-    `SELECT o.id, o.created_at, o.occurred_at, o.status, o.pay_asset, o.total, o.source, o.receipt_no, o.driver_id,
+    `SELECT o.id, o.created_at, o.occurred_at, o.status, o.pay_asset, o.total, o.source, o.receipt_no, o.driver_id, o.manual_id IS NOT NULL AS manual,
        d.name AS driver_name, s.name AS scanner_name, s.station,
        (SELECT string_agg(i.name_snapshot || ' × ' || i.qty, '، ' ORDER BY i.name_snapshot) FROM order_items i WHERE i.order_id = o.id) AS items,
        (SELECT COALESCE(sum(i.extra_qty), 0)::int FROM order_items i WHERE i.order_id = o.id) AS extra_units
