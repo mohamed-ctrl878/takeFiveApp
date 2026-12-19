@@ -135,8 +135,8 @@ export function GrantRequests() {
           <tbody>{list.data.map((g: any) => (
             <tr key={g.id}>
               <td><b>{g.requested_by_name}</b>{g.device_name && <div className="muted small">{g.device_name}</div>}</td>
-              <td><Link to={`/drivers/${g.driver_id}`}>{g.driver_name}</Link></td><td className="num"><b>{fmtAsset(g.amount, g.asset)}</b></td><td>{g.reason}</td>
-              <td><Badge status={g.status} />{g.decided_by_name && <div className="muted small">{g.decided_by_name}{g.reject_reason ? `: ${g.reject_reason}` : ''}</div>}</td><td>{fmtDateTime(g.created_at)}</td>
+              <td><Link to={`/drivers/${g.driver_id}`}>{g.driver_name}</Link></td><td className="num"><b>{fmtAsset(g.amount, g.asset)}</b></td><td>{g.source === 'reward_extra' && <span className="chip" style={{ marginInlineEnd: 6 }}>زيادة فوق الحد عند الوصول</span>}{g.reason}</td>
+              <td><Badge status={g.status} />{g.auto_approved ? <div className="muted small">مباشرة ضمن الحد</div> : g.decided_by_name && <div className="muted small">{g.decided_by_name}{g.reject_reason ? `: ${g.reject_reason}` : ''}</div>}</td><td>{fmtDateTime(g.created_at)}</td>
               <td>{g.status === 'pending' && <div className="row" style={{ flexWrap: 'nowrap' }}>
                 <ActionButton className="btn small" confirm={`إضافة ${fmtAsset(g.amount, g.asset)} إلى ${g.driver_name}؟`} confirmBody={`طلبها ${g.requested_by_name}. السبب: ${g.reason}`} onClick={() => approve(g)}>موافقة</ActionButton>
                 <ActionButton className="btn small danger" onClick={() => reject(g)}>رفض</ActionButton>

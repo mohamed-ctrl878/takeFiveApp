@@ -37,7 +37,17 @@ export interface RestSettings {
   pointsSpendingEnabled: boolean;
   /** Ways a driver can be paid. A method turned off cannot be chosen for a new withdrawal (app or counter). */
   withdrawalMethods: Record<WithdrawalMethod, boolean>;
+  /** Per reason list: whether «أخرى» with a typed reason is allowed besides the administration's options. */
+  reasonOther: Record<ReasonContext, boolean>;
+  /** Extra a gate cashier may give on top of the table amounts per day without approval (the per-visit limits are on the tables). */
+  gateDailyExtraCap: { points: number; cashMinor: number };
+  /** A manual addition up to this much is approved at once; 0 = always needs the administration. */
+  grantNoApproval: { points: number; cashMinor: number };
 }
+
+/** The places where a cashier gives a reason, each with its own list. */
+export const REASON_CONTEXTS = ['food_extra', 'reward_extra', 'grant'] as const;
+export type ReasonContext = (typeof REASON_CONTEXTS)[number];
 
 export const WITHDRAWAL_METHOD_LIST = ['cash', 'instapay', 'wallet', 'bank'] as const;
 export type WithdrawalMethod = (typeof WITHDRAWAL_METHOD_LIST)[number];
@@ -73,6 +83,9 @@ export const DEFAULT_SETTINGS: RestSettings = {
   kitchenDailyExtraCap: 30,
   pointsSpendingEnabled: false,
   withdrawalMethods: { cash: true, instapay: true, wallet: true, bank: true },
+  reasonOther: { food_extra: true, reward_extra: true, grant: true },
+  gateDailyExtraCap: { points: 500, cashMinor: 500_00 },
+  grantNoApproval: { points: 0, cashMinor: 0 },
 };
 
 export function mergeSettings(partial: unknown): RestSettings {
@@ -82,5 +95,8 @@ export function mergeSettings(partial: unknown): RestSettings {
     ...p,
     offline: { ...DEFAULT_SETTINGS.offline, ...(p.offline ?? {}) },
     withdrawalMethods: { ...DEFAULT_SETTINGS.withdrawalMethods, ...(p.withdrawalMethods ?? {}) },
+    reasonOther: { ...DEFAULT_SETTINGS.reasonOther, ...(p.reasonOther ?? {}) },
+    gateDailyExtraCap: { ...DEFAULT_SETTINGS.gateDailyExtraCap, ...(p.gateDailyExtraCap ?? {}) },
+    grantNoApproval: { ...DEFAULT_SETTINGS.grantNoApproval, ...(p.grantNoApproval ?? {}) },
   };
 }

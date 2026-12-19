@@ -37,7 +37,7 @@ describe('driver onboarding and verification', () => {
     await api().post(`/v1/admin/drivers/${d.id}/approve`).set(bearer(admin.token)).send({});
     const s2 = await api().post('/v1/scanner/scan').set(bearer(scanner.token)).send({ qr: await d.qr() });
     expect(s2.status).toBe(200);
-    expect(s2.body.options.vehicles).toEqual([{ id: vc, name_ar: 'ميكروباص', reward_points: 30 }]);
+    expect(s2.body.options.vehicles).toEqual([{ id: vc, name_ar: 'ميكروباص', reward_points: 30, extra_points_max: 0 }]);
   });
 
   it('T4: duplicate license or plate is refused', async () => {

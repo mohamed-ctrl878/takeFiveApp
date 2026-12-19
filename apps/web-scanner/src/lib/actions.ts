@@ -6,12 +6,16 @@ import { api, device, staff } from './session';
 import { now, syncNow } from './sync';
 
 export interface RewardOptions {
-  vehicles: { id: string; name_ar: string; reward_points: number }[];
+  vehicles: { id: string; name_ar: string; reward_points: number; extra_points_max?: number }[];
   nationalities: CachedNationality[];
   rates: CachedRate[];
 }
 /** The cashier's choice for a driver. Nationality only when there are passengers. */
-export interface Trip { vehicleId?: string; nationalityId?: string }
+export interface Trip {
+  vehicleId?: string; nationalityId?: string;
+  /** Online only: on top of the table, with a reason from the list (the server splits it: within the limits now, the rest to the administration). */
+  extra?: { points: number; cash_minor: number; reason: string };
+}
 
 export interface DriverCard {
   driver_id: string; name: string; member_type: MemberType; plate: string | null;
@@ -27,6 +31,8 @@ export interface DriverCard {
   balance: { points: number; cash_minor: number };
   /** true when built from the local cache (balances are "last known") */
   offline: boolean;
+  /** Online scans: what this cashier may still give today above the table without approval. */
+  extra_left?: { points: number; cash_minor: number };
   /** Set when a printed card was scanned, not the phone. */
   card_serial?: number | null;
   qr: string;
@@ -134,17 +140,25 @@ function baseEvent(type: 'REWARD' | 'PURCHASE', qr: string, s: { rules_version: 
   };
 }
 
-export interface RewardResult { granted: { points: number; cash_minor: number }; queued: boolean; food?: { name_ar: string; qty: number }[] }
+export interface RewardResult {
+  granted: { points: number; cash_minor: number }; queued: boolean; food?: { name_ar: string; qty: number }[];
+  extra?: { given: { points: number; cash_minor: number }; requested: { id: string; asset: 'POINTS' | 'EGP'; amount: number }[] };
+}
 
 /** Grant online; on network failure (or when offline) apply local rules and queue (doc 06 §2). */
 export async function reward(card: DriverCard, outcome: RewardOutcome, trip: Trip = {}, evidenceKey?: string): Promise<RewardResult> {
   const clientEventId = uuidv7();
   const picked = { ...(trip.vehicleId ? { vehicle_class_id: trip.vehicleId } : {}), ...(trip.nationalityId ? { nationality_id: trip.nationalityId } : {}) };
+  const extra = trip.extra && (trip.extra.points > 0 || trip.extra.cash_minor > 0) ? trip.extra : undefined;
+  // An extra is decided by the server (limits, the cashier's day, the administration): never queued offline.
+  if (extra && (!navigator.onLine || card.offline)) throw new ApiError('NETWORK', 0, { detail: 'الزيادة تحتاج اتصالاً بالإنترنت' });
   if (navigator.onLine && !card.offline) {
     try {
-      const r = await api.post('/v1/scanner/rewards', { client_event_id: clientEventId, qr: card.qr, outcome, ...picked, ...(evidenceKey ? { evidence_key: evidenceKey } : {}) });
-      return { granted: r.granted, queued: false, food: r.food };
-    } catch (e) { if (!isNetwork(e)) throw e; }
+      const r = await api.post('/v1/scanner/rewards', {
+        client_event_id: clientEventId, qr: card.qr, outcome, ...picked, ...(evidenceKey ? { evidence_key: evidenceKey } : {}), ...(extra ? { extra } : {}),
+      });
+      return { granted: r.granted, queued: false, food: r.food, extra: r.extra };
+    } catch (e) { if (!isNetwork(e) || extra) throw e; }
   }
   const { payload, snapshot: s } = await verifyLocal(card.qr, 'REWARD');
   const d = (await db.drivers.get(payload.mid))!;

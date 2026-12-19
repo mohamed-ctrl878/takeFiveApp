@@ -1,6 +1,7 @@
 /** Stable machine-readable error codes shared by server and clients (doc 04 §2.2, doc 06 §7). */
 export type ErrorCode =
   | 'VALIDATION_FAILED'
+  | 'REASON_NOT_ALLOWED'
   | 'FILE_TOO_LARGE'
   | 'UNSUPPORTED_MEDIA'
   | 'UNAUTHENTICATED'

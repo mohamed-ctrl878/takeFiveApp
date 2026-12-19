@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
 import { ArrowRight, Clock, Hourglass, Minus, Plus, Send, UtensilsCrossed } from 'lucide-react';
 import {
-  ActionButton, Camera, Empty, ErrorBox, Field, fmtDateTime, fmtNum, fmtTime, ic, MEMBER_TYPE_AR, Notice, playSound, useLive, useLoad, useOnline,
+  ActionButton, Camera, Empty, ErrorBox, fmtDateTime, fmtNum, fmtTime, ic, MEMBER_TYPE_AR, Notice, playSound, ReasonPicker, useLive, useLoad, useOnline,
 } from '@tf/web-common';
 import { foodAskExtra, foodRedeem, foodScan, newSaleId, type ExtraRequest, type FoodKind, type FoodScan, type Receipt } from '../lib/kitchen';
 import { api } from '../lib/session';
+import { useReasons } from '../lib/reasons';
 import { ReceiptView } from './Receipt';
 
 interface KindPlan { kind: FoodKind; chosen: number; fromBalance: number; extra: number; extraLeft: number }
@@ -25,6 +26,7 @@ export function FoodCounter() {
   const [cart, setCart] = useState<Record<string, number>>({});
   const [saleId, setSaleId] = useState(newSaleId);
   const [reason, setReason] = useState('');
+  const reasons = useReasons('food_extra');
   const [busy, setBusy] = useState(false);
   const working = useRef(false); // the camera can report twice before React re-renders
   const [manual, setManual] = useState('');
@@ -127,9 +129,7 @@ export function FoodCounter() {
 
       {extra > 0 && (
         <div className="card stack" style={{ gap: 8 }}>
-          <Field label="سبب الزيادة (مطلوب)">
-            <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="مثلاً: رحلة طويلة، طلب قائد الرحلة" />
-          </Field>
+          <ReasonPicker key={saleId} choices={reasons} onChange={setReason} label="سبب الزيادة (مطلوب)" />
           <div className="muted small">باقي لك اليوم: {fmtNum(scan.cashier_extra_left)} صنف زيادة بدون موافقة.</div>
           {needsAdmin && <Notice kind="warn">
             {!visitValid ? 'لا توجد وجبة سارية لهذا العميل.' : overCashier ? 'تجاوزت حدك اليومي للزيادة.' : `الزيادة أكبر من المسموح في: ${overKind.map((p) => p.kind.name_ar).join('، ')}.`} أرسل الطلب للإدارة.

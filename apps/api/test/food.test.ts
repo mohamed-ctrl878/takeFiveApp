@@ -154,6 +154,22 @@ describe('food wallet', () => {
     await clean();
   });
 
+  it('the extra reason comes from the food list when the administration turns «أخرى» off', async () => {
+    await api().post('/v1/admin/reasons').set(bearer(w.boss.token)).send({ context: 'food_extra', label_ar: 'رحلة طويلة' }).expect(201);
+    await api().patch('/v1/admin/settings').set(bearer(w.boss.token)).send({ settings: { reasonOther: { food_extra: false } } }).expect(200);
+    expect((await api().get('/v1/scanner/reasons/food_extra').set(bearer(w.cook.token))).body).toEqual({ options: ['رحلة طويلة'], allow_other: false });
+    await arrive(w, await w.driver.qr());
+    const qr = await w.driver.qr();
+    await scan(w, qr);
+    const tea2 = [{ item_id: w.items.tea, qty: 2 }];
+    expect((await redeem(w, qr, tea2, { allow_extra: true, reason: 'ضيف عزيز' })).body.code).toBe('REASON_NOT_ALLOWED');
+    const ask = (reason: string) => api().post('/v1/scanner/kitchen/extra-requests').set(bearer(w.cook.token))
+      .send({ client_key: uuid(), qr, lines: [{ item_id: w.items.sandwich, qty: 5 }], reason });
+    expect((await ask('ضيف عزيز')).body.code).toBe('REASON_NOT_ALLOWED');
+    expect((await redeem(w, qr, tea2, { allow_extra: true, reason: 'رحلة طويلة' })).status).toBe(201);
+    expect((await ask('رحلة طويلة')).status).toBe(201);
+  });
+
   it('above the limits the administration decides; approval hands it out once and tells the cashier', async () => {
     await arrive(w, await w.driver.qr());
     const qr = await w.driver.qr();

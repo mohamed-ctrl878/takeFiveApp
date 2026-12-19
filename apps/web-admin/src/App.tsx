@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
   Activity as ActivityIcon, BarChart3, Banknote, BellRing, UtensilsCrossed, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
-  ShieldAlert, Smartphone, Users, UserCog, ClipboardList,
+  ShieldAlert, Smartphone, Users, UserCog, ClipboardList, SlidersHorizontal,
 } from 'lucide-react';
 import { askConfirm, fmtNum, ic, InstallBanner, LiveDot, Logo, NotifyPanel, PageHead, useNotifySound, Notice, UiHost, useInterval, useLive, useLoad } from '@tf/web-common';
 import { api, currentUser, isOwner } from './lib';
@@ -17,6 +17,7 @@ import { Catalog, Settings, Staff } from './pages/Config';
 import { Cards } from './pages/Cards';
 import { Vehicles } from './pages/Vehicles';
 import { StaffReports } from './pages/StaffReports';
+import { Limits } from './pages/Limits';
 
 export function App() {
   const tokens = useSyncExternalStore(api.subscribe, () => api.tokens);
@@ -67,6 +68,7 @@ function Shell() {
         <div className="group">الإعداد</div>
         {link('/catalog', 'الأصناف والأسعار', Package)}
         {link('/vehicle-classes', 'المركبات والجنسيات', Car)}
+        {link('/limits', 'الحدود والأسباب', SlidersHorizontal)}
         {link('/staff', 'الموظفون والأجهزة', UserCog)}
         {link('/settings', 'الإعدادات', SettingsIcon)}
         {link('/notify', 'التنبيهات والصوت', BellRing)}
@@ -98,6 +100,7 @@ function Shell() {
           <Route path="/analytics" element={<Analytics />} />
           <Route path="/catalog" element={<Catalog />} />
           <Route path="/vehicle-classes" element={<Vehicles />} />
+          <Route path="/limits" element={<Limits />} />
           <Route path="/staff" element={<Staff />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/notify" element={<div className="stack"><PageHead title="التنبيهات والصوت" sub="فعّلها على كل جهاز تستخدمه للإدارة: الكمبيوتر والهاتف" /><NotifyPanel api={api} what="طلبات التسجيل والسحب وإضافة الرصيد والهواتف الجديدة وتقارير الكاشيرات وتنبيهات الاحتيال" /></div>} />

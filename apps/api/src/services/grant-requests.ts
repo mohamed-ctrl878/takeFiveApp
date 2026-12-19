@@ -3,11 +3,14 @@ import { many, one, type Db } from '../db.js';
 import { balances, post } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
+import { assertReason } from './reasons.js';
+import { getRest } from './settings.js';
 
 type Asset = 'POINTS' | 'EGP';
 const amountText = (asset: Asset, n: number) => (asset === 'POINTS' ? `${n} نقطة` : `${(n / 100).toFixed(2)} ج.م`);
 
 const SELECT = `SELECT g.id, g.driver_id, d.name AS driver_name, p.member_type, g.asset, g.amount, g.reason, g.status, g.reject_reason, g.created_at, g.decided_at,
+    g.source, g.visit_id, g.auto_approved,
     s.name AS requested_by_name, sd.name AS device_name, a.name AS decided_by_name
   FROM grant_requests g JOIN users d ON d.id = g.driver_id JOIN users s ON s.id = g.requested_by
   LEFT JOIN driver_profiles p ON p.user_id = g.driver_id LEFT JOIN scanner_devices sd ON sd.id = g.device_id LEFT JOIN users a ON a.id = g.decided_by`;
@@ -23,26 +26,87 @@ async function assertReceivable(c: Db, driverId: string, asset: Asset) {
   if (d.verification_status !== 'approved') throw new DomainError('DRIVER_NOT_ACTIVE', 'Account is not approved');
 }
 
-/** The cashier only asks: no money or points move here. */
+/**
+ * What a gate cashier gave today without the administration: the extra on visits and the manual additions approved
+ * at once. Both count against settings.gateDailyExtraCap (day in the rest's timezone).
+ */
+export async function gateExtraUsedToday(c: Db, scannerId: string): Promise<{ points: number; cashMinor: number }> {
+  const { timezone } = await getRest(c);
+  const r = await one(c,
+    `SELECT COALESCE((SELECT sum(extra_points) FROM visits WHERE scanner_id = $1 AND (occurred_at AT TIME ZONE $2)::date = (now() AT TIME ZONE $2)::date), 0)
+          + COALESCE((SELECT sum(amount) FROM grant_requests WHERE requested_by = $1 AND auto_approved AND asset = 'POINTS'
+                        AND (created_at AT TIME ZONE $2)::date = (now() AT TIME ZONE $2)::date), 0) AS points,
+            COALESCE((SELECT sum(extra_cash_minor) FROM visits WHERE scanner_id = $1 AND (occurred_at AT TIME ZONE $2)::date = (now() AT TIME ZONE $2)::date), 0)
+          + COALESCE((SELECT sum(amount) FROM grant_requests WHERE requested_by = $1 AND auto_approved AND asset = 'EGP'
+                        AND (created_at AT TIME ZONE $2)::date = (now() AT TIME ZONE $2)::date), 0) AS cash`, [scannerId, timezone]);
+  return { points: Number(r.points), cashMinor: Number(r.cash) };
+}
+
+/** What is left of the gate cashier's daily extra without approval. */
+export async function gateExtraLeft(c: Db, scannerId: string): Promise<{ points: number; cash_minor: number }> {
+  const { settings } = await getRest(c);
+  const used = await gateExtraUsedToday(c, scannerId);
+  return {
+    points: Math.max(0, settings.gateDailyExtraCap.points - used.points),
+    cash_minor: Math.max(0, settings.gateDailyExtraCap.cashMinor - used.cashMinor),
+  };
+}
+
+/**
+ * A cashier asks for an addition. Nothing moves unless it is a manual addition within the administration's limit
+ * (settings.grantNoApproval, and what is left of the cashier's daily extra): then it is approved at once.
+ * `visitId` marks the part of a gate extra above the visit's limit: that one always waits for the administration.
+ */
 export async function requestGrant(c: Db, a: {
   clientKey: string; driverId: string; scannerId: string; deviceId: string | null; asset: Asset; amount: number; reason: string; actor: AuditActor;
-}) {
+  visitId?: string;
+}): Promise<{ request: any; replayed: boolean; realtime: RealtimeEvent[] }> {
   await assertReceivable(c, a.driverId, a.asset);
+  const reason = await assertReason(c, a.visitId ? 'reward_extra' : 'grant', a.reason);
+  const source = a.visitId ? 'reward_extra' : 'manual';
   const r = await one(c,
-    `INSERT INTO grant_requests (client_key, driver_id, requested_by, device_id, asset, amount, reason) VALUES ($1,$2,$3,$4,$5,$6,$7)
-     ON CONFLICT (client_key) DO NOTHING RETURNING id`, [a.clientKey, a.driverId, a.scannerId, a.deviceId, a.asset, a.amount, a.reason]);
+    `INSERT INTO grant_requests (client_key, driver_id, requested_by, device_id, asset, amount, reason, source, visit_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     ON CONFLICT (client_key) DO NOTHING RETURNING id`, [a.clientKey, a.driverId, a.scannerId, a.deviceId, a.asset, a.amount, reason, source, a.visitId ?? null]);
   if (!r) {
     const ex = await one(c, `${SELECT} WHERE g.client_key = $1 AND g.requested_by = $2`, [a.clientKey, a.scannerId]);
     if (!ex) throw new DomainError('DUPLICATE', 'Request key already used');
-    return { request: ex, replayed: true };
+    return { request: ex, replayed: true, realtime: [] };
   }
-  await audit(c, a.actor, 'grant_request.create', 'grant_request', r.id, { asset: a.asset, amount: a.amount, reason: a.reason });
+  await audit(c, a.actor, 'grant_request.create', 'grant_request', r.id, { asset: a.asset, amount: a.amount, reason, source, visit_id: a.visitId });
+
+  if (!a.visitId) {
+    const { settings } = await getRest(c);
+    const limit = a.asset === 'POINTS' ? settings.grantNoApproval.points : settings.grantNoApproval.cashMinor;
+    const left = await gateExtraLeft(c, a.scannerId);
+    if (limit > 0 && a.amount <= limit && a.amount <= (a.asset === 'POINTS' ? left.points : left.cash_minor)) {
+      const g = await one(c, `SELECT * FROM grant_requests WHERE id = $1 FOR UPDATE`, [r.id]);
+      const realtime = await approve(c, g, { ...a.actor }, true);
+      return { request: await one(c, `${SELECT} WHERE g.id = $1`, [r.id]), replayed: false, realtime };
+    }
+  }
   const request = await one(c, `${SELECT} WHERE g.id = $1`, [r.id]);
   for (const ad of await many(c, `SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`)) {
-    await notifyUser(c, ad.id, 'grant_request.pending', 'طلب إضافة رصيد بانتظار موافقتك',
-      `${request.requested_by_name}: ${amountText(a.asset, a.amount)} إلى ${request.driver_name}`, { grant_request_id: r.id });
+    await notifyUser(c, ad.id, 'grant_request.pending', a.visitId ? 'زيادة فوق الحد بانتظار موافقتك' : 'طلب إضافة رصيد بانتظار موافقتك',
+      `${request.requested_by_name}: ${amountText(a.asset, a.amount)} إلى ${request.driver_name}. السبب: ${reason}`, { grant_request_id: r.id });
   }
-  return { request, replayed: false };
+  return { request, replayed: false, realtime: [] };
+}
+
+/** Posts an approved request to the ledger once. `auto`: within the limit, decided by the system for the cashier who asked. */
+async function approve(c: Db, g: any, actor: AuditActor, auto: boolean): Promise<RealtimeEvent[]> {
+  const asset = g.asset as Asset, amount = Number(g.amount);
+  await assertReceivable(c, g.driver_id, asset);
+  const txnId = (await post(c, {
+    kind: 'ADJUSTMENT', idempotencyKey: `grant-request:${g.id}`, actorId: actor.userId, sourceType: 'grant_request', sourceId: g.id,
+    occurredAt: new Date(), meta: { note: g.reason, requested_by: g.requested_by, ...(auto ? { auto_approved: true } : {}) },
+    legs: [{ system: asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP', asset, amount: -amount }, { driver: g.driver_id, asset, amount }],
+  })).txnId;
+  await c.query(`UPDATE grant_requests SET status = 'approved', decided_by = $2, decided_at = now(), txn_id = $3, auto_approved = $4 WHERE id = $1`,
+    [g.id, actor.userId, txnId, auto]);
+  await audit(c, actor, auto ? 'grant_request.auto_approve' : 'grant_request.approve', 'grant_request', g.id,
+    { asset, amount, from: 'pending', to: 'approved', txn_id: txnId });
+  await notifyUser(c, g.driver_id, 'grant', 'إضافة إلى رصيدك', `تمت إضافة ${amountText(asset, amount)} إلى رصيدك`, { asset, amount });
+  return [{ userId: g.driver_id, event: 'wallet.updated', data: { balance: await balances(c, g.driver_id), reason: 'grant' } }];
 }
 
 /** Owner/admin decision. Approval posts to the ledger once, in the same transaction as the status change. */
@@ -51,29 +115,19 @@ export async function decideGrant(c: Db, a: { id: string; approve: boolean; reas
   if (!g) throw new DomainError('NOT_FOUND', 'Request not found');
   if (g.status !== 'pending') throw new DomainError('INVALID_STATE', `Request is already ${g.status}`);
   if (!a.approve && !a.reason?.trim()) throw new DomainError('VALIDATION_FAILED', 'Reason required');
-  const asset = g.asset as Asset, amount = Number(g.amount), to = a.approve ? 'approved' : 'rejected';
-  let txnId: string | null = null;
-  if (a.approve) {
-    await assertReceivable(c, g.driver_id, asset);
-    txnId = (await post(c, {
-      kind: 'ADJUSTMENT', idempotencyKey: `grant-request:${g.id}`, actorId: a.actor.userId, sourceType: 'grant_request', sourceId: g.id,
-      occurredAt: new Date(), meta: { note: g.reason, requested_by: g.requested_by },
-      legs: [{ system: asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP', asset, amount: -amount }, { driver: g.driver_id, asset, amount }],
-    })).txnId;
-  }
-  await c.query(`UPDATE grant_requests SET status = $2, decided_by = $3, decided_at = now(), reject_reason = $4, txn_id = $5 WHERE id = $1`,
-    [g.id, to, a.actor.userId, a.approve ? null : a.reason!.trim(), txnId]);
-  await audit(c, a.actor, `grant_request.${a.approve ? 'approve' : 'reject'}`, 'grant_request', g.id,
-    { asset, amount, from: 'pending', to, reason: a.approve ? undefined : a.reason!.trim(), txn_id: txnId ?? undefined });
-  const realtime: RealtimeEvent[] = [];
-  if (a.approve) {
-    await notifyUser(c, g.driver_id, 'grant', 'إضافة إلى رصيدك', `تمت إضافة ${amountText(asset, amount)} إلى رصيدك`, { asset, amount });
-    realtime.push({ userId: g.driver_id, event: 'wallet.updated', data: { balance: await balances(c, g.driver_id), reason: 'grant' } });
+  const asset = g.asset as Asset, amount = Number(g.amount);
+  let realtime: RealtimeEvent[] = [];
+  if (a.approve) realtime = await approve(c, g, a.actor, false);
+  else {
+    await c.query(`UPDATE grant_requests SET status = 'rejected', decided_by = $2, decided_at = now(), reject_reason = $3 WHERE id = $1`,
+      [g.id, a.actor.userId, a.reason!.trim()]);
+    await audit(c, a.actor, 'grant_request.reject', 'grant_request', g.id, { asset, amount, from: 'pending', to: 'rejected', reason: a.reason!.trim() });
   }
   const request = await one(c, `${SELECT} WHERE g.id = $1`, [g.id]);
   // Tell the cashier who asked.
-  await notifyUser(c, g.requested_by, `grant_request.${to}`,
-    a.approve ? 'وافقت الإدارة على طلب إضافة الرصيد' : 'رفضت الإدارة طلب إضافة الرصيد',
+  const what = g.source === 'reward_extra' ? 'الزيادة فوق الحد' : 'طلب إضافة الرصيد';
+  await notifyUser(c, g.requested_by, `grant_request.${a.approve ? 'approved' : 'rejected'}`,
+    a.approve ? `وافقت الإدارة على ${what}` : `رفضت الإدارة ${what}`,
     `${amountText(asset, amount)} إلى ${request.driver_name}${a.approve ? '' : `. السبب: ${a.reason!.trim()}`}`, { grant_request_id: g.id });
   return { request, realtime };
 }
