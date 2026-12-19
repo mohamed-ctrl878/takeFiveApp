@@ -115,7 +115,11 @@ export function createApi(opts: ApiOptions) {
     /** Uploads a file to a signed URL (PUT, raw body). */
     async upload(url: string, file: Blob) {
       const r = await fetch(url, { method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' } });
-      if (!r.ok) throw new ApiError('UPLOAD_FAILED', r.status, await r.json().catch(() => ({})));
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        const known = ['FILE_TOO_LARGE', 'UNSUPPORTED_MEDIA'].includes(data.code) ? data.code : null;
+        throw new ApiError(known ?? (r.status === 413 ? 'FILE_TOO_LARGE' : 'UPLOAD_FAILED'), r.status, data);
+      }
     },
     get tokens() { return tokens; },
     setTokens,

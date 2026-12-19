@@ -16,6 +16,8 @@ import { loadState, URLS, type RunState } from '../lib/env.js';
 test.describe.configure({ mode: 'serial' });
 
 let s: RunState;
+/** A real 64×40 picture (a checkerboard), so the browser really decodes and shrinks it. */
+const LICENSE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAAAoCAIAAADBrGu+AAAAV0lEQVR42u3XMQ0AIAwEQJQwowl1yEEOEjBQpi4QLvnxh970aVmzhal9hLmtXwAAAAAAUoBXDj31AQAAAAByAEsMAAAA4B+wxAAAAAD+AUsMAAAA8CVgA9rA2NM4fVavAAAAAElFTkSuQmCC', 'base64');
 let admin: Page, driver: Page, gate: Page, kitchen: Page;
 
 test.beforeAll(async ({ browser }) => {
@@ -41,6 +43,9 @@ test('driver signs up on the phone with a sign-in code', async () => {
   await driver.getByLabel('الاسم بالكامل').fill(s.driver.name);
   await driver.getByLabel('رقم رخصة القيادة').fill(s.driver.license);
   await driver.getByLabel('رقم لوحة المركبة').fill(s.driver.plate);
+  // The license photo from the gallery: shrunk in the browser, uploaded, then sent with the profile.
+  await driver.locator('input[type="file"]:not([capture])').setInputFiles({ name: 'license.png', mimeType: 'image/png', buffer: LICENSE_PNG });
+  await expect(driver.getByRole('img', { name: 'صورة الرخصة' })).toBeVisible();
   await btn(driver, 'إرسال للمراجعة').click();
   await expect(driver.getByText('طلبك قيد المراجعة')).toBeVisible();
 });
@@ -140,7 +145,9 @@ test('food cashier reports materials received; the admin rejects with a reason; 
   await kitchen.goto(URLS.cashier + '/reports');
   await kitchen.getByLabel(new RegExp(s.material.name)).fill('5');
   await btn(kitchen, 'إرسال للمراجعة').click();
+  const sent = kitchen.waitForResponse((r) => r.url().includes('/v1/scanner/reports') && r.request().method() === 'POST');
   await confirmModal(kitchen, 'تأكيد');
+  expect((await sent).ok()).toBe(true); // saved before the admin opens the list
   await admin.goto(URLS.admin + '/staff-reports?status=pending&period=all');
   const row = admin.locator('tr', { hasText: s.kitchen.name });
   await expect(row).toContainText(s.material.name);
