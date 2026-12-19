@@ -6,6 +6,7 @@ import { attachRealtime } from './realtime.js';
 import { createOtpSender } from './lib/otp-senders.js';
 import { setOtpSender } from './services/otp.js';
 import { prepareSetup } from './lib/setup.js';
+import { storageWritable } from './lib/storage.js';
 
 setOtpSender(createOtpSender());
 logger.info({ otp: config.otp.provider, push: !!config.vapid.publicKey }, 'delivery providers');
@@ -17,6 +18,7 @@ attachRealtime(server);
 server.listen(config.port, () => {
   logger.info({ port: config.port }, 'api listening');
   void prepareSetup().catch((e) => logger.error({ err: e }, 'setup check failed'));
+  void storageWritable().then((ok) => { if (!ok) logger.error({ dir: config.storageDir }, 'photo storage is not writable: uploads will fail (owner of the storage volume)'); });
 });
 
 const shutdown = () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(1), 10_000).unref(); };

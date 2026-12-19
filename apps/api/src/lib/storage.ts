@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { constants } from 'node:fs';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { DomainError } from '@tf/domain';
@@ -41,6 +42,11 @@ export async function putObject(key: string, data: Buffer) {
   const p = pathFor(key);
   await mkdir(dirname(p), { recursive: true });
   await writeFile(p, data);
+}
+
+/** Whether photos can be saved; checked at start so a wrong folder owner shows in the log at once, not on the first upload. */
+export async function storageWritable(): Promise<boolean> {
+  try { await mkdir(resolve(config.storageDir), { recursive: true }); await access(resolve(config.storageDir), constants.W_OK); return true; } catch { return false; }
 }
 
 export async function objectExists(key: string): Promise<boolean> {
