@@ -4,6 +4,8 @@ const AR: Record<string, string> = {
   NETWORK: 'لا يوجد اتصال بالإنترنت',
   UPLOAD_FAILED: 'تعذّر رفع الصورة. جرّب صورة أخرى أو أعد المحاولة.',
   UNSUPPORTED_IMAGE: 'نوع الصورة غير مدعوم. اختر صورة JPG أو PNG.',
+  FILE_TOO_LARGE: 'الصورة كبيرة جداً. التقط صورة جديدة أو اختر صورة أصغر.',
+  UNSUPPORTED_MEDIA: 'تعذّر رفع الصورة بهذه الطريقة. أعد المحاولة.',
   VALIDATION_FAILED: 'البيانات المدخلة غير صحيحة',
   UNAUTHENTICATED: 'انتهت الجلسة، سجّل الدخول مرة أخرى',
   FORBIDDEN: 'غير مسموح بهذا الإجراء',

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Banknote, Car, CircleSlash, CloudOff, HandCoins, IdCard, ShoppingCart, User, X } from 'lucide-react';
-import { Camera, ErrorBox, errorText, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
+import { ApiError, Camera, compressImage, ErrorBox, errorText, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
 import { reward, scan, type DriverCard, type Trip } from '../lib/actions';
 import { getSnapshot } from '../lib/db';
 import { api } from '../lib/session';
@@ -42,8 +42,11 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
       if (outcome === 'POINTS_AND_CASH' && needPhoto) {
         if (!photo) throw new Error('صورة اللوحة مطلوبة لمنح النقدي');
         if (navigator.onLine) {
+          // The camera photo is shrunk to a JPEG first: the server stores plate photos as JPEG and refuses big files.
+          const img = await compressImage(photo);
+          if (img.type !== 'image/jpeg') throw new ApiError('UNSUPPORTED_IMAGE', 0, {});
           const u = await api.post('/v1/scanner/uploads/evidence');
-          await api.upload(u.upload_url, photo);
+          await api.upload(u.upload_url, img);
           evidenceKey = u.key;
         }
       }

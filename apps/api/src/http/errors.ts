@@ -4,6 +4,8 @@ import { DomainError, type ErrorCode } from '@tf/domain';
 import { logger } from '../lib/logger.js';
 
 const STATUS: Partial<Record<ErrorCode, number>> = {
+  FILE_TOO_LARGE: 413,
+  UNSUPPORTED_MEDIA: 415,
   VALIDATION_FAILED: 400,
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
@@ -66,6 +68,17 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   } else if (err?.type === 'entity.parse.failed') {
     status = 400;
     body = { type: 'about:blank', title: 'VALIDATION_FAILED', status, code: 'VALIDATION_FAILED', detail: 'Invalid JSON' };
+  } else if (err?.type === 'entity.too.large') {
+    // A photo or a request body over the limit: the client's fault, never a server error.
+    status = 413;
+    body = { type: 'about:blank', title: 'FILE_TOO_LARGE', status, code: 'FILE_TOO_LARGE', detail: 'Request body too large', limit: err.limit };
+  } else if (err?.type === 'encoding.unsupported' || err?.type === 'charset.unsupported') {
+    status = 415;
+    body = { type: 'about:blank', title: 'UNSUPPORTED_MEDIA', status, code: 'UNSUPPORTED_MEDIA', detail: 'Unsupported content encoding' };
+  } else if (Number.isInteger(err?.status) && err.status >= 400 && err.status < 500 && err.expose) {
+    // Any other request the body reader refused (cut off half-way, wrong length): a bad request, not a crash.
+    status = err.status;
+    body = { type: 'about:blank', title: 'VALIDATION_FAILED', status, code: 'VALIDATION_FAILED', detail: 'Invalid request body' };
   } else if (err?.code === '23505') {
     status = 409;
     body = { type: 'about:blank', title: 'DUPLICATE', status, code: 'DUPLICATE', detail: 'Already exists', constraint: err.constraint };
