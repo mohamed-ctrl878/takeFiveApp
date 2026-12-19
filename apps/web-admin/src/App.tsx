@@ -2,14 +2,14 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
   Activity as ActivityIcon, BarChart3, Banknote, BellRing, UtensilsCrossed, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
-  ShieldAlert, Smartphone, Users, UserCog, ClipboardList, SlidersHorizontal,
+  ShieldAlert, Smartphone, Users, UserCog, ClipboardList, SlidersHorizontal, PhoneOff,
 } from 'lucide-react';
 import { askConfirm, fmtNum, ic, InstallBanner, LiveDot, Logo, NotifyPanel, PageHead, useNotifySound, Notice, UiHost, useInterval, useLive, useLoad } from '@tf/web-common';
 import { api, currentUser, isOwner } from './lib';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
 import { Drivers, DriverDetail } from './pages/Drivers';
-import { Alerts, DeviceApprovals, Flagged, FoodRequests, GrantRequests, Withdrawals } from './pages/Queues';
+import { Alerts, DeviceApprovals, Flagged, FoodRequests, GrantRequests, IdentifyRequests, Withdrawals } from './pages/Queues';
 import { Audit } from './pages/Audit';
 import { Activity } from './pages/Activity';
 import { Analytics } from './pages/Analytics';
@@ -27,7 +27,7 @@ export function App() {
 
 function Shell() {
   const summary = useLoad(() => api.get('/v1/admin/reports/summary'));
-  useLive(api.live, ['drivers', 'devices', 'withdrawals', 'grant_requests', 'food_requests', 'staff_reports', 'flagged', 'alerts'], summary.reload);
+  useLive(api.live, ['drivers', 'devices', 'withdrawals', 'grant_requests', 'food_requests', 'identify_requests', 'staff_reports', 'flagged', 'alerts'], summary.reload);
   useNotifySound(api);
   useInterval(() => void summary.reload(), 5 * 60_000); // backup: counts normally change over the socket
   const [open, setOpen] = useState(false);
@@ -58,6 +58,7 @@ function Shell() {
         {link('/withdrawals', 'طلبات السحب', Banknote, p.withdrawals)}
         {link('/grant-requests', 'طلبات إضافة الرصيد', HandCoins, p.grant_requests)}
         {link('/food-requests', 'طلبات الطعام الإضافية', UtensilsCrossed, p.food_requests)}
+        {link('/identify-requests', 'خدمة بدون هاتف', PhoneOff, p.identify_requests)}
         {link(p.staff_reports ? '/staff-reports?status=pending&period=all' : '/staff-reports', 'تقارير الكاشيرات', ClipboardList, p.staff_reports)}
         {link('/flagged', 'أحداث للمراجعة', Flag, p.flagged)}
         {link('/alerts', 'تنبيهات الاحتيال', ShieldAlert, p.alerts)}
@@ -93,6 +94,7 @@ function Shell() {
           <Route path="/withdrawals" element={<Withdrawals />} />
           <Route path="/grant-requests" element={<GrantRequests />} />
           <Route path="/food-requests" element={<FoodRequests />} />
+          <Route path="/identify-requests" element={<IdentifyRequests />} />
           <Route path="/staff-reports" element={<StaffReports />} />
           <Route path="/flagged" element={<Flagged />} />
           <Route path="/alerts" element={<Alerts />} />

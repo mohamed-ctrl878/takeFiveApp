@@ -3,6 +3,7 @@ import { isCardCode, parseQr, verifyQr, type DriverDirectoryEntry, type QrPayloa
 import { many, one, type Db } from '../db.js';
 import { encryptField, lookupHash } from '../lib/crypto.js';
 import { resolveCard } from './cards.js';
+import { isManualToken, resolveManual } from './manual-id.js';
 import { objectExists } from '../lib/storage.js';
 import { ensureDriverWallets } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
@@ -220,7 +221,7 @@ export async function markScanned(c: Db, p: QrPayload, scannerId: string): Promi
 export const qrUsed = (p: QrPayload): RealtimeEvent => ({ userId: p.mid, event: 'qr.used', data: { n: p.n } });
 
 /** Who was scanned, by phone QR or by printed card. `realtime` goes out after commit. */
-export interface Scanned { mid: string; kid: string; cardSerial?: number; realtime: RealtimeEvent[] }
+export interface Scanned { mid: string; kid: string; cardSerial?: number; /** Driver without phone or card, identified by PIN or approval. */ manualId?: string; realtime: RealtimeEvent[] }
 const fromQr = (p: QrPayload): Scanned => ({ mid: p.mid, kid: p.kid, realtime: [qrUsed(p)] });
 
 /** Printed cards are permanent, so there is nothing to consume: repeats are stopped by client_event_id and the reward cooldown. */
@@ -229,8 +230,15 @@ async function fromCard(c: Db, code: string): Promise<Scanned> {
   return { mid: k.userId, kid: `card:${k.serial}`, cardSerial: k.serial, realtime: [] };
 }
 
+/** A manual identification token stands for a scan by the cashier it was made for (migration 015). */
+async function fromManual(c: Db, token: string, scannerId: string): Promise<Scanned> {
+  const m = await resolveManual(c, token, scannerId);
+  return { mid: m.driverId, kid: `manual:${m.id}`, manualId: m.id, realtime: [] };
+}
+
 /** A cashier scans a driver: this is what ends the QR's life. */
 export async function scanDriverQr(c: Db, qr: string, scannerId: string): Promise<Scanned> {
+  if (isManualToken(qr)) return fromManual(c, qr, scannerId);
   if (isCardCode(qr)) return fromCard(c, qr);
   const p = await verifyNow(c, qr);
   if (!(await markScanned(c, p, scannerId))) throw new DomainError('QR_REPLAYED', 'This QR was already scanned');
@@ -242,6 +250,11 @@ export async function scanDriverQr(c: Db, qr: string, scannerId: string): Promis
  * scan. A code that another cashier scanned is refused.
  */
 export async function useDriverQr(c: Db, qr: string, a: { scannerId: string; purpose: 'REWARD' | 'PURCHASE' | 'WITHDRAW'; clientEventId: string }): Promise<Scanned> {
+  if (isManualToken(qr)) {
+    // Without the phone or the card, only giving is allowed: nothing that takes balance out.
+    if (a.purpose !== 'REWARD') throw new DomainError('MANUAL_ID_NOT_ALLOWED', 'Needs the QR or the card');
+    return fromManual(c, qr, a.scannerId);
+  }
   if (isCardCode(qr)) return fromCard(c, qr);
   const { payload } = parseQr(qr);
   const mine = await one(c, `SELECT 1 FROM qr_scans WHERE driver_id::text = $1 AND nonce = $2 AND scanner_id = $3`, [payload.mid, payload.n, a.scannerId]);
@@ -257,6 +270,7 @@ export async function useDriverQr(c: Db, qr: string, a: { scannerId: string; pur
  * is idempotent on its own client_event_id. Any other cashier gets QR_REPLAYED.
  */
 export async function useKitchenQr(c: Db, qr: string, scannerId: string): Promise<Scanned> {
+  if (isManualToken(qr)) return fromManual(c, qr, scannerId);
   if (isCardCode(qr)) return fromCard(c, qr);
   const { payload } = parseQr(qr);
   const mine = await one(c, `SELECT 1 FROM qr_scans WHERE driver_id::text = $1 AND nonce = $2 AND scanner_id = $3`, [payload.mid, payload.n, scannerId]);

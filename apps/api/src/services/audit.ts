@@ -1,7 +1,8 @@
 import type pg from 'pg';
 import { many, type Db } from '../db.js';
 
-export interface AuditActor { userId?: string; role?: string; deviceId?: string; ip?: string; requestId?: string; /** Printed card used for this operation. */ cardSerial?: number }
+export interface AuditActor { userId?: string; role?: string; deviceId?: string; ip?: string; requestId?: string; /** Printed card used for this operation. */ cardSerial?: number;
+  /** Manual identification (driver without phone or card) used for this operation. */ manualId?: string }
 
 /** Doc 05 §7: every state-changing action writes an append-only audit row. */
 export async function audit(
@@ -10,7 +11,7 @@ export async function audit(
   await c.query(
     `INSERT INTO audit_logs (actor_id, actor_role, action, entity_type, entity_id, diff, ip, device_id, request_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-    [actor.userId ?? null, actor.role ?? null, action, entityType, entityId, JSON.stringify(actor.cardSerial ? { ...diff, card_serial: actor.cardSerial } : diff), actor.ip ?? null, actor.deviceId ?? null, actor.requestId ?? null],
+    [actor.userId ?? null, actor.role ?? null, action, entityType, entityId, JSON.stringify({ ...diff, ...(actor.cardSerial ? { card_serial: actor.cardSerial } : {}), ...(actor.manualId ? { manual_id: actor.manualId } : {}) }), actor.ip ?? null, actor.deviceId ?? null, actor.requestId ?? null],
   );
 }
 

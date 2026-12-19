@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Banknote, Car, CircleSlash, CloudOff, HandCoins, IdCard, ShoppingCart, User, X } from 'lucide-react';
+import { ArrowRight, Banknote, Car, CircleSlash, CloudOff, HandCoins, IdCard, Phone, ShoppingCart, User, X } from 'lucide-react';
 import { ApiError, Camera, compressImage, ErrorBox, errorText, fmtAsset, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
 import { reward, scan, type DriverCard, type Trip } from '../lib/actions';
 import { getSnapshot } from '../lib/db';
 import { api } from '../lib/session';
 import { CashOut } from './CashOut';
+import { NoPhone } from './NoPhone';
 import { ManualGrant } from './ManualGrant';
 import { Sell } from './Sell';
 import { TripReward } from './TripReward';
@@ -23,6 +24,7 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
   const [granting, setGranting] = useState(false);
   const [cashing, setCashing] = useState(false);
   const [manual, setManual] = useState('');
+  const [noPhone, setNoPhone] = useState(false);
   const [needPhoto, setNeedPhoto] = useState(false);
   const [photo, setPhoto] = useState<File | null>(null);
 
@@ -67,6 +69,8 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
 
   if (card && (cashOut || cashing)) return <CashOut card={card} onDone={(text) => { setCashing(false); if (text || cashOut) setCard(null); if (text) setResult({ kind: 'ok', text }); }} />;
 
+  if (noPhone && !card) return <NoPhone onCancel={() => setNoPhone(false)} onToken={(t) => { setNoPhone(false); void onCode(t); }} />;
+
   if (granting && card) return <ManualGrant card={card} onDone={(text) => { setGranting(false); if (text) { setCard(null); setResult({ kind: 'queued', text }); } }} />;
 
   return (
@@ -79,6 +83,7 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
             {cashOut && <div className="card tight"><h2 style={{ margin: 0 }}><Banknote {...ic} /> سحب مال لسائق</h2><p className="muted small" style={{ margin: '.3rem 0 0' }}>امسح رمز السائق ليظهر رصيده المتاح للسحب.</p></div>}
             {!cashOut && <Link className="btn block" to="/cash-out"><Banknote {...ic} />سحب مال لسائق</Link>}
             <Camera onCode={onCode} paused={busy} />
+            {!cashOut && <button className="btn secondary block" disabled={busy} onClick={() => { setError(undefined); setResult(null); setNoPhone(true); }}><Phone {...ic} />سائق بدون هاتف أو كارت</button>}
             {cashOut && <Link className="btn ghost block" to="/"><ArrowRight {...ic} />رجوع للمسح العادي</Link>}
             <details>
               <summary className="muted">إدخال الرمز يدوياً</summary>
@@ -105,6 +110,7 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
               {!companion && <div><div className="k">النقدي{card.offline ? ' (آخر معروف)' : ''}</div><div className="v" style={{ fontSize: '1.4rem' }}>{fmtMoney(card.balance.cash_minor)}</div></div>}
             </div>
           </div>
+          {card.manual && <Notice kind="info">خدمة بدون هاتف (بالرقم السري أو بموافقة الإدارة): المكافأة والإضافة فقط، بدون بيع أو سحب.</Notice>}
           {card.card_serial && <Notice kind="warn">كارت مطبوع رقم <b className="ltr">{String(card.card_serial).padStart(5, '0')}</b>. تأكد أن حامله هو <b>{card.name}</b>.</Notice>}
           {card.cooldown.active ? (
             <Notice kind="warn">حصل على مكافأة مؤخراً. متاح مرة أخرى الساعة <b>{fmtTime(card.cooldown.next_eligible_at!)}</b></Notice>
@@ -121,8 +127,8 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
               <button className="btn ghost block" disabled={busy} onClick={() => doReward('NONE')}><CircleSlash {...ic} />تسجيل زيارة بدون مكافأة</button>
             </>
           )}
-          <button className="btn secondary block" disabled={busy} onClick={() => setSelling(true)}><ShoppingCart {...ic} />بيع من الاستراحة</button>
-          {!card.offline && !companion && <button className="btn block" disabled={busy} onClick={() => setCashing(true)}><Banknote {...ic} />سحب مال</button>}
+          {!card.manual && <button className="btn secondary block" disabled={busy} onClick={() => setSelling(true)}><ShoppingCart {...ic} />بيع من الاستراحة</button>}
+          {!card.offline && !companion && !card.manual && <button className="btn block" disabled={busy} onClick={() => setCashing(true)}><Banknote {...ic} />سحب مال</button>}
           {!card.offline && <button className="btn ghost block" disabled={busy} onClick={() => setGranting(true)}><HandCoins {...ic} />إضافة رصيد يدوياً (بموافقة الإدارة)</button>}
           <button className="btn ghost block" disabled={busy} onClick={() => { setCard(null); setError(undefined); }}><X {...ic} />إنهاء</button>
         </div>

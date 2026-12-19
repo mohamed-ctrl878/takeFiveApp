@@ -142,6 +142,36 @@ test('driver\'s meal is used up, live', async () => {
   await expect.poll(async () => (await driver.locator('.card', { hasText: 'وجبتك' }).allInnerTexts()).join(' ').includes(s.food.kindName), { timeout: 15_000 }).toBe(false);
 });
 
+test('driver sets a cashier PIN; the gate serves them without phone: phone number, photo, PIN', async () => {
+  const card = driver.getByTestId('cashier-pin');
+  await card.getByRole('button', { name: /وضع رقم|تغيير/ }).click();
+  const dlg = driver.getByRole('dialog', { name: 'الرقم السري للكاشير' });
+  if (await dlg.getByLabel('الرقم الحالي').isVisible()) await dlg.getByLabel('الرقم الحالي').fill('4826'); // a rerun on the same driver
+  await dlg.getByLabel('الرقم الجديد', { exact: true }).fill('4826');
+  await dlg.getByLabel('أعد كتابة الرقم الجديد').fill('4826');
+  await dlg.getByRole('button', { name: 'حفظ' }).click();
+  await expect(card).toContainText('اكتبه بنفسك عند الكاشير');
+
+  await btn(gate, 'سائق بدون هاتف أو كارت').click();
+  await gate.getByLabel('رقم هاتف السائق').fill(s.driver.phone);
+  await btn(gate, 'بحث').click();
+  await expect(gate.getByTestId('no-phone-person')).toContainText(s.driver.name);
+  await gate.getByLabel('الرقم السري (يكتبه السائق بنفسه)').fill('4826');
+  await btn(gate, 'تأكيد').click();
+  await expect(gate.getByText('خدمة بدون هاتف (بالرقم السري')).toBeVisible();
+  await expect(gate.getByText(s.driver.name).first()).toBeVisible();
+  await expect(btn(gate, 'بيع من الاستراحة')).toHaveCount(0); // only giving without the phone
+  await btn(gate, 'إنهاء').click();
+  const mine = await call<any[]>(s.token, 'GET', '/v1/admin/identify-requests?method=pin');
+  expect(mine.some((r) => r.driver_name === s.driver.name)).toBe(true);
+});
+
+test('admin sees the service without phone in its list', async () => {
+  await admin.goto(`${URLS.admin}/identify-requests`);
+  await admin.getByLabel('الحالة').selectOption('all');
+  await expect(admin.locator('tr', { hasText: s.driver.name }).first()).toContainText('بالرقم السري');
+});
+
 test('admin: the arrival shows in the flow analysis for this driver (100% alone)', async () => {
   await admin.goto(URLS.admin + '/analytics?period=today');
   await admin.getByLabel('السائقون (واحد أو مجموعة)').fill(s.driver.name);
@@ -242,7 +272,7 @@ test('admin turns InstaPay off; the driver\'s withdrawal form stops offering it;
 
 const ADMIN_PAGES = ['', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
   'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
-  'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits'];
+  'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits', 'identify-requests'];
 
 test('admin: every screen on desktop and phone is clean and has no serious accessibility problem', async () => {
   test.setTimeout(240_000); // about 20 pages, twice, with an accessibility scan each
