@@ -193,6 +193,55 @@ export function FoodRequests() {
   );
 }
 
+const IDENTIFY_STATUS: Record<string, string> = { pending: 'بانتظار الموافقة', active: 'مفتوح الآن', ended: 'انتهى', rejected: 'مرفوض', expired: 'انتهى بدون رد' };
+/** Drivers served without phone or card: requests (forgotten PIN) to approve, and every PIN identification for review. */
+export function IdentifyRequests() {
+  const [status, setStatus] = useState('pending');
+  const [method, setMethod] = useState('');
+  const qs = new URLSearchParams({ ...(status !== 'all' ? { status } : {}), ...(method ? { method } : {}) }).toString();
+  const list = useLoad(() => api.get(`/v1/admin/identify-requests${qs ? `?${qs}` : ''}`), [qs]);
+  useLive(api.live, ['identify_requests'], list.reload);
+  const approve = async (g: any) => { await api.post(`/v1/admin/identify-requests/${g.id}/approve`, {}); toast('تمت الموافقة. يكمل الكاشير الآن'); await list.reload(); };
+  const reject = async (g: any) => {
+    const reason = await askText(`رفض خدمة ${g.driver_name} بدون رمز`, { label: 'سبب الرفض', minLength: 2 });
+    if (!reason) return;
+    await api.post(`/v1/admin/identify-requests/${g.id}/reject`, { reason }); toast('تم رفض الطلب'); await list.reload();
+  };
+  return (
+    <div>
+      <PageHead title="خدمة بدون هاتف" sub="سائق أو مرافق جاء بدون هاتف وبدون كارت. بالرقم السري يُخدم مباشرة، وبدونه ينتظر الكاشير موافقتك هنا" />
+      <div className="toolbar">
+        <Field label="الحالة"><select value={status} onChange={(e) => setStatus(e.target.value)}>
+          {['pending', 'active', 'ended', 'rejected', 'expired', 'all'].map((s) => <option key={s} value={s}>{s === 'all' ? 'الكل' : IDENTIFY_STATUS[s]}</option>)}
+        </select></Field>
+        <Field label="الطريقة"><select value={method} onChange={(e) => setMethod(e.target.value)}>
+          <option value="">الكل</option><option value="pin">بالرقم السري</option><option value="approval">بموافقة الإدارة</option>
+        </select></Field>
+      </div>
+      <ErrorBox error={list.error} />
+      {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty /> : (
+        <div className="table-wrap"><table>
+          <thead><tr><th>الكاشير</th><th>السائق</th><th>الطريقة</th><th>السبب</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
+          <tbody>{list.data.map((g: any) => (
+            <tr key={g.id}>
+              <td><b>{g.cashier_name}</b></td>
+              <td><Link to={`/drivers/${g.driver_id}`}>{g.driver_name}</Link><div className="muted small ltr">{g.driver_phone}</div></td>
+              <td>{g.method === 'pin' ? 'بالرقم السري' : 'بموافقة الإدارة'}</td>
+              <td>{g.reason ?? '—'}</td>
+              <td><span className="chip">{IDENTIFY_STATUS[g.status] ?? g.status}</span>{g.decided_by_name && <div className="muted small">{g.decided_by_name}{g.reject_reason ? `: ${g.reject_reason}` : ''}</div>}</td>
+              <td>{fmtDateTime(g.created_at)}</td>
+              <td>{g.status === 'pending' && <div className="row" style={{ flexWrap: 'nowrap' }}>
+                <ActionButton className="btn small" confirm={`خدمة ${g.driver_name} بدون رمز؟`} confirmBody={`طلبها ${g.cashier_name}. السبب: ${g.reason}. يُفتح للكاشير 15 دقيقة.`} onClick={() => approve(g)}>موافقة</ActionButton>
+                <ActionButton className="btn small danger" onClick={() => reject(g)}>رفض</ActionButton>
+              </div>}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </div>
+  );
+}
+
 /** Doc 06 §7: offline events that failed server re-validation. */
 export function Flagged() {
   const [status, setStatus] = useState('open');

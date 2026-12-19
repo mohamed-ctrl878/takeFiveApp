@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ArrowRight, Clock, Hourglass, Minus, Plus, Send, UtensilsCrossed } from 'lucide-react';
+import { ArrowRight, Clock, Hourglass, Minus, Phone, Plus, Send, UtensilsCrossed } from 'lucide-react';
 import {
   ActionButton, Camera, Empty, ErrorBox, fmtDateTime, fmtNum, fmtTime, ic, MEMBER_TYPE_AR, Notice, playSound, ReasonPicker, useLive, useLoad, useOnline,
 } from '@tf/web-common';
@@ -7,6 +7,7 @@ import { foodAskExtra, foodRedeem, foodScan, newSaleId, type ExtraRequest, type 
 import { api } from '../lib/session';
 import { useReasons } from '../lib/reasons';
 import { ReceiptView } from './Receipt';
+import { NoPhone } from './NoPhone';
 
 interface KindPlan { kind: FoodKind; chosen: number; fromBalance: number; extra: number; extraLeft: number }
 
@@ -33,6 +34,7 @@ export function FoodCounter() {
   const [error, setError] = useState<unknown>();
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [asked, setAsked] = useState<ExtraRequest | null>(null);
+  const [noPhone, setNoPhone] = useState(false);
 
   const reset = () => { setScan(null); setCart({}); setSaleId(newSaleId()); setReason(''); setReceipt(null); setAsked(null); setError(undefined); };
   const change = (id: string, d: number) => { setCart((c) => ({ ...c, [id]: Math.min(20, Math.max(0, (c[id] ?? 0) + d)) })); setSaleId(newSaleId()); };
@@ -64,6 +66,8 @@ export function FoodCounter() {
     </div>
   );
 
+  if (!scan && noPhone) return <NoPhone onCancel={() => setNoPhone(false)} onToken={(t) => { setNoPhone(false); void onCode(t); }} />;
+
   if (!scan) return (
     <div className="stack">
       {!online && <Notice kind="warn">صرف الوجبات يحتاج اتصالاً بالإنترنت لمعرفة رصيد العميل.</Notice>}
@@ -75,6 +79,7 @@ export function FoodCounter() {
           <input className="grow ltr" value={manual} onChange={(e) => setManual(e.target.value)} placeholder="الصق نص الرمز" /><button className="btn" disabled={busy}>عرض</button>
         </form>
       </details>
+      <button className="btn secondary block" disabled={busy || !online} onClick={() => { setError(undefined); setNoPhone(true); }}><Phone {...ic} />عميل بدون هاتف أو كارت</button>
       <ExtraRequests />
     </div>
   );
@@ -99,6 +104,7 @@ export function FoodCounter() {
           ? <span className="badge s-active">صالحة حتى {fmtTime(scan.wallet.valid_until!)}</span>
           : <span className="badge s-suspended">لا توجد وجبة سارية</span>}
       </div>
+      {scan.manual && <Notice kind="info">خدمة بدون هاتف (بالرقم السري أو بموافقة الإدارة).</Notice>}
       {!visitValid && <Notice kind="warn">لم يُسجَّل له وصول تُصرف به وجبة الآن (أو انتهى وقتها). أي صرف له يحتاج موافقة الإدارة.</Notice>}
       <ErrorBox error={error} />
 

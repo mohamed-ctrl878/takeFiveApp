@@ -7,6 +7,7 @@ const CONTEXTS = [
   { key: 'reward_extra', title: 'زيادة على المكافأة عند البوابة', hint: 'يختار منها موظف الإكرامية عند إضافة نقاط أو مال فوق الجدول' },
   { key: 'food_extra', title: 'طعام زيادة عند المطبخ', hint: 'يختار منها كاشير الطعام والمشروبات عند صرف أكثر من الوجبة' },
   { key: 'grant', title: 'إضافة رصيد يدوياً', hint: 'يختار منها الكاشير عند طلب إضافة نقاط أو مال لسائق' },
+  { key: 'identify', title: 'خدمة سائق بدون هاتف', hint: 'يختار منها الكاشير عند طلب موافقتك لخدمة سائق بدون هاتف ولا رقم سري' },
 ] as const;
 type ContextKey = (typeof CONTEXTS)[number]['key'];
 
@@ -126,11 +127,19 @@ export function Limits() {
               <td><LimitInput disabled={!owner} value={s.grantNoApproval.points} label="نقاط الإضافة اليدوية بدون موافقة" onSave={(n) => setSettings({ grantNoApproval: { points: n } })} /></td></tr>
             <tr><td>إضافة رصيد يدوياً: مبلغ يُضاف مباشرة بدون موافقة (0 = كل طلب يحتاج موافقتك)</td>
               <td><LimitInput disabled={!owner} money value={s.grantNoApproval.cashMinor} label="مبلغ الإضافة اليدوية بدون موافقة" onSave={(n) => setSettings({ grantNoApproval: { cashMinor: n } })} /></td></tr>
+            <tr><td>خدمة سائق بدون هاتف بالرقم السري: مرات في اليوم لكل كاشير بدون موافقة</td>
+              <td><LimitInput disabled={!owner} value={s.manualIdentify.dailyCap} label="مرات الخدمة بدون هاتف اليومية" onSave={(n) => setSettings({ manualIdentify: { dailyCap: n } })} /></td></tr>
           </tbody>
         </table></div>
         <p className="muted small" style={{ margin: 0 }}>
           الزيادة عند البوابة والإضافة اليدوية المباشرة تُحسبان معاً من الحد اليومي لموظف الإكرامية. ما بعد الحد يُرسل إليك للموافقة.
         </p>
+        <label className="switch">
+          <input type="checkbox" role="switch" aria-label="خدمة السائق بدون هاتف" disabled={!owner} checked={s.manualIdentify.enabled}
+            onChange={(e) => void setSettings({ manualIdentify: { enabled: e.target.checked } })} />
+          <span className="knob" />
+          <span>خدمة السائق بدون هاتف أو كارت (برقم هاتفه ورقمه السري)</span>
+        </label>
       </div>
 
       <div className="card stack" data-testid="reason-lists">

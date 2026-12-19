@@ -4,7 +4,7 @@ import {
   ActionButton, askConfirm, askText, Badge, Empty, ErrorBox, Field, ic, PageHead, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, toast, toMinor, useLive, useLoad, uuidv7,
   errorText, fmtAsset, ApiError, compressImage, isCompanion, MEMBER_TYPE_AR, MEMBER_TYPES, type MemberType,
 } from '@tf/web-common';
-import { ArrowRight, Car, Check, Eye, Gift, IdCard, Image as ImageIcon, Scale, Smartphone, UserPlus, UtensilsCrossed, X } from 'lucide-react';
+import { ArrowRight, Car, Check, Eye, Gift, IdCard, Image as ImageIcon, KeyRound, Scale, Smartphone, UserPlus, UtensilsCrossed, X } from 'lucide-react';
 import { api, isOwner, latinNumber } from '../lib';
 import { MemberCard } from './Cards';
 
@@ -231,6 +231,21 @@ export function DriverDetail() {
           ))}
         </ul>
       </div>
+      {x.pin && <div className="card" data-testid="driver-pin">
+        <div className="card-head"><h2><KeyRound {...ic} />الرقم السري للخدمة بدون هاتف</h2></div>
+        <div className="row between">
+          <span>{!x.pin.has_pin ? 'لم يضع رقماً سرياً بعد' : x.pin.locked_until ? `مقفول حتى ${fmtDateTime(x.pin.locked_until)} بعد محاولات خاطئة` : `موجود منذ ${fmtDateTime(x.pin.pin_set_at)}`}</span>
+          {x.pin.has_pin && <ActionButton className="btn small danger" confirm={`مسح الرقم السري لـ ${x.name}؟`}
+            confirmBody="استخدمه إذا نسيه السائق أو قُفل. يضع رقماً جديداً من تطبيقه، ويصله إشعار بالمسح." done="تم مسح الرقم السري"
+            onClick={async () => { await api.post(`/v1/admin/drivers/${x.id}/pin-clear`); await d.reload(); }}>مسح الرقم السري</ActionButton>}
+          {!x.pin.has_pin && x.verification_status === 'approved' && <ActionButton className="btn small" onClick={async () => {
+            const pin = await askText(`رقم سري لـ ${x.name}`, { label: '4 أرقام يكتبها السائق بنفسه', type: 'password', minLength: 4, confirmText: 'حفظ',
+              body: 'لسائق بلا هاتف ذكي: يكتب رقمه أمامك. من له التطبيق يضعه بنفسه من «حسابي».' });
+            if (!pin) return;
+            await api.put(`/v1/admin/drivers/${x.id}/pin`, { pin }); toast('تم حفظ الرقم السري'); await d.reload();
+          }}>وضع رقم سري بحضوره</ActionButton>}
+        </div>
+      </div>}
       <div className="card">
         <div className="card-head"><h2><Car {...ic} />آخر الزيارات</h2></div>
         {!x.recent_visits.length ? <Empty /> : (

@@ -35,8 +35,13 @@ export interface DriverCard {
   extra_left?: { points: number; cash_minor: number };
   /** Set when a printed card was scanned, not the phone. */
   card_serial?: number | null;
+  /** Driver without phone or card, identified by their PIN or the administration's approval (online only). */
+  manual?: boolean;
   qr: string;
 }
+
+/** A manual identification token (driver without phone or card): the server decides it, so it is never used offline. */
+export const isManualToken = (qr: string) => qr.startsWith('TFMAN-');
 
 /** Error raised by local (offline) checks; `code` maps to Arabic text like API errors. */
 export class LocalError extends Error {
@@ -114,6 +119,7 @@ async function cardFromCache(qr: string, d: CachedDriver): Promise<DriverCard> {
 
 /** FR-5: scan → driver card. Online first; falls back to the local cache. The scan ends the QR. */
 export async function scan(qr: string): Promise<DriverCard> {
+  if (isManualToken(qr)) return { ...(await api.post('/v1/scanner/scan', { qr })), offline: false, qr };
   if (navigator.onLine) {
     try {
       const c = await api.post('/v1/scanner/scan', { qr });
@@ -158,8 +164,9 @@ export async function reward(card: DriverCard, outcome: RewardOutcome, trip: Tri
         client_event_id: clientEventId, qr: card.qr, outcome, ...picked, ...(evidenceKey ? { evidence_key: evidenceKey } : {}), ...(extra ? { extra } : {}),
       });
       return { granted: r.granted, queued: false, food: r.food, extra: r.extra };
-    } catch (e) { if (!isNetwork(e) || extra) throw e; }
+    } catch (e) { if (!isNetwork(e) || extra || card.manual) throw e; }
   }
+  if (card.manual) throw new ApiError('NETWORK', 0, { detail: 'الخدمة بدون هاتف تحتاج اتصالاً بالإنترنت' });
   const { payload, snapshot: s } = await verifyLocal(card.qr, 'REWARD');
   const d = (await db.drivers.get(payload.mid))!;
   const classId = isCompanion(d.member_type) ? d.vehicle_class_id : trip.vehicleId;
