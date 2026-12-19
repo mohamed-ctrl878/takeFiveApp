@@ -4,6 +4,7 @@ import { Car, CheckCircle2, IdCard, RefreshCw, ShoppingBag, UtensilsCrossed, X }
 import { ErrorBox, fmtAsset, fmtMoney, fmtNum, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, playSound, toast, useInterval, useLive, useLoad, useRealtime } from '@tf/web-common';
 import { PrintedCard } from './PrintedCard';
 import { CashierPin } from './CashierPin';
+import { GroupRank } from './GroupRank';
 import { api, currentQr, qrLeft, signText, type DeviceKey, type Me, type ShownQr } from '../lib';
 
 interface Order {
@@ -94,6 +95,7 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
         <p className="muted small center" style={{ margin: '.4rem 0 0' }}>لا ترسل صورة الرمز لأحد: من يحملها يستطيع استخدام نقاطك.</p>
         <ErrorBox error={qrError} />
       </div>
+      {!companion && <GroupRank />}
       <div className="card tight row">
         <span className="li-ic" style={{ width: 38, height: 38, borderRadius: 11, display: 'grid', placeItems: 'center', background: 'var(--navy-soft)', color: 'var(--navy)' }}>{companion ? <IdCard {...ic} /> : <Car {...ic} />}</span>
         <div className="grow"><b>{me.name}</b><div className="muted small">{companion ? MEMBER_TYPE_AR[me.member_type!] : <span className="ltr">{me.plate}</span>}</div></div>

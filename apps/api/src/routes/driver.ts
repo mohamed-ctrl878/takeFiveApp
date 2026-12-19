@@ -17,6 +17,7 @@ import { cancelCard, cardOf, linkOwnCard } from '../services/cards.js';
 import { config } from '../config.js';
 import { foodHistory, foodWallet } from '../services/food.js';
 import { pinState, setPin } from '../services/manual-id.js';
+import { myGroupRank } from '../services/reports.js';
 
 export const driverRouter = Router();
 const onboarding = requireAuth(['driver'], { allowPendingDriver: true });
@@ -116,6 +117,14 @@ driverRouter.get('/food', active, h(async (req, res) => {
 driverRouter.get('/food/history', active, h(async (req, res) => {
   const c = await pool.connect();
   try { res.json(await foodHistory(c, auth(req).userId)); } finally { c.release(); }
+}));
+
+/** This month's ranking by arrivals with passengers. Drivers only: companions are not ranked. */
+driverRouter.get('/rank', active, h(async (req, res) => {
+  const a = auth(req);
+  const t = await one(pool, `SELECT member_type FROM driver_profiles WHERE user_id = $1`, [a.userId]);
+  if (isCompanion(t?.member_type ?? 'driver')) throw new DomainError('FORBIDDEN', 'Companions are not ranked');
+  res.json(await myGroupRank(a.userId));
 }));
 
 /** The PIN the driver types at the cashier when they come without phone or card. Never returned, only whether it is set. */
