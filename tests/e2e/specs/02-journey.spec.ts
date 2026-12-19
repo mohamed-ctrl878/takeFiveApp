@@ -16,12 +16,14 @@ import { loadState, URLS, type RunState } from '../lib/env.js';
 test.describe.configure({ mode: 'serial' });
 
 let s: RunState;
+let REASON: string;
 /** A real 64×40 picture (a checkerboard), so the browser really decodes and shrinks it. */
 const LICENSE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAAAoCAIAAADBrGu+AAAAV0lEQVR42u3XMQ0AIAwEQJQwowl1yEEOEjBQpi4QLvnxh970aVmzhal9hLmtXwAAAAAAUoBXDj31AQAAAAByAEsMAAAA4B+wxAAAAAD+AUsMAAAA8CVgA9rA2NM4fVavAAAAAElFTkSuQmCC', 'base64');
 let admin: Page, driver: Page, gate: Page, kitchen: Page;
 
 test.beforeAll(async ({ browser }) => {
   s = loadState();
+  REASON = `سبب E2E ${s.seed.run}`;
   admin = await openApp(browser, 'admin', URLS.admin, DESKTOP);
   driver = await openApp(browser, 'driver', URLS.driver, PHONE);
 });
@@ -70,15 +72,48 @@ test('gate cashier pairs the device by camera and signs in', async ({ browser })
   await cashierSignIn(gate, s.gate);
 });
 
-test('gate scans the driver: arrival alone gives points and the meal', async () => {
+test('admin sets the extra points allowed without approval and adds a reason for the gate', async () => {
+  await admin.goto(URLS.admin + '/limits');
+  const limit = admin.getByLabel(`نقاط زيادة ${s.vehicle.name}`);
+  await expect(limit).toBeVisible();
+  if ((await limit.inputValue()) !== '10') { // the test vehicle is kept between runs: it may already be 10
+    await limit.fill('10');
+    const saved = admin.waitForResponse((r) => r.url().includes('/v1/admin/vehicle-classes/') && r.request().method() === 'PATCH');
+    await admin.getByTestId('limits-points').getByRole('row', { name: new RegExp(s.vehicle.name) }).getByRole('button', { name: 'حفظ' }).click();
+    expect((await saved).ok()).toBe(true);
+  }
+  const list = admin.getByTestId('reasons-reward_extra');
+  await list.getByRole('textbox').fill(REASON);
+  await list.getByRole('button', { name: 'إضافة' }).click();
+  await expect(list).toContainText(REASON);
+});
+
+test('gate scans the driver: arrival alone gives points and the meal; extra above the limit goes for approval', async () => {
   await showToCamera(gate, await driverQr(driver));
   await btn(gate, 'لا، السائق وحده').waitFor();
   await showToCamera(gate, null);
   await btn(gate, 'لا، السائق وحده').click();
   await btn(gate, new RegExp(s.vehicle.name)).click();
+  await btn(gate, 'إضافة زيادة على المكافأة').click();
+  await gate.getByLabel('نقاط زيادة').fill('15'); // 10 at once, 5 to the administration
+  await gate.getByLabel('سبب الزيادة').selectOption(REASON);
+  await expect(gate.getByTestId('reward-extra')).toContainText('يُرسل للإدارة للموافقة');
   await btn(gate, 'تأكيد', true).click();
   await expect(gate.getByText(/تم منح/).first()).toBeVisible();
+  await expect(gate.getByText(/للإدارة للموافقة/).first()).toBeVisible();
   await expect(gate.getByText(new RegExp(s.food.kindName)).first()).toBeVisible();
+});
+
+test('admin sees the extra above the limit with its reason and approves it', async () => {
+  await admin.goto(URLS.admin + '/grant-requests');
+  const row = admin.locator('tr', { hasText: REASON }).filter({ hasText: 'زيادة فوق الحد' });
+  await expect(row).toContainText(s.driver.name);
+  await row.getByRole('button', { name: 'موافقة' }).click();
+  await confirmModal(admin, 'تأكيد');
+  await expect(row.getByRole('button', { name: 'موافقة' })).toHaveCount(0);
+  // Leave the shared reason list as it was (the staging server keeps its data).
+  await admin.goto(URLS.admin + '/limits');
+  await admin.getByTestId('reasons-reward_extra').locator('li', { hasText: REASON }).getByRole('button', { name: 'إيقاف' }).click();
 });
 
 test('driver sees the meal at once, without reloading', async () => {
@@ -207,9 +242,10 @@ test('admin turns InstaPay off; the driver\'s withdrawal form stops offering it;
 
 const ADMIN_PAGES = ['', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
   'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
-  'staff-reports?tab=stock', 'staff-reports?tab=materials'];
+  'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits'];
 
 test('admin: every screen on desktop and phone is clean and has no serious accessibility problem', async () => {
+  test.setTimeout(240_000); // about 20 pages, twice, with an accessibility scan each
   const report: string[] = [];
   for (const vp of [DESKTOP, PHONE]) {
     await admin.setViewportSize(vp);

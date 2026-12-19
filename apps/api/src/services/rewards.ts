@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { assertScannerCaps, computeReward, DomainError, isCompanion, type RewardAmounts, type RewardOutcome } from '@tf/domain';
 import { one, type Db } from '../db.js';
 import { balances, lockDriverWallets, post } from '../ledger/ledger.js';
@@ -6,6 +7,8 @@ import { notifyUser, type RealtimeEvent } from './notify.js';
 import { allowanceFor, foodText, grantFood, type FoodGrant } from './food.js';
 import { tripRate } from './reward-table.js';
 import { getRest } from './settings.js';
+import { gateExtraLeft, requestGrant } from './grant-requests.js';
+import { assertReason } from './reasons.js';
 
 export interface GrantInput {
   driverId: string;
@@ -17,6 +20,12 @@ export interface GrantInput {
   /** The passengers' nationality: with the vehicle it decides the cash. */
   nationalityId?: string;
   override?: Partial<RewardAmounts>;
+  /**
+   * Online only: extra on top of the table, with a reason from the list. Up to the vehicle's (points) and the
+   * vehicle + nationality's (cash) limit, and what is left of the cashier's daily extra, it is given with the visit;
+   * the rest becomes a grant request for the administration.
+   */
+  extra?: { points?: number; cashMinor?: number; reason?: string };
   occurredAt: Date;
   clientEventId: string;
   source: 'online' | 'offline' | 'admin';
@@ -32,6 +41,8 @@ export interface GrantResult {
   visit_id: string;
   txn_id: string | null;
   granted: { points: number; cash_minor: number };
+  /** The extra: what was given with the visit (inside `granted`), and what waits for the administration. */
+  extra?: { given: { points: number; cash_minor: number }; requested: { id: string; asset: 'POINTS' | 'EGP'; amount: number }[] };
   /** Food units this visit added to the food wallet. */
   food: FoodGrant[];
   driver_balance: { points: number; cash_minor: number };
@@ -40,10 +51,14 @@ export interface GrantResult {
 }
 
 async function existingVisit(c: Db, clientEventId: string): Promise<GrantResult | undefined> {
-  const v = await one(c, `SELECT id, txn_id, points, cash_minor, driver_id, food FROM visits WHERE client_event_id = $1`, [clientEventId]);
+  const v = await one(c, `SELECT id, txn_id, points, cash_minor, driver_id, food, extra_points, extra_cash_minor FROM visits WHERE client_event_id = $1`, [clientEventId]);
   if (!v) return undefined;
+  const requested = await c.query(`SELECT id, asset, amount FROM grant_requests WHERE visit_id = $1 ORDER BY asset`, [v.id]);
+  const hasExtra = v.extra_points > 0 || Number(v.extra_cash_minor) > 0 || requested.rows.length > 0;
   return {
     visit_id: v.id, txn_id: v.txn_id, granted: { points: v.points, cash_minor: v.cash_minor }, food: v.food ?? [],
+    ...(hasExtra ? { extra: { given: { points: v.extra_points, cash_minor: Number(v.extra_cash_minor) },
+      requested: requested.rows.map((r) => ({ id: r.id, asset: r.asset, amount: Number(r.amount) })) } } : {}),
     driver_balance: await balances(c, v.driver_id), replayed: true, realtime: [],
   };
 }
@@ -69,13 +84,14 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
   const classId: string | null = companion ? prof.vehicle_class_id : input.vehicleClassId ?? null;
   if (!classId && input.outcome !== 'NONE') throw new DomainError('VALIDATION_FAILED', 'Choose the vehicle', { field: 'vehicle_class_id' });
   const vc = classId && await one(c,
-    `SELECT id, reward_points, reward_cash_minor, active FROM vehicle_classes WHERE id = $1 AND member_type = $2`, [classId, prof.member_type]);
+    `SELECT id, reward_points, reward_cash_minor, extra_points_max, active FROM vehicle_classes WHERE id = $1 AND member_type = $2`, [classId, prof.member_type]);
   if (classId && !vc) throw new DomainError('VALIDATION_FAILED', 'Unknown vehicle', { field: 'vehicle_class_id' });
 
   let cash = 0;
+  let extraCashMax = 0;
   if (withCash) {
     const rate = input.nationalityId ? await tripRate(c, vc.id, input.nationalityId) : undefined;
-    if (rate && (rate.active || input.skipChecks)) cash = rate.cash_minor;
+    if (rate && (rate.active || input.skipChecks)) { cash = rate.cash_minor; extraCashMax = Number(rate.extra_cash_max_minor); }
     // Recorded offline before nationalities existed: only an admin can approve it, at the vehicle's old amount.
     else if (!input.nationalityId && input.skipChecks && vc.reward_cash_minor > 0) cash = vc.reward_cash_minor;
     else throw new DomainError('RATE_NOT_SET', 'No cash amount is set for this vehicle and nationality', { field: 'nationality_id' });
@@ -91,6 +107,20 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     { id: vc.id, rewardPoints: vc.reward_points, rewardCashMinor: cash, active: vc.active || !!input.skipChecks },
     { override: input.override, overrideMaxPct: settings.rewardOverrideMaxPct },
   );
+  // Extra on top of the table (online, with a reason from the list).
+  const askPoints = input.extra?.points ?? 0, askCash = input.extra?.cashMinor ?? 0;
+  let extraReason: string | null = null;
+  const given = { points: 0, cashMinor: 0 };
+  if (askPoints > 0 || askCash > 0) {
+    if (input.source !== 'online' || !vc || input.outcome === 'NONE') throw new DomainError('VALIDATION_FAILED', 'Extra comes only with an online reward', { field: 'extra' });
+    if (askCash > 0 && !withCash) throw new DomainError('VALIDATION_FAILED', 'Extra cash only for a trip with passengers', { field: 'extra' });
+    extraReason = await assertReason(c, 'reward_extra', input.extra?.reason);
+    const left = await gateExtraLeft(c, input.scannerId);
+    given.points = Math.min(askPoints, vc.extra_points_max, left.points);
+    given.cashMinor = Math.min(askCash, extraCashMax, left.cash_minor);
+    amounts.points += given.points;
+    amounts.cashMinor += given.cashMinor;
+  }
   const rewarding = amounts.points > 0 || amounts.cashMinor > 0;
   // Food comes with any rewarded arrival (not with a visit recorded without a reward).
   const food = vc && input.outcome !== 'NONE' ? await allowanceFor(c, vc.id) : [];
@@ -134,11 +164,11 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
 
   const visit = await one(c,
     `INSERT INTO visits (driver_id, scanner_id, device_id, vehicle_class_id, outcome, has_passengers, points, cash_minor,
-       rules_version, source, occurred_at, client_event_id, evidence_key, nationality_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+       rules_version, source, occurred_at, client_event_id, evidence_key, nationality_id, extra_points, extra_cash_minor, extra_reason)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
     [input.driverId, input.scannerId, input.deviceId, vc?.id ?? null, input.outcome, withCash,
      amounts.points, amounts.cashMinor, input.rulesVersion ?? null, input.source, input.occurredAt, input.clientEventId,
-     input.evidenceKey ?? null, nationalityId]);
+     input.evidenceKey ?? null, nationalityId, given.points, given.cashMinor, extraReason]);
 
   let txnId: string | null = null;
   if (rewarding) {
@@ -155,6 +185,16 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     txnId = r.txnId;
     await c.query(`UPDATE visits SET txn_id = $2 WHERE id = $1`, [visit.id, txnId]);
   }
+  // The part of the extra above the limits waits for the administration, linked to this visit.
+  const requested: { id: string; asset: 'POINTS' | 'EGP'; amount: number }[] = [];
+  for (const [asset, amount] of [['POINTS', askPoints - given.points], ['EGP', askCash - given.cashMinor]] as const) {
+    if (amount <= 0) continue;
+    const g = await requestGrant(c, {
+      clientKey: randomUUID(), driverId: input.driverId, scannerId: input.scannerId, deviceId: input.deviceId,
+      asset, amount, reason: extraReason!, actor: input.actor, visitId: visit.id,
+    });
+    requested.push({ id: g.request.id, asset, amount });
+  }
   if (food.length) await grantFood(c, { driverId: input.driverId, visitId: visit.id, occurredAt: input.occurredAt, grants: food, actor: input.actor, deviceId: input.deviceId });
   if (rewarding || food.length) {
     const parts = [
@@ -166,12 +206,14 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
   }
   await audit(c, input.actor, 'visit.record', 'visit', visit.id, {
     driver_id: input.driverId, outcome: input.outcome, points: amounts.points, cash_minor: amounts.cashMinor, source: input.source,
+    ...(extraReason ? { extra: { asked: { points: askPoints, cash_minor: askCash }, given: { points: given.points, cash_minor: given.cashMinor }, reason: extraReason } } : {}),
     ...(food.length ? { food: food.map((f) => ({ kind: f.name_ar, qty: f.qty })) } : {}),
     skip_checks: input.skipChecks ?? false,
   });
   const bal = await balances(c, input.driverId);
   return {
     visit_id: visit.id, txn_id: txnId, granted: { points: amounts.points, cash_minor: amounts.cashMinor }, food,
+    ...(extraReason ? { extra: { given: { points: given.points, cash_minor: given.cashMinor }, requested } } : {}),
     driver_balance: bal, replayed: false,
     realtime: rewarding ? [{ userId: input.driverId, event: 'wallet.updated', data: { balance: bal, reason: 'reward' } }] : [],
   };

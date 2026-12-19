@@ -1,15 +1,27 @@
 import { useState, type ReactNode } from 'react';
-import { ArrowRight, Car, CheckCircle2, User, Users } from 'lucide-react';
-import { fmtMoney, fmtPoints, ic, Notice } from '@tf/web-common';
+import { ArrowRight, Car, CheckCircle2, PlusCircle, User, Users } from 'lucide-react';
+import { Field, fmtMoney, fmtPoints, ic, latinNumber, Notice, ReasonPicker, toMinor } from '@tf/web-common';
 import type { RewardOptions, Trip } from '../lib/actions';
+import { useReasons } from '../lib/reasons';
+
+/** Whole points, or pounds with up to 2 decimals → piastres; 0 when not a valid number. */
+const pointsOf = (s: string) => (/^\d+$/.test(latinNumber(s)) ? Number(latinNumber(s)) : 0);
+const minorOf = (s: string) => (/^\d+(\.\d{1,2})?$/.test(latinNumber(s)) ? toMinor(latinNumber(s)) : 0);
 
 const grid = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '.6rem' } as const;
 const tile = { flexDirection: 'column', height: 'auto', padding: '.9rem .5rem', whiteSpace: 'normal' } as const;
 
 /** Driver reward: passengers or not → vehicle → (nationality) → confirm. Every amount comes from the admin's tables. */
-export function TripReward({ options, busy, photo, onGive }: {
+export function TripReward({ options, busy, photo, onGive, extraLeft }: {
   options: RewardOptions; busy: boolean; photo: ReactNode; onGive: (outcome: 'POINTS' | 'POINTS_AND_CASH', trip: Trip) => void;
+  /** Online only: what this cashier may still give today above the table without approval. Absent = no extra (offline). */
+  extraLeft?: { points: number; cash_minor: number };
 }) {
+  const [extraOpen, setExtraOpen] = useState(false);
+  const [extraPoints, setExtraPoints] = useState('');
+  const [extraCash, setExtraCash] = useState('');
+  const [reason, setReason] = useState('');
+  const reasons = useReasons('reward_extra');
   const [people, setPeople] = useState<boolean | null>(null);
   const [vehicleId, setVehicleId] = useState('');
   const [nationalityId, setNationalityId] = useState('');
@@ -17,7 +29,13 @@ export function TripReward({ options, busy, photo, onGive }: {
   const rates = options.rates.filter((r) => r.vehicle_class_id === vehicleId);
   const rate = people ? rates.find((r) => r.nationality_id === nationalityId) : undefined;
   const nationality = rate && options.nationalities.find((n) => n.id === nationalityId);
-  const choose = (p: boolean | null) => { setPeople(p); setVehicleId(''); setNationalityId(''); };
+  const choose = (p: boolean | null) => { setPeople(p); setVehicleId(''); setNationalityId(''); setExtraPoints(''); setExtraCash(''); setExtraOpen(false); };
+  // The extra and how it splits: within the vehicle's / trip's limit and the cashier's day now, the rest to the administration.
+  const askP = extraOpen ? pointsOf(extraPoints) : 0, askC = extraOpen && people ? minorOf(extraCash) : 0;
+  const nowP = Math.min(askP, vehicle?.extra_points_max ?? 0, extraLeft?.points ?? 0);
+  const nowC = Math.min(askC, rate?.extra_cash_max_minor ?? 0, extraLeft?.cash_minor ?? 0);
+  const laterP = askP - nowP, laterC = askC - nowC;
+  const hasExtra = askP + askC > 0;
 
   if (!options.vehicles.length) return <Notice kind="warn">لم تضف الإدارة أي مركبات بعد.</Notice>;
   if (people === null) {
@@ -68,11 +86,36 @@ export function TripReward({ options, busy, photo, onGive }: {
         <>
           <Notice kind="ok">
             {vehicle.name_ar}{nationality ? ` · ${nationality.name_ar}` : ''}<br />
-            <b>يحصل السائق على {fmtPoints(vehicle.reward_points)}{rate ? ` + ${fmtMoney(rate.cash_minor)}` : ''}</b>
+            <b>يحصل السائق على {fmtPoints(vehicle.reward_points + nowP)}{rate ? ` + ${fmtMoney(rate.cash_minor + nowC)}` : ''}</b>
+            {(nowP > 0 || nowC > 0) && <div className="small">منها زيادة: {[nowP ? fmtPoints(nowP) : '', nowC ? fmtMoney(nowC) : ''].filter(Boolean).join(' + ')}</div>}
           </Notice>
+          {extraLeft && (!extraOpen ? (
+            <button type="button" className="btn ghost block" disabled={busy} onClick={() => setExtraOpen(true)}><PlusCircle {...ic} />إضافة زيادة على المكافأة</button>
+          ) : (
+            <div className="card stack" style={{ gap: 8 }} data-testid="reward-extra">
+              <b className="row"><PlusCircle {...ic} />زيادة على المكافأة</b>
+              <Field label="نقاط زيادة" hint={`بدون موافقة حتى ${fmtPoints(vehicle.extra_points_max ?? 0)} · باقي لك اليوم ${fmtPoints(extraLeft.points)}`}>
+                <input inputMode="numeric" value={extraPoints} onChange={(e) => setExtraPoints(e.target.value)} />
+              </Field>
+              {people && rate && (
+                <Field label="مبلغ زيادة (ج.م)" hint={`بدون موافقة حتى ${fmtMoney(rate.extra_cash_max_minor ?? 0)} · باقي لك اليوم ${fmtMoney(extraLeft.cash_minor)}`}>
+                  <input inputMode="decimal" value={extraCash} onChange={(e) => setExtraCash(e.target.value)} />
+                </Field>
+              )}
+              {hasExtra && <ReasonPicker choices={reasons} onChange={setReason} label="سبب الزيادة" />}
+              {(laterP > 0 || laterC > 0) && (
+                <Notice kind="warn">
+                  يُرسل للإدارة للموافقة: <b>{[laterP ? fmtPoints(laterP) : '', laterC ? fmtMoney(laterC) : ''].filter(Boolean).join(' + ')}</b>. يصل للسائق بعد موافقتها.
+                </Notice>
+              )}
+              <button type="button" className="btn small ghost" disabled={busy} onClick={() => { setExtraOpen(false); setExtraPoints(''); setExtraCash(''); }}>إلغاء الزيادة</button>
+            </div>
+          ))}
           {people && photo}
-          <button className="btn huge brand" disabled={busy}
-            onClick={() => onGive(people ? 'POINTS_AND_CASH' : 'POINTS', { vehicleId, ...(people ? { nationalityId } : {}) })}>
+          <button className="btn huge brand" disabled={busy || (hasExtra && !reason)}
+            onClick={() => onGive(people ? 'POINTS_AND_CASH' : 'POINTS', {
+              vehicleId, ...(people ? { nationalityId } : {}), ...(hasExtra ? { extra: { points: askP, cash_minor: askC, reason } } : {}),
+            })}>
             <CheckCircle2 {...ic} />{busy ? 'جارٍ التسجيل…' : 'تأكيد'}
           </button>
         </>

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { COMPANION_TYPES, isCompanion, MEMBER_TYPES, DomainError, mergeSettings } from '@tf/domain';
+import { COMPANION_TYPES, isCompanion, MEMBER_TYPES, DomainError, mergeSettings, REASON_CONTEXTS } from '@tf/domain';
 import { many, one, pool, tx, type Db } from '../db.js';
 import { h } from '../http/async.js';
 import { actorOf, idempotencyKey, uuidParam } from '../http/ctx.js';
@@ -151,18 +151,20 @@ const vcSchema = z.object({
   name_ar: z.string().trim().min(1).max(60),
   name_en: z.string().trim().max(60).optional(),
   reward_points: z.number().int().min(0).max(1_000_000),
+  /** Extra points a gate cashier may add on a visit without approval. */
+  extra_points_max: z.number().int().min(0).max(1_000_000).optional(),
   active: z.boolean().default(true),
 });
 adminRouter.get('/vehicle-classes', h(async (_req, res) => {
-  res.json(await many(pool, `SELECT id, code, name_ar, name_en, reward_points, active, member_type FROM vehicle_classes ORDER BY member_type = 'driver' DESC, code`));
+  res.json(await many(pool, `SELECT id, code, name_ar, name_en, reward_points, extra_points_max, active, member_type FROM vehicle_classes ORDER BY member_type = 'driver' DESC, code`));
 }));
 adminRouter.post('/vehicle-classes', h(async (req, res) => {
   const b = vcSchema.parse(req.body);
   const row = await tx(async (c) => {
     const r = await one(c,
-      `INSERT INTO vehicle_classes (code, name_ar, name_en, reward_points, active)
-       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [b.code, b.name_ar, b.name_en ?? null, b.reward_points, b.active]);
+      `INSERT INTO vehicle_classes (code, name_ar, name_en, reward_points, active, extra_points_max)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [b.code, b.name_ar, b.name_en ?? null, b.reward_points, b.active, b.extra_points_max ?? 0]);
     await snapshotRules(c, auth(req).userId);
     await audit(c, actorOf(req), 'vehicle_class.create', 'vehicle_class', r.id, b);
     return r;
@@ -176,14 +178,14 @@ adminRouter.patch('/vehicle-classes/:id', h(async (req, res) => {
     const before = await one(c, `SELECT * FROM vehicle_classes WHERE id = $1 FOR UPDATE`, [id]);
     if (!before) throw new DomainError('NOT_FOUND');
     // Companion rows are fixed: only their points can change, and they never carry cash.
-    if (before.member_type !== 'driver' && Object.keys(b).some((k) => k !== 'reward_points')) {
+    if (before.member_type !== 'driver' && Object.keys(b).some((k) => k !== 'reward_points' && k !== 'extra_points_max')) {
       throw new DomainError('VALIDATION_FAILED', 'Only the points of a companion type can be changed');
     }
     const r = await one(c,
       `UPDATE vehicle_classes SET code = COALESCE($2, code), name_ar = COALESCE($3, name_ar), name_en = COALESCE($4, name_en),
-         reward_points = COALESCE($5, reward_points), active = COALESCE($6, active)
+         reward_points = COALESCE($5, reward_points), active = COALESCE($6, active), extra_points_max = COALESCE($7, extra_points_max)
        WHERE id = $1 RETURNING *`,
-      [id, b.code ?? null, b.name_ar ?? null, b.name_en ?? null, b.reward_points ?? null, b.active ?? null]);
+      [id, b.code ?? null, b.name_ar ?? null, b.name_en ?? null, b.reward_points ?? null, b.active ?? null, b.extra_points_max ?? null]);
     await snapshotRules(c, auth(req).userId);
     await audit(c, actorOf(req), 'vehicle_class.update', 'vehicle_class', id, { before, after: r });
     return r;
@@ -220,7 +222,7 @@ adminRouter.patch('/nationalities/:id', h(async (req, res) => {
 const cashMinor = z.number().int().positive().max(100_000_000);
 adminRouter.get('/vehicle-rates', h(async (_req, res) => {
   res.json(await many(pool,
-    `SELECT r.id, r.vehicle_class_id, r.nationality_id, r.cash_minor, r.active, vc.name_ar AS vehicle, vc.active AS vehicle_active,
+    `SELECT r.id, r.vehicle_class_id, r.nationality_id, r.cash_minor, r.extra_cash_max_minor, r.active, vc.name_ar AS vehicle, vc.active AS vehicle_active,
        vc.reward_points, n.name_ar AS nationality, n.active AS nationality_active
      FROM vehicle_nationality_rates r JOIN vehicle_classes vc ON vc.id = r.vehicle_class_id JOIN nationalities n ON n.id = r.nationality_id
      ORDER BY vc.name_ar, n.name_ar`));
@@ -241,14 +243,19 @@ adminRouter.post('/vehicle-rates', h(async (req, res) => {
 }));
 /** The pair itself is fixed; only its amount and whether it is offered can change. */
 adminRouter.patch('/vehicle-rates/:id', h(async (req, res) => {
-  const b = z.object({ cash_minor: cashMinor.optional(), active: z.boolean().optional() }).strict().parse(req.body);
+  const b = z.object({
+    cash_minor: cashMinor.optional(), active: z.boolean().optional(),
+    /** Extra cash a gate cashier may add on this trip without approval. */
+    extra_cash_max_minor: z.number().int().min(0).max(100_000_000).optional(),
+  }).strict().parse(req.body);
   const id = uuidParam(req);
   res.json(await tx(async (c) => {
-    const before = await one(c, `SELECT id, cash_minor, active FROM vehicle_nationality_rates WHERE id = $1 FOR UPDATE`, [id]);
+    const before = await one(c, `SELECT id, cash_minor, extra_cash_max_minor, active FROM vehicle_nationality_rates WHERE id = $1 FOR UPDATE`, [id]);
     if (!before) throw new DomainError('NOT_FOUND');
     const r = await one(c,
-      `UPDATE vehicle_nationality_rates SET cash_minor = COALESCE($2, cash_minor), active = COALESCE($3, active) WHERE id = $1 RETURNING id, cash_minor, active`,
-      [id, b.cash_minor ?? null, b.active ?? null]);
+      `UPDATE vehicle_nationality_rates SET cash_minor = COALESCE($2, cash_minor), active = COALESCE($3, active),
+         extra_cash_max_minor = COALESCE($4, extra_cash_max_minor) WHERE id = $1 RETURNING id, cash_minor, extra_cash_max_minor, active`,
+      [id, b.cash_minor ?? null, b.active ?? null, b.extra_cash_max_minor ?? null]);
     await snapshotRules(c, auth(req).userId);
     await audit(c, actorOf(req), 'vehicle_rate.update', 'vehicle_rate', id, { before, after: r });
     return r;
@@ -764,6 +771,35 @@ adminRouter.post('/adjustments', ownerOnly, h(async (req, res) => {
   res.status(out.replayed ? 200 : 201).json(out);
 }));
 
+// ───────── Reasons the cashiers pick from (one list per place) ─────────
+const reasonLabel = z.string().trim().min(2).max(120);
+adminRouter.get('/reasons', h(async (_req, res) => {
+  res.json(await many(pool, `SELECT id, context, label_ar, sort, active FROM reason_options ORDER BY context, sort, label_ar`));
+}));
+adminRouter.post('/reasons', h(async (req, res) => {
+  const b = z.object({ context: z.enum(REASON_CONTEXTS), label_ar: reasonLabel, sort: z.number().int().min(0).max(1000).optional() }).parse(req.body);
+  res.status(201).json(await tx(async (c) => {
+    const sort = b.sort ?? (await one(c, `SELECT COALESCE(max(sort), 0) + 1 AS n FROM reason_options WHERE context = $1`, [b.context])).n;
+    const r = await one(c, `INSERT INTO reason_options (context, label_ar, sort) VALUES ($1,$2,$3) RETURNING id, context, label_ar, sort, active`, [b.context, b.label_ar, sort]);
+    await audit(c, actorOf(req), 'reason.create', 'reason_option', r.id, r);
+    return r;
+  }));
+}));
+/** Rename, reorder or stop a reason. Old requests keep their own text. */
+adminRouter.patch('/reasons/:id', h(async (req, res) => {
+  const b = z.object({ label_ar: reasonLabel.optional(), sort: z.number().int().min(0).max(1000).optional(), active: z.boolean().optional() }).strict().parse(req.body);
+  const id = uuidParam(req);
+  res.json(await tx(async (c) => {
+    const before = await one(c, `SELECT id, context, label_ar, sort, active FROM reason_options WHERE id = $1 FOR UPDATE`, [id]);
+    if (!before) throw new DomainError('NOT_FOUND');
+    const r = await one(c,
+      `UPDATE reason_options SET label_ar = COALESCE($2, label_ar), sort = COALESCE($3, sort), active = COALESCE($4, active)
+       WHERE id = $1 RETURNING id, context, label_ar, sort, active`, [id, b.label_ar ?? null, b.sort ?? null, b.active ?? null]);
+    await audit(c, actorOf(req), 'reason.update', 'reason_option', id, { before, after: r });
+    return r;
+  }));
+}));
+
 // ───────── Settings ─────────
 const settingsSchema = z.object({
   cooldownMinutes: z.number().int().min(0).max(7 * 24 * 60),
@@ -781,6 +817,9 @@ const settingsSchema = z.object({
   kitchenDailyExtraCap: z.number().int().min(0).max(10_000),
   pointsSpendingEnabled: z.boolean(),
   withdrawalMethods: z.object({ cash: z.boolean(), instapay: z.boolean(), wallet: z.boolean(), bank: z.boolean() }).partial(),
+  reasonOther: z.object({ food_extra: z.boolean(), reward_extra: z.boolean(), grant: z.boolean() }).partial(),
+  gateDailyExtraCap: z.object({ points: z.number().int().min(0).max(10_000_000), cashMinor: z.number().int().min(0).max(100_000_000) }).partial(),
+  grantNoApproval: z.object({ points: z.number().int().min(0).max(10_000_000), cashMinor: z.number().int().min(0).max(100_000_000) }).partial(),
   offline: z.object({
     maxOfflineHours: z.number().int().min(1).max(168),
     maxGrantsPerDevice: z.number().int().min(0),
@@ -800,6 +839,9 @@ adminRouter.patch('/settings', ownerOnly, h(async (req, res) => {
       ...before.settings, ...(b.settings ?? {}),
       offline: { ...before.settings.offline, ...(b.settings?.offline ?? {}) },
       withdrawalMethods: { ...before.settings.withdrawalMethods, ...(b.settings?.withdrawalMethods ?? {}) },
+      reasonOther: { ...before.settings.reasonOther, ...(b.settings?.reasonOther ?? {}) },
+      gateDailyExtraCap: { ...before.settings.gateDailyExtraCap, ...(b.settings?.gateDailyExtraCap ?? {}) },
+      grantNoApproval: { ...before.settings.grantNoApproval, ...(b.settings?.grantNoApproval ?? {}) },
     });
     await c.query(`UPDATE rest_settings SET settings = $1, name = COALESCE($2, name), updated_at = now() WHERE id = 1`,
       [JSON.stringify(merged), b.name ?? null]);

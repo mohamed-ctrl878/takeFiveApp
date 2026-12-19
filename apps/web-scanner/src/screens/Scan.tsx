@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Banknote, Car, CircleSlash, CloudOff, HandCoins, IdCard, ShoppingCart, User, X } from 'lucide-react';
-import { ApiError, Camera, compressImage, ErrorBox, errorText, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
+import { ApiError, Camera, compressImage, ErrorBox, errorText, fmtAsset, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
 import { reward, scan, type DriverCard, type Trip } from '../lib/actions';
 import { getSnapshot } from '../lib/db';
 import { api } from '../lib/session';
@@ -53,7 +53,9 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
       const r = await reward(card, outcome, trip, evidenceKey);
       const what = outcome === 'NONE' ? 'تم تسجيل الزيارة بدون مكافأة'
         : `تم منح ${fmtPoints(r.granted.points)}${r.granted.cash_minor ? ` + ${fmtMoney(r.granted.cash_minor)}` : ''}${r.food?.length ? ` + وجبة: ${r.food.map((f) => `${f.name_ar} ${f.qty}`).join('، ')}` : ''}`;
-      setResult({ kind: r.queued ? 'queued' : 'ok', text: r.queued ? `${what} (محفوظة، ستُرفع عند عودة الإنترنت)` : what });
+      const waiting = (r.extra?.requested ?? []).map((q) => fmtAsset(q.amount, q.asset));
+      const text = waiting.length ? `${what}. وأُرسلت زيادة ${waiting.join(' + ')} للإدارة للموافقة` : what;
+      setResult({ kind: r.queued ? 'queued' : 'ok', text: r.queued ? `${text} (محفوظة، ستُرفع عند عودة الإنترنت)` : text });
       setCard(null); setPhoto(null);
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
@@ -109,7 +111,7 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
           ) : (
             <>
               {card.options ? (
-                <TripReward options={card.options} busy={busy} onGive={doReward} photo={needPhoto && (
+                <TripReward options={card.options} busy={busy} onGive={doReward} extraLeft={card.offline ? undefined : card.extra_left} photo={needPhoto && (
                   <label className="field"><span className="field-label">صورة لوحة المركبة (مطلوبة للنقدي)</span>
                     <input type="file" accept="image/*" capture="environment" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} /></label>
                 )} />

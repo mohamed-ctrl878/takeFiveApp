@@ -12,7 +12,7 @@ import { config } from '../config.js';
 export interface Change { t: string; op?: string | null; id?: string | null; u?: string | null; s?: string | null; st?: string | null; r?: string | null }
 export interface LiveSend { room: string; topic: string; id?: string; op?: 'new' }
 
-const CONFIG = new Set(['catalog_items', 'vehicle_classes', 'nationalities', 'vehicle_nationality_rates', 'rest_settings', 'food_kinds', 'vehicle_food_allowances', 'stock_materials']);
+const CONFIG = new Set(['catalog_items', 'vehicle_classes', 'nationalities', 'vehicle_nationality_rates', 'rest_settings', 'food_kinds', 'vehicle_food_allowances', 'stock_materials', 'reason_options']);
 
 export function routeChange(c: Change): LiveSend[] {
   const out: LiveSend[] = [];

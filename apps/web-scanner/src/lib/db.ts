@@ -9,7 +9,7 @@ export interface CachedDriver {
 export interface CachedVehicleClass { id: string; code: string; name_ar: string; reward_points: number; active: boolean; member_type: MemberType }
 export interface CachedNationality { id: string; name_ar: string }
 /** Cash of one trip for a vehicle + nationality (only active prices are cached). */
-export interface CachedRate { id: string; vehicle_class_id: string; nationality_id: string; cash_minor: number }
+export interface CachedRate { id: string; vehicle_class_id: string; nationality_id: string; cash_minor: number; extra_cash_max_minor?: number }
 export interface CachedItem { id: string; name_ar: string; category: string; price_points: number | null; price_cash_minor: number | null; active: boolean }
 export interface CachedBalance { driver_id: string; points: number; cash_minor: number }
 export interface RecentReward { driver_id: string; last_reward_at: string }

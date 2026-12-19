@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { DomainError } from '@tf/domain';
+import { DomainError, REASON_CONTEXTS } from '@tf/domain';
 import { many, one, pool, tx } from '../db.js';
 import { h } from '../http/async.js';
 import { actorOf, uuidParam } from '../http/ctx.js';
@@ -10,7 +10,8 @@ import { emitRealtime } from '../services/notify.js';
 import { driverCard, scanDriverQr, useDriverQr, useKitchenQr } from '../services/drivers.js';
 import { cancelOrder, createOnlineOrder, orderReceipt, orderView, sellByQr } from '../services/orders.js';
 import { grantReward } from '../services/rewards.js';
-import { listGrantRequests, requestGrant } from '../services/grant-requests.js';
+import { gateExtraLeft, listGrantRequests, requestGrant } from '../services/grant-requests.js';
+import { reasonChoices } from '../services/reasons.js';
 import { counterWithdrawal } from '../services/withdrawals.js';
 import { cashierExtraLeft, foodWallet, redeemFood, requestExtra } from '../services/food.js';
 import { withdrawalRoutes } from './withdrawals.js';
@@ -137,6 +138,12 @@ scannerRouter.post('/reports', h(async (req, res) => {
 }));
 
 // Everything below (rewards, withdrawals, additions, confirmed orders) is for gate cashiers.
+/** The administration's reasons for one place, and whether «أخرى» (a typed reason) is allowed there. */
+scannerRouter.get('/reasons/:context', h(async (req, res) => {
+  const context = z.enum(REASON_CONTEXTS).parse(req.params.context);
+  res.json(await tx((c) => reasonChoices(c, context)));
+}));
+
 scannerRouter.use(requireStation('gate'));
 
 /** FR-5: the scan. Ends the QR for everyone else and returns the driver card with eligibility. */
@@ -144,7 +151,8 @@ scannerRouter.post('/scan', h(async (req, res) => {
   const b = z.object({ qr: z.string().max(1024) }).parse(req.body);
   const r = await tx(async (c) => {
     const p = await scanDriverQr(c, b.qr, auth(req).userId);
-    return { card: { ...(await driverCard(c, p.mid)), card_serial: p.cardSerial ?? null }, used: p.realtime };
+    // What this cashier may still give today above the table without approval (gate extra).
+    return { card: { ...(await driverCard(c, p.mid)), card_serial: p.cardSerial ?? null, extra_left: await gateExtraLeft(c, auth(req).userId) }, used: p.realtime };
   });
   emitRealtime(r.used);
   res.json(r.card);
@@ -164,6 +172,11 @@ scannerRouter.post('/rewards', h(async (req, res) => {
     vehicle_class_id: z.string().uuid().optional(),
     nationality_id: z.string().uuid().optional(),
     override: z.object({ points: z.number().int().nonnegative().optional(), cash_minor: z.number().int().nonnegative().optional() }).optional(),
+    extra: z.object({
+      points: z.number().int().min(0).max(1_000_000).default(0),
+      cash_minor: z.number().int().min(0).max(10_000_000).default(0),
+      reason: z.string().trim().max(300).optional(),
+    }).optional(),
     evidence_key: z.string().max(200).optional(),
   }).parse(req.body);
   const a = auth(req);
@@ -172,6 +185,7 @@ scannerRouter.post('/rewards', h(async (req, res) => {
     return grantReward(c, {
       driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, outcome: b.outcome, vehicleClassId: b.vehicle_class_id, nationalityId: b.nationality_id,
       override: b.override ? { points: b.override.points, cashMinor: b.override.cash_minor } : undefined,
+      extra: b.extra ? { points: b.extra.points, cashMinor: b.extra.cash_minor, reason: b.extra.reason } : undefined,
       occurredAt: new Date(), clientEventId: b.client_event_id, source: 'online', evidenceKey: b.evidence_key, actor: { ...actorOf(req), cardSerial: p.cardSerial },
     });
   });
@@ -214,15 +228,17 @@ scannerRouter.post('/grant-requests', h(async (req, res) => {
     driver_id: z.string().uuid(),
     asset: z.enum(['POINTS', 'EGP']),
     amount: z.number().int().min(1).max(10_000_000), // points, or piastres (100,000 EGP)
-    reason: z.string().trim().min(3).max(500),
+    reason: z.string().trim().min(1).max(500),
   }).parse(req.body);
   const a = auth(req);
   const r = await tx((c) => requestGrant(c, {
     clientKey: b.client_key, driverId: b.driver_id, scannerId: a.userId, deviceId: a.deviceId ?? null,
     asset: b.asset, amount: b.amount, reason: b.reason, actor: actorOf(req),
   }));
+  emitRealtime(r.realtime);
   res.status(r.replayed ? 200 : 201).json(r.request);
 }));
+
 
 scannerRouter.get('/catalog', h(async (_req, res) => {
   res.json(await many(pool, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor FROM catalog_items WHERE active ORDER BY category, name_ar`));

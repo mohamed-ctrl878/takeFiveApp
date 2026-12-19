@@ -3,6 +3,7 @@ import { many, one, type Db } from '../db.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
 import { getRest } from './settings.js';
+import { assertReason } from './reasons.js';
 
 /**
  * Food wallet (migration 012). A visit gives units per kind (sandwich, water, hot drink...) from the visit's vehicle or
@@ -183,6 +184,7 @@ export async function redeemFood(c: Db, a: {
     const short = [...p.kinds.values()].filter((k) => k.extra).map((k) => ({ kind: k.name_ar, extra: k.extra }));
     if (!a.allowExtra) throw new DomainError('FOOD_INSUFFICIENT', 'Not enough food balance', { short });
     if (!a.reason?.trim()) throw new DomainError('VALIDATION_FAILED', 'A reason is required for extra food', { field: 'reason' });
+    a = { ...a, reason: await assertReason(c, 'food_extra', a.reason) };
     if (!(await currentVisit(c, a.driverId))) throw new DomainError('FOOD_NO_VISIT', 'Extras need a visit whose food is still valid');
     const over = [...p.kinds.values()].filter((k) => k.extraUsed + k.extra > k.extraMax)
       .map((k) => ({ kind: k.name_ar, allowed: Math.max(0, k.extraMax - k.extraUsed), asked: k.extra }));
@@ -203,6 +205,7 @@ export async function requestExtra(c: Db, a: {
   if (ex) return ex;
   const p = await plan(c, a.driverId, a.lines, a.station);
   if (!p.extra) throw new DomainError('VALIDATION_FAILED', 'The balance covers this order: hand it out directly');
+  a = { ...a, reason: await assertReason(c, 'food_extra', a.reason) };
   const { settings } = await getRest(c);
   const r = await one(c,
     `INSERT INTO food_extra_requests (client_key, driver_id, scanner_id, device_id, lines, reason, expires_at)
