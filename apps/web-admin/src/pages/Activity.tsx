@@ -336,8 +336,26 @@ function Sales({ p, lists }: { p: P; lists: Lists }) {
 }
 
 function Rank({ p }: { p: P }) {
+  return (
+    <>
+      <p className="muted small" style={{ margin: 0 }}>
+        جدولان منفصلان للسائقين فقط. تُحسب الزيارات التي أخذت مكافأة فقط، والمرافقون ليسوا ضمن الترتيب.
+        {' '}جدول «وصلوا ومعهم وفد» يراه السائقون أيضاً في الصفحة الرئيسية للتطبيق (الشهر الحالي، والأسماء مختصرة).
+      </p>
+      <RankTable p={p} kind="with_passengers" />
+      <RankTable p={p} kind="alone" />
+    </>
+  );
+}
+
+const RANK_TITLE = { with_passengers: 'وصلوا ومعهم وفد', alone: 'وصلوا وحدهم' } as const;
+const RANK_HINT = {
+  with_passengers: 'بعدد المرات التي وصل فيها السائق ومعه وفد، أياً كانت جنسيته.',
+  alone: 'بعدد المرات التي وصل فيها السائق وحده بدون ركاب.',
+} as const;
+
+function RankTable({ p, kind }: { p: P; kind: 'with_passengers' | 'alone' }) {
   const per = periodOf(p);
-  const kind = p.get('kind', 'with_passengers') === 'alone' ? 'alone' : 'with_passengers';
   const q = query({ ...per, kind, limit: '100' });
   const r = useLoad(() => api.get(`/v1/admin/reports/driver-rank?${q}`), [q]);
   useLive(api.live, ['visits'], r.reload, { delay: 800 });
@@ -347,40 +365,31 @@ function Rank({ p }: { p: P }) {
     return (r.data ?? []).map((d: any, i: number) => { if (d[kind] !== last) { place = i + 1; last = d[kind]; } return place; });
   }, [r.data, kind]);
   const medal = (n: number) => (n <= 3 ? <Medal {...ic} style={{ color: ['#d4a017', '#9aa3ad', '#b0703c'][n - 1] }} /> : null);
+  const group = kind === 'with_passengers';
   return (
-    <>
-      <div className="card stack" style={{ gap: '.6rem' }}>
-        <div className="seg">
-          <button className={kind === 'with_passengers' ? 'on' : ''} onClick={() => p.set({ kind: undefined })}>وصل ومعه وفد</button>
-          <button className={kind === 'alone' ? 'on' : ''} onClick={() => p.set({ kind: 'alone' })}>وصل وحده</button>
-        </div>
-        <p className="muted small" style={{ margin: 0 }}>
-          {kind === 'with_passengers' ? 'الترتيب بعدد المرات التي وصل فيها السائق ومعه وفد، أياً كانت جنسيته.' : 'الترتيب بعدد المرات التي وصل فيها السائق وحده بدون ركاب.'}
-          {' '}تُحسب الزيارات التي أخذت مكافأة فقط، والمرافقون ليسوا ضمن الترتيب.
-        </p>
-      </div>
+    <div className="card" data-testid={`rank-${kind}`}>
+      <h2><Trophy {...ic} />ترتيب السائقين: {RANK_TITLE[kind]}</h2>
+      <p className="muted small" style={{ marginTop: 0 }}>{RANK_HINT[kind]}</p>
       <ErrorBox error={r.error} />
-      <div className="card">
-        <h2><Trophy {...ic} />ترتيب السائقين</h2>
-        {r.loading && !r.data ? <Spinner /> : !r.data?.length ? <Empty>لا يوجد سائقون في هذه الفترة</Empty> : (
-          <div className="table-wrap"><table>
-            <thead><tr><th className="num">المركز</th><th>السائق</th>
-              <th className="num" style={kind === 'with_passengers' ? { color: 'var(--red)' } : undefined}>مع وفد</th>
-              <th className="num" style={kind === 'alone' ? { color: 'var(--red)' } : undefined}>وحده</th>
-              <th className="num">النقاط</th><th className="num">النقدي</th><th>آخر وصول</th></tr></thead>
-            <tbody>{r.data.map((d: any, i: number) => (
-              <tr key={d.driver_id}>
-                <td className="num"><b>{fmtNum(places[i])}</b> {medal(places[i])}</td>
-                <td><Link to={`/drivers/${d.driver_id}`}><b>{d.driver_name}</b></Link><div className="muted small">{d.plate}</div></td>
-                <td className="num">{kind === 'with_passengers' ? <b>{fmtNum(d.with_passengers)}</b> : fmtNum(d.with_passengers)}</td>
-                <td className="num">{kind === 'alone' ? <b>{fmtNum(d.alone)}</b> : fmtNum(d.alone)}</td>
-                <td className="num">{fmtNum(d.points)}</td><td className="num">{d.cash_minor ? fmtMoney(d.cash_minor) : '—'}</td>
-                <td>{fmtDateTime(d.last_visit_at)}</td>
-              </tr>
-            ))}</tbody>
-          </table></div>
-        )}
-      </div>
-    </>
+      {r.loading && !r.data ? <Spinner /> : !r.data?.length ? <Empty>لا يوجد سائقون في هذه الفترة</Empty> : (
+        <div className="table-wrap"><table>
+          <thead><tr><th className="num">المركز</th><th>السائق</th>
+            <th className="num" style={{ color: 'var(--red)' }}>{group ? 'مرات الوصول مع وفد' : 'مرات الوصول وحده'}</th>
+            <th className="num">{group ? 'وحده' : 'مع وفد'}</th>
+            <th className="num">النقاط</th>{group && <th className="num">النقدي</th>}<th>آخر وصول</th></tr></thead>
+          <tbody>{r.data.map((d: any, i: number) => (
+            <tr key={d.driver_id}>
+              <td className="num"><b>{fmtNum(places[i])}</b> {medal(places[i])}</td>
+              <td><Link to={`/drivers/${d.driver_id}`}><b>{d.driver_name}</b></Link><div className="muted small">{d.plate}</div></td>
+              <td className="num"><b>{fmtNum(d[kind])}</b></td>
+              <td className="num">{fmtNum(group ? d.alone : d.with_passengers)}</td>
+              <td className="num">{fmtNum(d.points)}</td>
+              {group && <td className="num">{d.cash_minor ? fmtMoney(d.cash_minor) : '—'}</td>}
+              <td>{fmtDateTime(d.last_visit_at)}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </div>
   );
 }

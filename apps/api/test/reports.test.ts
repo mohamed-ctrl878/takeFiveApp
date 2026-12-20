@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { api, bearer, makeAdmin, makeDriver, makeItem, makeNationality, makeRate, makeScanner, makeVehicleClass, owner, resetDb, uuid } from './helpers.js';
+import { api, bearer, makeAdmin, makeCompanion, makeDriver, makeItem, makeNationality, makeRate, makeScanner, makeVehicleClass, owner, resetDb, uuid } from './helpers.js';
 
 let w: Awaited<ReturnType<typeof world>>;
 
@@ -80,6 +80,26 @@ describe('visits and sales reports', () => {
     const week = await w.get(`reports/driver-rank?kind=alone&from=${daysAgo(7)}`);
     expect(week.map((r: any) => [r.driver_id, r.alone])).toEqual([[w.b.id, 2], [w.a.id, 1]]);
     expect(group[0].cash_minor).toBe(170_000);
+  });
+
+  it('shows each driver this month\'s ranking with a group, short names for the others; companions are not ranked', async () => {
+    await owner.query(`UPDATE users SET name = 'أحمد علي حسن' WHERE id = $1`, [w.a.id]);
+    await owner.query(`UPDATE users SET name = 'محمود سامي' WHERE id = $1`, [w.b.id]);
+    const of = async (token: string) => { const r = await api().get('/v1/driver/rank').set(bearer(token)); expect(r.status).toBe(200); return r.body; };
+    const ra = await of(w.a.token);
+    expect(ra).toMatchObject({ drivers: 2, me: { place: 1, count: 3 } });
+    expect(ra.top).toEqual([
+      { place: 1, name: 'أحمد علي حسن', count: 3, me: true },
+      { place: 2, name: 'محمود س.', count: 1, me: false },
+    ]);
+    const rb = await of(w.b.token);
+    expect(rb.me).toEqual({ place: 2, count: 1 });
+    expect(rb.top.map((x: any) => x.name)).toEqual(['أحمد ع.', 'محمود سامي']);
+    // Lone arrivals do not count here; a driver with none with a group has no place yet.
+    const c = await makeDriver(w.admin.token);
+    expect((await of(c.token)).me).toBeNull();
+    const guard = await makeCompanion(w.admin.token, 'security');
+    expect((await api().get('/v1/driver/rank').set(bearer(guard.token))).status).toBe(403);
   });
 
   it('counts each item sold in the period, by status and payment', async () => {
