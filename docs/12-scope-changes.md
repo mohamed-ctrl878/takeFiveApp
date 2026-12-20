@@ -148,3 +148,11 @@ A driver or companion who arrives with neither the phone nor the printed card ca
   - `visits.manual_id` and `orders.manual_id` link what was given; the reports show «بدون هاتف».
   - Audit rows carry `manual_id`, and the driver is notified every time.
 - **Settings** (owner): `manualIdentify.enabled` (default on), and `manualIdentify.dailyCap` (PIN identifications per cashier per day, default 10). Both are on «الحدود والأسباب».
+
+## Driver ranking: two tables, and the group ranking in the driver app
+
+- Admin «الزيارات والمبيعات» → «ترتيب السائقين» shows two separate tables for the chosen period: drivers who arrived
+  with a group (cash reward) and drivers who arrived alone (points only). Drivers only; companions are not ranked.
+- The driver app home screen (drivers only, not companions) shows this month's ranking by arrivals with a group:
+  the top ten with short names («محمد ع.»), and the driver's own place even outside the top ten. `GET /v1/driver/rank`.
+

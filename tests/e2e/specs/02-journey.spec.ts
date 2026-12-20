@@ -179,6 +179,20 @@ test('admin: the arrival shows in the flow analysis for this driver (100% alone)
   await expect(admin.locator('[role="img"][aria-label="معه ركاب ٠٪، فارغ ١٠٠٪"]')).toBeVisible();
 });
 
+test('admin: the ranking has two tables, with a group and alone; the driver is in the alone one', async () => {
+  await admin.goto(URLS.admin + '/activity?tab=rank&period=today');
+  await expect(admin.getByTestId('rank-with_passengers')).toContainText('وصلوا ومعهم وفد');
+  await expect(admin.getByTestId('rank-alone')).toContainText(s.driver.name);
+  await expect(admin.getByTestId('rank-with_passengers')).not.toContainText(s.driver.name);
+});
+
+test('driver sees this month\'s ranking with a group on the home screen', async () => {
+  const card = driver.getByTestId('group-rank');
+  await expect(card).toContainText('ترتيب الوصول مع وفد');
+  // Arrived alone only: no place yet in this ranking.
+  await expect(card).toContainText('لم تصل مع وفد هذا الشهر بعد');
+});
+
 test('admin: the driver record shows the visit and the meal', async () => {
   const [d] = await call<any[]>(s.token, 'GET', `/v1/admin/drivers?q=${encodeURIComponent(s.driver.name)}`);
   expect(d).toBeTruthy();

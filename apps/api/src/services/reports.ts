@@ -209,6 +209,40 @@ export async function driverRank(f: z.infer<typeof rankFilter>) {
      LIMIT ${w.p(f.limit)}`, w.params);
 }
 
+/** "محمد علي حسن" → "محمد ع." : other drivers see only a first name and an initial. */
+export function shortName(name: string) {
+  const [a, b] = name.trim().split(/\s+/);
+  return b ? `${a} ${[...b][0]}.` : (a ?? '');
+}
+
+const RANK_TOP = 10;
+
+/**
+ * What a driver sees on the home screen: this month's ranking by arrivals with passengers (rewarded, drivers only),
+ * the top ten with short names, and the driver's own place even outside the top ten. Equal counts share a place.
+ */
+export async function myGroupRank(driverId: string) {
+  const tz = await timezone();
+  const rows = await many<{ driver_id: string; name: string; count: number; place: number }>(pool,
+    `WITH m AS (SELECT date_trunc('month', now() AT TIME ZONE $1) AS start),
+     r AS (
+       SELECT v.driver_id, d.name, count(*)::int AS count, max(v.occurred_at) AS last_at
+       FROM visits v JOIN users d ON d.id = v.driver_id JOIN driver_profiles dp ON dp.user_id = v.driver_id, m
+       WHERE dp.member_type = 'driver' AND v.txn_id IS NOT NULL AND v.outcome = 'POINTS_AND_CASH'
+         AND v.occurred_at >= (m.start AT TIME ZONE $1)
+       GROUP BY v.driver_id, d.name)
+     SELECT driver_id, name, count, (rank() OVER (ORDER BY count DESC))::int AS place
+     FROM r ORDER BY count DESC, last_at ASC`, [tz]);
+  const mine = rows.find((x) => x.driver_id === driverId);
+  const month = (await one(pool, `SELECT to_char(now() AT TIME ZONE $1, 'YYYY-MM') AS m`, [tz])).m as string;
+  return {
+    month,
+    drivers: rows.length,
+    top: rows.slice(0, RANK_TOP).map((x) => ({ place: x.place, name: x.driver_id === driverId ? x.name : shortName(x.name), count: x.count, me: x.driver_id === driverId })),
+    me: mine ? { place: mine.place, count: mine.count } : null,
+  };
+}
+
 // ───────── Driver flow: arrivals over time, alone vs with passengers ─────────
 
 export const BUCKETS = ['hour', 'day', 'week', 'month'] as const;
