@@ -13,6 +13,7 @@ const PAGE: Record<string, string> = {
   'food_extra.pending': '/food-requests', 'manual_id.pending': '/identify-requests', 'staff_report.pending': '/staff-reports?status=pending&period=all',
   'staff_report.approved': '/reports', 'staff_report.rejected': '/reports', 'staff_report.received': '/reports',
   'staff_report.mismatch': '/staff-reports?kind=mismatch&status=pending&period=all',
+  'stock.variance': '/staff-reports?tab=stock',
   'alerts.new': '/alerts', 'flagged.new': '/flagged', test: '/',
 };
 /** Kinds that need someone to act: they stay on screen until seen, and vibrate longer. */

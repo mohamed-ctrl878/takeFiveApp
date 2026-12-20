@@ -169,3 +169,14 @@ A driver or companion who arrives with neither the phone nor the printed card ca
 - Meal options: a menu item linked to a meal kind needs no sale price (e.g. «ساندويتش فول» and «ساندويتش بطاطس» under
   «ساندويتش»). The cashier picks the option; the person sees only the kind. Items without a price are never sold.
 
+## Standard recipes and expected use (migration 017)
+
+- Each menu item, meal options included, may have a recipe: what one unit takes from the counter's materials, in grams
+  for a material counted by weight and in pieces for one counted by number («الأصناف والأسعار» ← «الوصفة»). An item handed
+  out from a meal kind takes only materials of that kind's counter. `GET`/`PUT /v1/admin/catalog-items/:id/recipe`.
+- Expected use between two approved counts = units sold or handed out (paid orders, any way of paying) × today's recipes.
+  «خامات الطعام والمشروبات» shows it beside the use the counts give, with the difference.
+- When a count is approved (by the next cashier's matching receipt or by the administration), each material in a recipe
+  used above the expected by more than `recipeVariancePct` (default 10; 0 = off; on «الحدود والأسباب») since the counter's
+  previous approved count sends the administration `stock.variance`. Use with nothing sold also counts.
+- No stock is taken off at sale time: the counts stay the reference. Material costs are not tracked.

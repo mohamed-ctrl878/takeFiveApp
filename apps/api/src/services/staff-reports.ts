@@ -4,6 +4,7 @@ import { many, one, type Db } from '../db.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser } from './notify.js';
 import { period, Where } from './reports.js';
+import { getRest } from './settings.js';
 
 /**
  * Cashiers' reports (migration 013). Gate cashiers report the cash they receive from the administration (cash_in) and hand
@@ -17,6 +18,9 @@ import { period, Where } from './reports.js';
  * Shift handover (migration 016): at the end of a shift the cashier counts what they leave (stock_count). The next cashier
  * of the same counter receives it (shift_in, also a full count). Equal quantities approve both by themselves; a difference
  * waits for the administration, which is told at once. Both are counts for the use above.
+ *
+ * Recipes (migration 017): units sold between two counts × each item's recipe = the expected use, shown beside the use the
+ * counts give. At an approved count, a material used above it by more than the set percent tells the administration.
  */
 
 export type Station = 'gate' | 'food' | 'drinks';
@@ -161,7 +165,8 @@ export async function stockSummary(c: Db, f: z.infer<typeof stockFilter>) {
     const received = ins.filter((l) => l.at >= b.from).reduce((s, l) => s + l.qty, 0);
     const start = [...counts].reverse().find((x) => x.at <= b.from) ?? counts.find((x) => x.at > b.from);
     const end = counts.length ? counts[counts.length - 1] : undefined;
-    let use: null | { from: Date; to: Date; start_qty: number; received: number; end_qty: number; used: number; served: number | null } = null;
+    let use: null | { from: Date; to: Date; start_qty: number; received: number; end_qty: number; used: number; served: number | null;
+      expected: number | null; variance: number | null; variance_pct: number | null } = null;
     if (start && end && end.at > start.at) {
       const between = ins.filter((l) => l.at > start.at && l.at <= end.at).reduce((s, l) => s + l.qty, 0);
       let served: number | null = null;
@@ -172,7 +177,9 @@ export async function stockSummary(c: Db, f: z.infer<typeof stockFilter>) {
           [m.food_kind_id, start.at, end.at]);
         served = r.n;
       }
-      use = { from: start.at, to: end.at, start_qty: start.qty, received: round3(between), end_qty: end.qty, used: round3(start.qty + between - end.qty), served };
+      const used = round3(start.qty + between - end.qty);
+      const expected = (await expectedUse(c, [m.id], start.at, end.at)).get(m.id) ?? null;
+      use = { from: start.at, to: end.at, start_qty: start.qty, received: round3(between), end_qty: end.qty, used, served, ...varianceOf(used, expected) };
     }
     if (!m.active && !received && !use) continue;
     out.push({
@@ -181,9 +188,78 @@ export async function stockSummary(c: Db, f: z.infer<typeof stockFilter>) {
       per_served: use && use.served ? round3(use.used / use.served) : null,
     });
   }
-  return { materials: out };
+  return { materials: out, variance_alert_pct: (await getRest(c)).settings.recipeVariancePct };
 }
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
+
+// ───────── Recipes: expected use (migration 017) ─────────
+
+/**
+ * Expected use of each material between two moments: units sold (paid orders, any way of paying) × the item's recipe,
+ * in kilograms for a material counted by weight (recipes are in grams), in pieces otherwise. Today's recipes apply.
+ * A material in no recipe is not in the map.
+ */
+export async function expectedUse(c: Db, materialIds: string[], from: Date, to: Date) {
+  const out = new Map<string, number>();
+  if (!materialIds.length) return out;
+  const rows = await many(c,
+    `SELECT m.id, m.measure, COALESCE(sum(i.qty * rl.qty) FILTER (WHERE o.id IS NOT NULL), 0) AS q
+     FROM stock_materials m JOIN recipe_lines rl ON rl.material_id = m.id
+     LEFT JOIN order_items i ON i.item_id = rl.item_id
+     LEFT JOIN orders o ON o.id = i.order_id AND o.status = 'paid' AND o.occurred_at > $2 AND o.occurred_at <= $3
+     WHERE m.id = ANY($1::uuid[]) GROUP BY m.id, m.measure`, [materialIds, from, to]);
+  for (const r of rows) out.set(r.id, round3(r.measure === 'weight' ? Number(r.q) / 1000 : Number(r.q)));
+  return out;
+}
+/** Use above the expected (positive) or below it; the percent is of the expected, null when nothing was expected. */
+function varianceOf(used: number, expected: number | null) {
+  if (expected === null) return { expected: null, variance: null, variance_pct: null };
+  const variance = round3(used - expected);
+  return { expected, variance, variance_pct: expected > 0 ? Math.round((variance / expected) * 100) : null };
+}
+
+/**
+ * At an approved count (what was left, or what was received): the use since the counter's previous approved count, for
+ * each material in a recipe. Above the expected by more than the set percent (or any use when nothing was sold), the
+ * administration is told. Returns what was over.
+ */
+export async function checkVariance(c: Db, reportId: string) {
+  const pct = (await getRest(c)).settings.recipeVariancePct;
+  if (!pct) return [];
+  const r = await one(c, `SELECT id, station, created_at FROM staff_reports WHERE id = $1 AND kind IN ${COUNTS} AND status = 'approved'`, [reportId]);
+  if (!r) return [];
+  const prev = await one(c,
+    `SELECT id, created_at FROM staff_reports WHERE station = $1 AND kind IN ${COUNTS} AND status = 'approved' AND created_at < $2 AND id <> $3
+     ORDER BY created_at DESC LIMIT 1`, [r.station, r.created_at, r.id]);
+  if (!prev) return [];
+  const lines = await many(c,
+    `SELECT l.report_id, l.material_id, l.qty, m.name_ar, m.measure, m.unit_ar FROM staff_report_lines l JOIN stock_materials m ON m.id = l.material_id
+     WHERE l.report_id = ANY($1::uuid[])`, [[prev.id, r.id]]);
+  const ins = await many(c,
+    `SELECT l.material_id, sum(l.qty) AS q FROM staff_report_lines l JOIN staff_reports s ON s.id = l.report_id
+     WHERE s.kind = 'stock_in' AND s.status = 'approved' AND s.station = $1 AND s.created_at > $2 AND s.created_at <= $3 GROUP BY l.material_id`,
+    [r.station, prev.created_at, r.created_at]);
+  const endLines = lines.filter((l) => l.report_id === r.id);
+  const expected = await expectedUse(c, endLines.map((l) => l.material_id), new Date(prev.created_at), new Date(r.created_at));
+  const over = [];
+  for (const e of endLines) {
+    const s = lines.find((l) => l.report_id === prev.id && l.material_id === e.material_id);
+    const exp = expected.get(e.material_id);
+    if (!s || exp === undefined) continue;
+    const got = Number(ins.find((x) => x.material_id === e.material_id)?.q ?? 0);
+    const used = round3(Number(s.qty) + got - Number(e.qty));
+    const v = varianceOf(used, exp);
+    if (exp > 0 ? used * 100 > exp * (100 + pct) : used > 0) over.push({ material_id: e.material_id, name_ar: e.name_ar, measure: e.measure, unit_ar: e.unit_ar, used, ...v });
+  }
+  if (!over.length) return over;
+  const body = over.slice(0, 4).map((o) => `${o.name_ar}: متوقع ${qtyText(o.expected!, o.measure, o.unit_ar)}، فعلي ${qtyText(o.used, o.measure, o.unit_ar)}`
+    + (o.variance_pct !== null ? ` (+${o.variance_pct}%)` : '')).join('، ') + (over.length > 4 ? '…' : '');
+  const admins = (await c.query(`SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`)).rows as { id: string }[];
+  for (const ad of admins) {
+    await notifyUser(c, ad.id, 'stock.variance', `استهلاك أكبر من الوصفات في ${r.station === 'food' ? 'الطعام' : 'المشروبات'}`, body, { staff_report_id: r.id });
+  }
+  return over;
+}
 
 // ───────── Shift handover ─────────
 
@@ -294,6 +370,7 @@ export async function createReport(c: Db, a: { input: ReportInput; scannerId: st
       if (handover.status === 'pending') {
         await c.query(`UPDATE staff_reports SET status = 'approved', auto_approved = true, decided_at = now(), decision_note = $2 WHERE id = $1`,
           [handover.id, `استلمه ${who.name} مطابقاً (تقرير رقم ${r.ref})`]);
+        await checkVariance(c, handover.id);
       }
       await notifyUser(c, handover.scanner_id, 'staff_report.received', `استلم ${who.name} ورديتك`, 'الكميات مطابقة لما تركته', { staff_report_id: handover.id });
     } else {
@@ -327,6 +404,7 @@ export async function decideReport(c: Db, a: { id: string; approve: boolean; not
   await c.query(`UPDATE staff_reports SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4 WHERE id = $1`,
     [r.id, a.approve ? 'approved' : 'rejected', a.actor.userId, note]);
   await audit(c, a.actor, a.approve ? 'staff_report.approve' : 'staff_report.reject', 'staff_report', r.id, { ref: Number(r.ref), kind: r.kind, note });
+  if (a.approve) await checkVariance(c, r.id);
   const what = r.amount_minor ? ` (${money(r.amount_minor)})` : '';
   await notifyUser(c, r.scanner_id, `staff_report.${a.approve ? 'approved' : 'rejected'}`,
     `${a.approve ? 'قبلت' : 'رفضت'} الإدارة تقرير ${KIND_AR[r.kind as ReportKind]} رقم ${r.ref}${what}`,

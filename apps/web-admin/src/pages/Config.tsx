@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  Banknote, CheckCircle2, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users, UtensilsCrossed,
+  Banknote, CheckCircle2, ChefHat, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users, UtensilsCrossed,
 } from 'lucide-react';
 import { ActionButton, askConfirm, askText, Badge, errorText, WITHDRAWAL_METHODS, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
 import { api, isOwner } from '../lib';
@@ -72,6 +72,59 @@ function FoodKinds({ kinds, items, onSaved }: { kinds: FoodKind[]; items: any[];
   );
 }
 
+/**
+ * Standard recipe of one item: what one unit takes from the counter's materials. Grams for a material counted by weight,
+ * pieces for one counted by number. An item handed out from a meal kind takes only materials of that kind's counter.
+ */
+function Recipe({ item, station, onClose }: { item: any; station: 'food' | 'drinks' | null; onClose: () => void }) {
+  const recipe = useLoad(() => api.get<any>(`/v1/admin/catalog-items/${item.id}/recipe`), [item.id]);
+  const mats = useLoad(() => api.get<any[]>('/v1/admin/stock-materials'));
+  const [qty, setQty] = useState<Record<string, string>>({});
+  const [error, setError] = useState<unknown>();
+  useEffect(() => {
+    if (recipe.data) setQty(Object.fromEntries(recipe.data.lines.map((l: any) => [l.material_id, String(l.qty)])));
+  }, [recipe.data]);
+  const inRecipe = (id: string) => (recipe.data?.lines ?? []).some((l: any) => l.material_id === id);
+  const list = (mats.data ?? []).filter((m) => (!station || m.station === station) && (m.active || inRecipe(m.id)));
+  const bad = Object.values(qty).some((v) => v.trim() !== '' && !(Number(v) > 0));
+  const save = async () => {
+    setError(undefined);
+    const lines = list.filter((m) => (qty[m.id] ?? '').trim() !== '').map((m) => ({ material_id: m.id, qty: Number(qty[m.id]) }));
+    try {
+      await api.put(`/v1/admin/catalog-items/${item.id}/recipe`, { lines });
+      toast(`تم حفظ وصفة «${item.name_ar}»`); onClose();
+    } catch (e) { setError(e); }
+  };
+  return (
+    <div className="card" data-testid="recipe">
+      <div className="card-head"><h2><ChefHat {...ic} />وصفة «{item.name_ar}»: ما تأخذه الوحدة الواحدة</h2></div>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        اكتب الكمية في الوحدة الواحدة (كوباية، ساندويتش) واترك الخانة فارغة للخامة التي لا تدخل فيه. الخامة الموزونة بالجرام، والمعدودة بوحدتها.
+        المبيعات × الوصفة = الاستهلاك المتوقع، ويُقارن بالجرد في «تقارير الكاشيرات» ← «خامات الطعام والمشروبات».
+      </p>
+      <ErrorBox error={recipe.error ?? mats.error ?? error} />
+      {!recipe.data || !mats.data ? <Spinner /> : !list.length ? (
+        <Notice>لا توجد خامات {station === 'food' ? 'للطعام' : station === 'drinks' ? 'للمشروبات' : ''}. أضفها من «تقارير الكاشيرات» ← «قائمة احتياجات الكاشير».</Notice>
+      ) : (
+        <div className="toolbar">
+          {list.map((m) => (
+            <Field key={m.id} label={`${m.name_ar}${station ? '' : m.station === 'food' ? ' (طعام)' : ' (مشروبات)'}${m.active ? '' : ' (موقوفة)'}`}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <input inputMode="decimal" style={{ width: 90 }} aria-label={`كمية ${m.name_ar}`} value={qty[m.id] ?? ''} onChange={(e) => setQty({ ...qty, [m.id]: e.target.value })} />
+                <span className="muted small">{m.measure === 'weight' ? 'جم' : m.unit_ar}</span>
+              </div>
+            </Field>
+          ))}
+        </div>
+      )}
+      <div className="toolbar">
+        <ActionButton disabled={bad || !mats.data} onClick={save}>حفظ الوصفة</ActionButton>
+        <button className="btn ghost" onClick={onClose}>إغلاق</button>
+      </div>
+    </div>
+  );
+}
+
 // ───────── Catalog (FR-12, BR-6) ─────────
 export function Catalog() {
   const list = useLoad(() => api.get('/v1/admin/catalog-items'));
@@ -81,6 +134,7 @@ export function Catalog() {
   const kindName = (id: string | null) => kinds.find((k) => k.id === id)?.name_ar;
   const empty = { id: '', name_ar: '', category: 'مشروبات', price_points: '', price_cash: '', active: true, food_kind_id: '' };
   const [f, setF] = useState(empty);
+  const [recipeOf, setRecipeOf] = useState<any>(null);
   const [error, setError] = useState<unknown>();
   const save = async () => {
     setError(undefined);
@@ -114,14 +168,17 @@ export function Catalog() {
         </div>
         <ErrorBox error={error} />
       </div>
+      {recipeOf && <Recipe key={recipeOf.id} item={recipeOf} station={kinds.find((k) => k.id === recipeOf.food_kind_id)?.station ?? null} onClose={() => { setRecipeOf(null); void list.reload(); }} />}
       {list.loading && !list.data ? <Spinner /> : !list.data?.length ? <Empty icon={<Package {...ic} />}>لا توجد أصناف</Empty> : (
         <div className="table-wrap"><table>
-          <thead><tr><th>الصنف</th><th>القسم</th><th>من الوجبة</th><th className="num">نقاط</th><th className="num">نقدي</th><th>الحالة</th><th /></tr></thead>
+          <thead><tr><th>الصنف</th><th>القسم</th><th>من الوجبة</th><th className="num">نقاط</th><th className="num">نقدي</th><th>الوصفة</th><th>الحالة</th><th /></tr></thead>
           <tbody>{list.data.map((i: any) => (
             <tr key={i.id} style={{ opacity: i.active ? 1 : 0.5 }}>
               <td>{i.name_ar}</td><td>{i.category}</td><td>{kindName(i.food_kind_id) ?? '—'}</td><td className="num">{i.price_points ?? '—'}</td><td className="num">{i.price_cash_minor ? fmtMoney(i.price_cash_minor) : '—'}</td>
+              <td>{i.recipe_count ? `${i.recipe_count} ${i.recipe_count === 1 ? 'خامة' : 'خامات'}` : <span className="muted small">بلا وصفة</span>}</td>
               <td><span className={`badge ${i.active ? 's-active' : 's-suspended'}`}>{!i.active ? 'موقوف' : i.price_points == null && i.price_cash_minor == null ? 'اختيار وجبة فقط' : 'متاح'}</span></td>
-              <td><button className="btn small ghost" onClick={() => { setF({ id: i.id, name_ar: i.name_ar, category: i.category, price_points: i.price_points ? String(i.price_points) : '', price_cash: pounds(i.price_cash_minor), active: i.active, food_kind_id: i.food_kind_id ?? '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil {...ic} />تعديل</button></td>
+              <td><button className="btn small ghost" onClick={() => { setF({ id: i.id, name_ar: i.name_ar, category: i.category, price_points: i.price_points ? String(i.price_points) : '', price_cash: pounds(i.price_cash_minor), active: i.active, food_kind_id: i.food_kind_id ?? '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil {...ic} />تعديل</button>
+                <button className="btn small ghost" data-testid={`recipe-${i.name_ar}`} onClick={() => { setRecipeOf(i); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><ChefHat {...ic} />الوصفة</button></td>
             </tr>
           ))}</tbody>
         </table></div>
