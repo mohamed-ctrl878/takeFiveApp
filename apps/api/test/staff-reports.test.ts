@@ -165,6 +165,73 @@ describe('food and drinks counters', () => {
     expect((await log('station=food')).items).toEqual([]);
   });
 
+  it('shift handover: the next cashier accepts what was left (approved by itself) or finds a difference (the administration is told)', async () => {
+    const all = (sugar: number, tea: number, water: number) => [{ material_id: m.sugar, qty: sugar }, { material_id: m.tea, qty: tea }, { material_id: m.water, qty: water }];
+    const pending = async () => (await api().get('/v1/admin/reports/summary').set(bearer(boss.token))).body.pending.staff_reports;
+    const second = await station(boss, 'وردية المساء', 'drinks');
+    const third = await station(boss, 'وردية الليل', 'drinks');
+
+    // The morning cashier leaves the counter: it waits for the next cashier, not for the administration.
+    const left = await report(drinks, { kind: 'stock_count', lines: all(2, 0.5, 10) });
+    expect(left.status, JSON.stringify(left.body)).toBe(201);
+    expect(await pending()).toBe(0);
+    expect(await notes(boss.id)).toEqual([]);
+    expect((await form(drinks)).handover).toBeNull(); // not offered to the one who left it
+    const h = (await form(second)).handover;
+    expect(h).toMatchObject({ id: left.body.id, scanner_name: 'مشروبات', lines: expect.arrayContaining([expect.objectContaining({ name_ar: 'سكر', qty: 2 })]) });
+    expect((await api().get('/v1/scanner/reports/handover').set(bearer(second.token))).body.handover.id).toBe(left.body.id);
+
+    // Accepted as it is: both approved by themselves, the morning cashier is told.
+    const got = await report(second, { kind: 'shift_in', handover_id: h.id, lines: all(2, 0.5, 10) });
+    expect(got.status, JSON.stringify(got.body)).toBe(201);
+    expect(got.body).toMatchObject({ kind: 'shift_in', status: 'approved', auto_approved: true, mismatch: false, diff: [], handover: { ref: left.body.ref } });
+    expect((await db.query(`SELECT status, auto_approved FROM staff_reports WHERE id = $1`, [left.body.id])).rows[0]).toEqual({ status: 'approved', auto_approved: true });
+    expect((await notes(drinks.id)).map((n: any) => n.kind)).toContain('staff_report.received');
+    expect(await pending()).toBe(0);
+    expect((await form(second)).handover).toBeNull();
+    // A receipt counts as a count for the use of materials.
+    expect((await form(second)).materials.find((x: any) => x.name_ar === 'شاي').last_count.qty).toBe(0.5);
+
+    // The evening cashier leaves; the night cashier finds less sugar and more water.
+    const left2 = await report(second, { kind: 'stock_count', lines: all(1.5, 0.4, 8) });
+    expect((await report(third, { kind: 'shift_in', handover_id: left.body.id, lines: all(1.5, 0.4, 8) })).status).toBe(409); // an older handover
+    const diff = await report(third, { kind: 'shift_in', handover_id: left2.body.id, lines: all(1.25, 0.4, 9) });
+    expect(diff.status, JSON.stringify(diff.body)).toBe(201);
+    expect(diff.body).toMatchObject({ status: 'pending', mismatch: true, auto_approved: false });
+    expect(diff.body.diff.map((d: any) => [d.name_ar, d.left, d.received, d.diff]).sort()).toEqual([['سكر', 1.5, 1.25, -0.25], ['مياه 1 لتر', 8, 9, 1]].sort());
+    const urgent = (await notes(boss.id)).filter((n: any) => n.kind === 'staff_report.mismatch');
+    expect(urgent).toHaveLength(1);
+    expect(urgent[0].body).toContain('وردية المساء ← وردية الليل');
+    expect(await pending()).toBe(2); // the receipt and the handover it received
+    const log = (await api().get('/v1/admin/staff-reports?kind=mismatch').set(bearer(boss.token))).body;
+    expect(log.items.map((x: any) => x.id)).toEqual([diff.body.id]);
+    const handoverRow = (await api().get(`/v1/admin/staff-reports?kind=stock_count&status=pending`).set(bearer(boss.token))).body.items[0];
+    expect(handoverRow.received_by).toMatchObject({ scanner_name: 'وردية الليل', mismatch: true });
+
+    // Nothing left to receive now: a new count is a plain receipt for the administration.
+    expect((await form(drinks)).handover).toBeNull();
+    const fresh = await report(drinks, { kind: 'shift_in', lines: all(1, 1, 1) });
+    expect(fresh.body).toMatchObject({ status: 'pending', mismatch: false, handover: null });
+    expect((await report(drinks, { kind: 'stock_in', handover_id: left2.body.id, lines: [{ material_id: m.sugar, qty: 1 }] })).status).toBe(400);
+    // A receipt is a full count too.
+    expect((await report(third, { kind: 'shift_in', lines: [{ material_id: m.sugar, qty: 1 }] })).status).toBe(400);
+  });
+
+  it('a meal option needs no sale price, is not sold, and shows under its kind at the counter', async () => {
+    const kind = (await api().post('/v1/admin/food/kinds').set(bearer(boss.token)).send({ code: 'SANDWICH', name_ar: 'ساندويتش', station: 'food' }).expect(201)).body.id;
+    const add = (body: object) => api().post('/v1/admin/catalog-items').set(bearer(boss.token)).send({ category: 'مأكولات', ...body });
+    expect((await add({ name_ar: 'بلا سعر' })).status).toBe(400);
+    const beans = await add({ name_ar: 'ساندويتش فول', food_kind_id: kind });
+    expect(beans.status, JSON.stringify(beans.body)).toBe(201);
+    await add({ name_ar: 'ساندويتش بطاطس', food_kind_id: kind }).then((r) => expect(r.status).toBe(201));
+    // Unlinking it without giving a price is refused.
+    expect((await api().patch(`/v1/admin/catalog-items/${beans.body.id}`).set(bearer(boss.token)).send({ food_kind_id: null })).status).toBe(400);
+    const gate = await station(boss, 'بوابة', 'gate');
+    expect((await api().get('/v1/scanner/catalog').set(bearer(gate.token))).body.map((i: any) => i.name_ar)).not.toContain('ساندويتش فول');
+    const k = (await api().get('/v1/admin/food').set(bearer(boss.token))).body.kinds.find((x: any) => x.id === kind);
+    expect(k).toBeTruthy();
+  });
+
   it('a counter hands out only its own kinds of the meal', async () => {
     const vehicle = await makeVehicleClass(boss.token, 50, 20000, 'BUS');
     const kind = async (code: string, st: string) => (await api().post('/v1/admin/food/kinds').set(bearer(boss.token)).send({ code, name_ar: code, station: st }).expect(201)).body.id;

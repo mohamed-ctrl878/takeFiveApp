@@ -11,11 +11,12 @@ const PAGE: Record<string, string> = {
   'withdrawal.pending': '/withdrawals', 'driver.pending': '/drivers?status=pending', 'device.pending': '/device-approvals',
   'grant_request.pending': '/grant-requests', 'grant_request.approved': '/activity', 'grant_request.rejected': '/activity',
   'food_extra.pending': '/food-requests', 'manual_id.pending': '/identify-requests', 'staff_report.pending': '/staff-reports?status=pending&period=all',
-  'staff_report.approved': '/reports', 'staff_report.rejected': '/reports',
+  'staff_report.approved': '/reports', 'staff_report.rejected': '/reports', 'staff_report.received': '/reports',
+  'staff_report.mismatch': '/staff-reports?kind=mismatch&status=pending&period=all',
   'alerts.new': '/alerts', 'flagged.new': '/flagged', test: '/',
 };
 /** Kinds that need someone to act: they stay on screen until seen, and vibrate longer. */
-const URGENT = new Set(['withdrawal.pending', 'driver.pending', 'device.pending', 'grant_request.pending', 'food_extra.pending', 'manual_id.pending', 'staff_report.pending', 'alerts.new', 'flagged.new']);
+const URGENT = new Set(['withdrawal.pending', 'driver.pending', 'device.pending', 'grant_request.pending', 'food_extra.pending', 'manual_id.pending', 'staff_report.pending', 'staff_report.mismatch', 'alerts.new', 'flagged.new']);
 export const pushPayload = (title: string, body: string, data: unknown, kind?: string) => JSON.stringify({
   title, body, data, kind, url: (kind && PAGE[kind]) ?? '/notifications', urgent: !!kind && URGENT.has(kind),
 });

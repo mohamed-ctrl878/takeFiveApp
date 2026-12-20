@@ -16,7 +16,7 @@ import { identificationStatus, identifyByPin, lookupByPhone, requestIdentify } f
 import { counterWithdrawal } from '../services/withdrawals.js';
 import { cashierExtraLeft, foodWallet, redeemFood, requestExtra } from '../services/food.js';
 import { withdrawalRoutes } from './withdrawals.js';
-import { cashBalance, cashMovements, createReport, myReports, reportInput, stationMaterials } from '../services/staff-reports.js';
+import { cashBalance, cashMovements, createReport, myReports, openHandover, reportInput, stationMaterials, type Station } from '../services/staff-reports.js';
 
 export const scannerRouter = Router();
 const counter = (req: Parameters<typeof auth>[0]) => { const s = auth(req).station; return isKitchen(s) ? (s as 'food' | 'drinks') : undefined; };
@@ -123,8 +123,20 @@ scannerRouter.get('/reports/form', h(async (req, res) => {
   const c = await pool.connect();
   try {
     if (a.station === 'gate') res.json({ station: 'gate', cash: await cashBalance(c, a.userId), movements: await cashMovements(c, a.userId, {}, 30) });
-    else res.json({ station: a.station, materials: (await stationMaterials(c, a.station as 'food' | 'drinks')).map((m) => ({ ...m, last_count: m.last_count && { ...m.last_count, qty: Number(m.last_count.qty) } })) });
+    else {
+      res.json({
+        station: a.station,
+        materials: (await stationMaterials(c, a.station as 'food' | 'drinks')).map((m) => ({ ...m, last_count: m.last_count && { ...m.last_count, qty: Number(m.last_count.qty) } })),
+        handover: await openHandover(c, a.station as Station, a.userId),
+      });
+    }
   } finally { c.release(); }
+}));
+/** The shift handover waiting for this cashier, if any (the counter screen reminds them to receive it). */
+scannerRouter.get('/reports/handover', h(async (req, res) => {
+  const a = auth(req);
+  const c = await pool.connect();
+  try { res.json({ handover: await openHandover(c, (a.station ?? 'gate') as Station, a.userId) }); } finally { c.release(); }
 }));
 scannerRouter.get('/reports', h(async (req, res) => {
   const c = await pool.connect();
@@ -268,7 +280,8 @@ scannerRouter.post('/grant-requests', h(async (req, res) => {
 
 
 scannerRouter.get('/catalog', h(async (_req, res) => {
-  res.json(await many(pool, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor FROM catalog_items WHERE active ORDER BY category, name_ar`));
+  res.json(await many(pool, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor FROM catalog_items
+    WHERE active AND (price_points IS NOT NULL OR price_cash_minor IS NOT NULL) ORDER BY category, name_ar`));
 }));
 
 /** FR-10: create an order; the driver confirms on their phone. A printed card pays at once: its owner may have no phone. */

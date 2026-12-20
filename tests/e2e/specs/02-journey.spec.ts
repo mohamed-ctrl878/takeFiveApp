@@ -208,6 +208,10 @@ test('gate cashier reports cash received; the admin approves it; the cashier hol
 
 test('food cashier reports materials received; the admin rejects with a reason; the cashier sees why', async () => {
   await kitchen.goto(URLS.cashier + '/reports');
+  // Three kinds: receiving the shift, handing it over, and materials from the administration.
+  await expect(kitchen.getByRole('button', { name: 'استلام الوردية' })).toBeVisible();
+  await expect(kitchen.getByRole('button', { name: 'تسليم الوردية' })).toBeVisible();
+  await kitchen.getByRole('button', { name: 'خامات من الإدارة' }).click();
   await kitchen.getByLabel(new RegExp(s.material.name)).fill('5');
   await btn(kitchen, 'إرسال للمراجعة').click();
   const sent = kitchen.waitForResponse((r) => r.url().includes('/v1/scanner/reports') && r.request().method() === 'POST');

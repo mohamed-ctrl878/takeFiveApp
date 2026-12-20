@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Coins, Minus, Plus, QrCode, ReceiptText, ShoppingCart, Trash2, UtensilsCrossed } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowLeftRight, ArrowRight, Coins, Minus, Plus, QrCode, ReceiptText, ShoppingCart, Trash2, UtensilsCrossed } from 'lucide-react';
 import { Camera, ActionButton, Empty, ErrorBox, fmtAsset, fmtDateTime, fmtNum, fmtPoints, ic, Notice, Spinner, useLive, useLoad } from '@tf/web-common';
 import { getSnapshot } from '../lib/db';
 import { FoodCounter } from './Food';
@@ -126,8 +127,23 @@ export function Kitchen({ locked }: { locked: boolean }) {
           <button className={points ? 'on' : ''} onClick={() => setPoints(true)}><Coins {...ic} />بيع بالنقاط</button>
         </div>
       )}
+      <HandoverReminder />
       {points && pointsOn ? <KitchenPoints locked={locked} /> : <FoodCounter />}
     </div>
+  );
+}
+
+/** A reminder only: serving never waits for the shift to be received. */
+function HandoverReminder() {
+  const h = useLoad(() => api.get<{ handover: { scanner_name: string; ref: number } | null }>('/v1/scanner/reports/handover'));
+  useLive(api.live, ['handover', 'my_reports'], h.reload);
+  const x = h.data?.handover;
+  if (!x) return null;
+  return (
+    <Notice kind="warn">
+      <span data-testid="handover-reminder">ترك لك {x.scanner_name} الوردية. سجّل ما استلمته.</span>{' '}
+      <Link to="/reports" className="btn small"><ArrowLeftRight {...ic} />استلام الوردية</Link>
+    </Notice>
   );
 }
 

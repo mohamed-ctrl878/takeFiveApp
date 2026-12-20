@@ -1,16 +1,18 @@
 import { useState } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, CheckCircle2, ClipboardList, Clock, Coins, Plus, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, CheckCircle2, ClipboardList, Clock, Coins, Plus, XCircle } from 'lucide-react';
 import {
   ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, fmtNum, ic, Notice, PageHead, Spinner, toast, useLive, useLoad,
 } from '@tf/web-common';
 import { api } from '../lib';
 import { Filters, Kpi, PeriodBar, periodOf, query, Select, useParams, type P } from './Activity';
 
-const KIND_AR: Record<string, string> = { cash_in: 'استلام نقدية', cash_out: 'تسليم نقدية', stock_in: 'استلام خامات', stock_count: 'جرد المتبقي' };
+const KIND_AR: Record<string, string> = {
+  cash_in: 'استلام نقدية', cash_out: 'تسليم نقدية', stock_in: 'استلام خامات من الإدارة', stock_count: 'تسليم وردية (ما تركه)', shift_in: 'استلام وردية (ما استلمه)',
+};
 const STATION_AR: Record<string, string> = { gate: 'البوابة', food: 'الطعام', drinks: 'المشروبات' };
 const MOVE_AR: Record<string, string> = { cash_in: 'استلام من الإدارة', cash_out: 'تسليم للإدارة', paid_cash: 'سحب نقدي لسائق' };
 const qtyText = (q: number, measure: string, unit: string) => (measure === 'weight' ? `${fmtNum(q)} كجم` : `${fmtNum(q)} ${unit}`);
-const TABS: [string, string][] = [['log', 'سجل التقارير'], ['cash', 'نقدية موظفي الإكرامية'], ['stock', 'خامات الطعام والمشروبات'], ['materials', 'قائمة الخامات']];
+const TABS: [string, string][] = [['log', 'سجل التقارير'], ['cash', 'نقدية موظفي الإكرامية'], ['stock', 'خامات الطعام والمشروبات'], ['materials', 'قائمة احتياجات الكاشير']];
 
 /**
  * What cashiers received: cash from the administration (gate) and materials (food and drinks counters), with counts of
@@ -21,7 +23,7 @@ export function StaffReports() {
   const tab = p.get('tab', 'log');
   return (
     <div className="stack">
-      <PageHead title="تقارير الكاشيرات" sub="ما استلمه كل كاشير من الإدارة (نقدية أو خامات) وجرد المتبقي. لا يُحسب تقرير قبل موافقتك" />
+      <PageHead title="تقارير الكاشيرات" sub="ما استلمه كل كاشير من الإدارة (نقدية أو خامات)، وتسليم واستلام الورديات. استلام الوردية المطابق يُعتمد وحده، وعدم المطابقة يصلك إشعاراً" />
       <div className="seg">
         {TABS.map(([k, t]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => p.set({ tab: k === 'log' ? undefined : k, scanner_id: undefined, material_id: undefined, kind: undefined, status: undefined })}>{t}</button>)}
       </div>
@@ -61,7 +63,7 @@ function Log({ p }: { p: P }) {
     <PeriodBar p={p} />
     <Filters p={p}>
       <Select p={p} k="status" label="الحالة" options={[['pending', 'بانتظار المراجعة'], ['approved', 'معتمد'], ['rejected', 'مرفوض']]} />
-      <Select p={p} k="kind" label="النوع" options={[['cash', 'كل النقدية'], ['cash_in', 'استلام نقدية'], ['cash_out', 'تسليم نقدية'], ['stock', 'كل الخامات'], ['stock_in', 'استلام خامات'], ['stock_count', 'جرد المتبقي']]} />
+      <Select p={p} k="kind" label="النوع" options={[['cash', 'كل النقدية'], ['cash_in', 'استلام نقدية'], ['cash_out', 'تسليم نقدية'], ['stock', 'كل الخامات'], ['stock_in', 'استلام خامات من الإدارة'], ['stock_count', 'تسليم وردية'], ['shift_in', 'استلام وردية'], ['mismatch', 'عدم مطابقة فقط']]} />
       <Select p={p} k="station" label="المكان" options={[['gate', 'البوابة'], ['food', 'الطعام'], ['drinks', 'المشروبات']]} />
       <Select p={p} k="scanner_id" label="الكاشير" options={cashiers} />
       <Select p={p} k="material_id" label="الخامة" options={(materials.data ?? []).map((m) => [m.id, `${m.name_ar} (${STATION_AR[m.station]})`])} />
@@ -83,12 +85,22 @@ function Log({ p }: { p: P }) {
             <td className="ltr">{r.ref}</td>
             <td>{fmtDateTime(r.created_at)}</td>
             <td><b>{r.scanner_name}</b><div className="muted small">{STATION_AR[r.station]}{r.device_name ? ` · ${r.device_name}` : ''}</div></td>
-            <td>{KIND_AR[r.kind]}</td>
+            <td>{KIND_AR[r.kind]}
+              {r.mismatch && <div className="small" style={{ color: 'var(--red)', fontWeight: 700 }}><AlertTriangle {...ic} /> عدم مطابقة</div>}
+              {r.handover && <div className="muted small">من {r.handover.scanner_name} (رقم {r.handover.ref})</div>}
+              {r.kind === 'stock_count' && (r.received_by
+                ? <div className="muted small">استلمه {r.received_by.scanner_name} (رقم {r.received_by.ref}){r.received_by.mismatch ? ' بفرق' : ''}</div>
+                : r.status === 'pending' && <div className="muted small">بانتظار الكاشير التالي</div>)}
+            </td>
             <td>{r.amount_minor ? <b>{fmtMoney(r.amount_minor)}</b> : (
-              <ul className="plain small">{r.lines.map((l: any) => <li key={l.material_id}>{l.name_ar}: <b>{qtyText(l.qty, l.measure, l.unit_ar)}</b></li>)}</ul>
+              <ul className="plain small">{r.lines.map((l: any) => {
+                const d = r.diff?.find((x: any) => x.material_id === l.material_id);
+                return <li key={l.material_id} style={d ? { color: 'var(--red)' } : undefined}>{l.name_ar}: <b>{qtyText(l.qty, l.measure, l.unit_ar)}</b>
+                  {d && <> (تُرك {qtyText(d.left, d.measure, d.unit_ar)}، الفرق {d.diff > 0 ? '+' : '−'}{qtyText(Math.abs(d.diff), d.measure, d.unit_ar)})</>}</li>;
+              })}</ul>
             )}</td>
             <td className="small">{r.note ?? '—'}</td>
-            <td><Badge status={r.status} />{r.decided_by_name && <div className="muted small">{r.decided_by_name} · {fmtDateTime(r.decided_at)}{r.decision_note ? `: ${r.decision_note}` : ''}</div>}</td>
+            <td><Badge status={r.status} />{r.auto_approved && <div className="muted small">تلقائي: {r.decision_note}</div>}{r.decided_by_name && <div className="muted small">{r.decided_by_name} · {fmtDateTime(r.decided_at)}{r.decision_note ? `: ${r.decision_note}` : ''}</div>}</td>
             <td>{r.status === 'pending' && <div className="row" style={{ flexWrap: 'nowrap' }}>
               <ActionButton className="btn small" confirm={`اعتماد ${KIND_AR[r.kind]} من ${r.scanner_name}؟`}
                 confirmBody={r.amount_minor ? `المبلغ: ${fmtMoney(r.amount_minor)}` : 'تأكد أن الكميات مطابقة لما سُلّم فعلاً.'} onClick={() => approve(r)}>اعتماد</ActionButton>
@@ -163,11 +175,11 @@ function Stock({ p }: { p: P }) {
     <PeriodBar p={p} />
     <Filters p={p}><Select p={p} k="station" label="المكان" options={[['food', 'الطعام'], ['drinks', 'المشروبات']]} /></Filters>
     <Notice>
-      الاستهلاك = جرد البداية + ما استُلم بعده − جرد النهاية، بين آخر جرد معتمد قبل بداية الفترة (أو أول جرد فيها) وآخر جرد معتمد فيها.
+      الاستهلاك = جرد البداية + ما استُلم بعده − جرد النهاية، بين آخر جرد معتمد قبل بداية الفترة (أو أول جرد فيها) وآخر جرد معتمد فيها. تسليم الوردية واستلامها كلاهما جرد.
       إذا رُبطت الخامة ببند طعام، يظهر بجانبها عدد ما صُرف من هذا البند بين الجردين، ونصيب الوحدة الواحدة.
     </Notice>
     <ErrorBox error={data.error} />
-    {!data.data ? <Spinner /> : !data.data.materials.length ? <Empty>لا توجد خامات. أضفها من «قائمة الخامات»</Empty> : (
+    {!data.data ? <Spinner /> : !data.data.materials.length ? <Empty>لا توجد خامات. أضفها من «قائمة احتياجات الكاشير»</Empty> : (
       <div className="table-wrap"><table>
         <thead><tr><th>الخامة</th><th>المكان</th><th>استُلم في الفترة</th><th>آخر جرد</th><th>بين الجردين</th><th>الاستهلاك</th><th>المصروف للسائقين</th><th>لكل وحدة مصروفة</th></tr></thead>
         <tbody>{data.data.materials.map((m: any) => (
@@ -211,7 +223,8 @@ function Materials() {
   };
   return <>
     <div className="card stack">
-      <div className="card-head"><h2><Plus {...ic} />خامة جديدة</h2></div>
+      <div className="card-head"><h2><Plus {...ic} />صنف جديد في قائمة احتياجات الكاشير</h2></div>
+      <p className="muted small" style={{ margin: 0 }}>ما يستلمه ويسلّمه كاشير الطعام (عيش، جبن، فول...) وكاشير المشروبات (سكر، بن، لبن...) كل وردية.</p>
       <div className="toolbar" style={{ margin: 0 }}>
         <Field label="الاسم"><input value={m.name_ar} onChange={(e) => setM({ ...m, name_ar: e.target.value })} placeholder="مثلاً: سكر" /></Field>
         <Field label="المكان"><select value={m.station} onChange={(e) => setM({ ...m, station: e.target.value })}><option value="drinks">المشروبات</option><option value="food">الطعام</option></select></Field>

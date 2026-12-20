@@ -148,3 +148,17 @@ A driver or companion who arrives with neither the phone nor the printed card ca
   - `visits.manual_id` and `orders.manual_id` link what was given; the reports show «بدون هاتف».
   - Audit rows carry `manual_id`, and the driver is notified every time.
 - **Settings** (owner): `manualIdentify.enabled` (default on), and `manualIdentify.dailyCap` (PIN identifications per cashier per day, default 10). Both are on «الحدود والأسباب».
+
+## Shift handover at the food and drinks counters; meal options (migration 016)
+
+- One cashier per counter at a time. At the end of a shift the cashier counts what they leave («تسليم الوردية», `stock_count`).
+  The next cashier of the same counter sees it and receives it («استلام الوردية», `shift_in`): accepts it as it is, corrects
+  it, or counts from scratch. Both are full counts of the counter's list («قائمة احتياجات الكاشير», set by the administration).
+- Equal quantities approve both reports by themselves (`auto_approved`). Any difference keeps both pending and sends the
+  administration an urgent «عدم مطابقة» notification with the materials that differ; the previous cashier is told too.
+- A handover waits for the next cashier, not for the administration: it is not counted in the pending badge until received.
+- The counter screen reminds the cashier to receive a waiting handover; serving is never blocked.
+- Materials received from the administration (`stock_in`) are unchanged.
+- Meal options: a menu item linked to a meal kind needs no sale price (e.g. «ساندويتش فول» and «ساندويتش بطاطس» under
+  «ساندويتش»). The cashier picks the option; the person sees only the kind. Items without a price are never sold.
+
