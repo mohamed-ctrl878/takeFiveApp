@@ -13,14 +13,19 @@ import { period, Where } from './reports.js';
  *
  * A gate cashier's cash = approved cash_in − approved cash_out − cash withdrawals they paid to drivers.
  * A material's use between two approved counts = first count + approved receipts in between − second count.
+ *
+ * Shift handover (migration 016): at the end of a shift the cashier counts what they leave (stock_count). The next cashier
+ * of the same counter receives it (shift_in, also a full count). Equal quantities approve both by themselves; a difference
+ * waits for the administration, which is told at once. Both are counts for the use above.
  */
 
 export type Station = 'gate' | 'food' | 'drinks';
-export type ReportKind = 'cash_in' | 'cash_out' | 'stock_in' | 'stock_count';
-export const KINDS_FOR: Record<Station, ReportKind[]> = { gate: ['cash_in', 'cash_out'], food: ['stock_in', 'stock_count'], drinks: ['stock_in', 'stock_count'] };
+export type ReportKind = 'cash_in' | 'cash_out' | 'stock_in' | 'stock_count' | 'shift_in';
+const COUNTS = `('stock_count','shift_in')`;
+export const KINDS_FOR: Record<Station, ReportKind[]> = { gate: ['cash_in', 'cash_out'], food: ['stock_in', 'stock_count', 'shift_in'], drinks: ['stock_in', 'stock_count', 'shift_in'] };
 
 export const KIND_AR: Record<ReportKind, string> = {
-  cash_in: 'استلام نقدية من الإدارة', cash_out: 'تسليم نقدية للإدارة', stock_in: 'استلام خامات', stock_count: 'جرد المتبقي',
+  cash_in: 'استلام نقدية من الإدارة', cash_out: 'تسليم نقدية للإدارة', stock_in: 'استلام خامات من الإدارة', stock_count: 'ما تركته (تسليم الوردية)', shift_in: 'ما استلمته (استلام الوردية)',
 };
 const money = (m: number | string) => `${(Number(m) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م`;
 const qtyText = (q: number, measure: string, unit: string) => measure === 'weight' ? `${q} كجم` : `${q} ${unit}`;
@@ -28,7 +33,9 @@ const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
 export const reportInput = z.object({
   client_key: z.string().uuid(),
-  kind: z.enum(['cash_in', 'cash_out', 'stock_in', 'stock_count']),
+  kind: z.enum(['cash_in', 'cash_out', 'stock_in', 'stock_count', 'shift_in']),
+  /** shift_in: the handover the cashier saw. Another one arrived meanwhile → conflict, so they look again. */
+  handover_id: z.string().uuid().optional(),
   amount_minor: z.number().int().positive().max(100_000_000).optional(),
   note: z.string().trim().max(300).optional().transform((s) => s || undefined),
   lines: z.array(z.object({ material_id: z.string().uuid(), qty: z.number().min(0).max(1_000_000) })).max(100).optional(),
@@ -125,7 +132,7 @@ export async function stationMaterials(c: Db, station: 'food' | 'drinks') {
   return many(c,
     `SELECT m.id, m.name_ar, m.measure, m.unit_ar, m.sort,
        (SELECT json_build_object('qty', l.qty, 'at', r.created_at) FROM staff_report_lines l JOIN staff_reports r ON r.id = l.report_id
-         WHERE l.material_id = m.id AND r.kind = 'stock_count' AND r.status = 'approved' ORDER BY r.created_at DESC LIMIT 1) AS last_count
+         WHERE l.material_id = m.id AND r.kind IN ${COUNTS} AND r.status = 'approved' ORDER BY r.created_at DESC LIMIT 1) AS last_count
      FROM stock_materials m WHERE m.station = $1 AND m.active ORDER BY m.sort, m.name_ar`, [station]);
 }
 
@@ -149,7 +156,7 @@ export async function stockSummary(c: Db, f: z.infer<typeof stockFilter>) {
   const out = [];
   for (const m of mats) {
     const mine = lines.filter((l) => l.material_id === m.id).map((l) => ({ kind: l.kind, at: new Date(l.at), qty: Number(l.qty) }));
-    const counts = mine.filter((l) => l.kind === 'stock_count');
+    const counts = mine.filter((l) => l.kind === 'stock_count' || l.kind === 'shift_in');
     const ins = mine.filter((l) => l.kind === 'stock_in');
     const received = ins.filter((l) => l.at >= b.from).reduce((s, l) => s + l.qty, 0);
     const start = [...counts].reverse().find((x) => x.at <= b.from) ?? counts.find((x) => x.at > b.from);
@@ -177,6 +184,37 @@ export async function stockSummary(c: Db, f: z.infer<typeof stockFilter>) {
   return { materials: out };
 }
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
+
+// ───────── Shift handover ─────────
+
+/**
+ * The handover waiting at this counter for this cashier: the counter's latest «what I left», by someone else, not received
+ * yet and not rejected. An older one is never offered: the latest count is what is there.
+ */
+export async function openHandover(c: Db, station: Station, scannerId: string, lock = false) {
+  if (station === 'gate') return null;
+  const last = await one(c,
+    `SELECT r.id, r.scanner_id, r.status FROM staff_reports r WHERE r.station = $1 AND r.kind = 'stock_count'
+     ORDER BY r.created_at DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`, [station]);
+  if (!last || last.scanner_id === scannerId || last.status === 'rejected') return null;
+  if (await one(c, `SELECT 1 FROM staff_reports WHERE handover_id = $1`, [last.id])) return null;
+  // Received in another way already: this cashier counted the counter after it.
+  if (await one(c, `SELECT 1 FROM staff_reports r JOIN staff_reports h ON h.id = $1
+                    WHERE r.scanner_id = $2 AND r.station = $3 AND r.kind = 'shift_in' AND r.created_at > h.created_at`, [last.id, scannerId, station])) return null;
+  return reportView(c, last.id);
+}
+
+type QtyLine = { material_id: string; name_ar: string; measure: string; unit_ar: string; qty: number };
+/** Materials whose quantity differs between what was left and what was received (a missing line counts as zero). */
+export function handoverDiff(left: QtyLine[], received: QtyLine[]) {
+  const ids = [...new Set([...left, ...received].map((l) => l.material_id))];
+  return ids.flatMap((id) => {
+    const a = left.find((l) => l.material_id === id); const b = received.find((l) => l.material_id === id);
+    const m = (a ?? b)!;
+    const l = Number(a?.qty ?? 0); const r = Number(b?.qty ?? 0);
+    return Math.round(l * 1000) === Math.round(r * 1000) ? [] : [{ material_id: id, name_ar: m.name_ar, measure: m.measure, unit_ar: m.unit_ar, left: l, received: r, diff: round3(r - l) }];
+  });
+}
 
 // ───────── Reports: create, decide, list ─────────
 
@@ -216,26 +254,61 @@ export async function createReport(c: Db, a: { input: ReportInput; scannerId: st
       lineRows = lineRows.filter((l) => l.qty > 0);
       if (!lineRows.length) throw new DomainError('VALIDATION_FAILED', 'Nothing received', { field: 'lines' });
     } else {
-      // A count is a full count: every material of the counter, zero included.
+      // A count (what is left, or what was received from the previous shift) is a full count: every material, zero included.
       const missing = mats.filter((m) => !lineRows.some((l) => l.material_id === m.id)).map((m) => m.name_ar);
       if (!mats.length) throw new DomainError('VALIDATION_FAILED', 'No materials are set for your counter', { field: 'lines' });
       if (missing.length) throw new DomainError('VALIDATION_FAILED', 'Count every material', { field: 'lines', missing });
     }
   }
+  if (b.handover_id && b.kind !== 'shift_in') throw new DomainError('VALIDATION_FAILED', 'Only a shift receipt follows a handover', { field: 'handover_id' });
+  // A receipt always answers the handover waiting at the counter, whether accepted, corrected or counted anew.
+  const handover = b.kind === 'shift_in' ? await openHandover(c, a.station, a.scannerId, true) : null;
+  if (b.kind === 'shift_in' && (b.handover_id ?? null) !== (handover?.id ?? null) && b.handover_id) {
+    throw new DomainError('CONFLICT', 'The handover changed: look at it again', { handover_id: handover?.id ?? null });
+  }
+  const diff = handover ? handoverDiff(handover.lines, lineRows) : [];
+  const matched = !!handover && diff.length === 0;
   const r = await one(c,
-    `INSERT INTO staff_reports (client_key, kind, scanner_id, device_id, station, amount_minor, note) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, ref`,
-    [b.client_key, b.kind, a.scannerId, a.deviceId, a.station, cash ? b.amount_minor : null, b.note ?? null]);
+    `INSERT INTO staff_reports (client_key, kind, scanner_id, device_id, station, amount_minor, note, handover_id, mismatch,
+       status, auto_approved, decided_at, decision_note)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, $10, $11, CASE WHEN $11 THEN now() END, $12) RETURNING id, ref`,
+    [b.client_key, b.kind, a.scannerId, a.deviceId, a.station, cash ? b.amount_minor : null, b.note ?? null,
+      handover?.id ?? null, b.kind === 'shift_in' ? diff.length > 0 : null,
+      matched ? 'approved' : 'pending', matched, matched ? `مطابق لتسليم رقم ${handover!.ref}` : null]);
   for (const l of lineRows) {
     await c.query(`INSERT INTO staff_report_lines (report_id, material_id, qty) VALUES ($1,$2,$3)`, [r.id, l.material_id, l.qty]);
   }
   await audit(c, a.actor, `staff_report.${b.kind}`, 'staff_report', r.id, {
     ref: Number(r.ref), amount_minor: b.amount_minor, note: b.note, lines: lineRows.map((l) => ({ material: l.name_ar, qty: l.qty })),
+    ...(handover ? { handover_ref: handover.ref, mismatch: diff.map((d) => ({ material: d.name_ar, left: d.left, received: d.received })) } : {}),
   });
   const who = await one(c, `SELECT name FROM users WHERE id = $1`, [a.scannerId]);
-  const what = cash ? money(b.amount_minor!) : lineRows.slice(0, 4).map((l) => `${l.name_ar} ${qtyText(l.qty, l.measure, l.unit_ar)}`).join('، ') + (lineRows.length > 4 ? '…' : '');
-  const { rows: admins } = await c.query(`SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`);
-  for (const ad of admins) {
-    await notifyUser(c, ad.id, 'staff_report.pending', `${KIND_AR[b.kind]} يحتاج مراجعة`, `${who.name}: ${what}`, { staff_report_id: r.id });
+  const lineText = (ls: { name_ar: string; measure: string; unit_ar: string }[], q: (l: any) => string) =>
+    ls.slice(0, 4).map((l) => `${l.name_ar} ${q(l)}`).join('، ') + (ls.length > 4 ? '…' : '');
+  const what = cash ? money(b.amount_minor!) : lineText(lineRows, (l) => qtyText(l.qty, l.measure, l.unit_ar));
+  const admins = async () => (await c.query(`SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`)).rows as { id: string }[];
+
+  if (handover) {
+    if (matched) {
+      // The next cashier found exactly what was left: the handover needs no one else.
+      if (handover.status === 'pending') {
+        await c.query(`UPDATE staff_reports SET status = 'approved', auto_approved = true, decided_at = now(), decision_note = $2 WHERE id = $1`,
+          [handover.id, `استلمه ${who.name} مطابقاً (تقرير رقم ${r.ref})`]);
+      }
+      await notifyUser(c, handover.scanner_id, 'staff_report.received', `استلم ${who.name} ورديتك`, 'الكميات مطابقة لما تركته', { staff_report_id: handover.id });
+    } else {
+      const d = lineText(diff, (x) => `تُرك ${qtyText(x.left, x.measure, x.unit_ar)} واستُلم ${qtyText(x.received, x.measure, x.unit_ar)}`);
+      for (const ad of await admins()) {
+        await notifyUser(c, ad.id, 'staff_report.mismatch', `عدم مطابقة في تسليم وردية ${a.station === 'food' ? 'الطعام' : 'المشروبات'}`,
+          `${handover.scanner_name} ← ${who.name}: ${d}`, { staff_report_id: r.id });
+      }
+      await notifyUser(c, handover.scanner_id, 'staff_report.received', `استلم ${who.name} ورديتك بفرق في الكميات`, d, { staff_report_id: handover.id });
+    }
+  } else if (b.kind !== 'stock_count') {
+    // What a cashier left waits for the next cashier, not for the administration.
+    for (const ad of await admins()) {
+      await notifyUser(c, ad.id, 'staff_report.pending', `${KIND_AR[b.kind]} يحتاج مراجعة`, `${who.name}: ${what}`, { staff_report_id: r.id });
+    }
   }
   return { report: await reportView(c, r.id), replayed: false };
 }
@@ -261,16 +334,31 @@ export async function decideReport(c: Db, a: { id: string; approve: boolean; not
   return reportView(c, r.id);
 }
 
+const LINES = (id: string) => `COALESCE((SELECT json_agg(json_build_object('material_id', m.id, 'name_ar', m.name_ar, 'measure', m.measure, 'unit_ar', m.unit_ar, 'qty', l.qty)
+      ORDER BY m.sort, m.name_ar) FROM staff_report_lines l JOIN stock_materials m ON m.id = l.material_id WHERE l.report_id = ${id}), '[]')`;
+
 const REPORT_SELECT = `
   SELECT r.id, r.ref, r.kind, r.station, r.amount_minor, r.note, r.status, r.created_at, r.decided_at, r.decision_note,
+    r.auto_approved, r.mismatch, r.handover_id,
     r.scanner_id, s.name AS scanner_name, x.name AS decided_by_name, sd.name AS device_name,
-    COALESCE((SELECT json_agg(json_build_object('material_id', m.id, 'name_ar', m.name_ar, 'measure', m.measure, 'unit_ar', m.unit_ar, 'qty', l.qty)
-      ORDER BY m.sort, m.name_ar) FROM staff_report_lines l JOIN stock_materials m ON m.id = l.material_id WHERE l.report_id = r.id), '[]') AS lines
+    ${LINES('r.id')} AS lines,
+    -- shift_in: the handover it received · stock_count: who received it
+    CASE WHEN r.handover_id IS NOT NULL THEN (SELECT json_build_object('id', h.id, 'ref', h.ref, 'scanner_name', hs.name, 'created_at', h.created_at, 'lines', ${LINES('h.id')})
+      FROM staff_reports h JOIN users hs ON hs.id = h.scanner_id WHERE h.id = r.handover_id) END AS handover,
+    CASE WHEN r.kind = 'stock_count' THEN (SELECT json_build_object('id', g.id, 'ref', g.ref, 'scanner_name', gs.name, 'created_at', g.created_at, 'mismatch', g.mismatch)
+      FROM staff_reports g JOIN users gs ON gs.id = g.scanner_id WHERE g.handover_id = r.id) END AS received_by
   FROM staff_reports r JOIN users s ON s.id = r.scanner_id LEFT JOIN users x ON x.id = r.decided_by LEFT JOIN scanner_devices sd ON sd.id = r.device_id`;
 
-const shape = (r: any) => r && {
-  ...r, ref: Number(r.ref), amount_minor: num(r.amount_minor),
-  lines: (r.lines as any[]).map((l) => ({ ...l, qty: Number(l.qty) })),
+const numLines = (ls: any[]) => ls.map((l) => ({ ...l, qty: Number(l.qty) }));
+const shape = (r: any) => {
+  if (!r) return r;
+  const lines = numLines(r.lines);
+  const handover = r.handover && { ...r.handover, ref: Number(r.handover.ref), lines: numLines(r.handover.lines) };
+  return {
+    ...r, ref: Number(r.ref), amount_minor: num(r.amount_minor), lines, handover,
+    received_by: r.received_by && { ...r.received_by, ref: Number(r.received_by.ref) },
+    diff: handover ? handoverDiff(handover.lines, lines) : [],
+  };
 };
 
 export async function reportView(c: Db, id: string) {
@@ -279,7 +367,7 @@ export async function reportView(c: Db, id: string) {
 
 export const reportFilter = z.object({
   ...period,
-  kind: z.enum(['cash_in', 'cash_out', 'stock_in', 'stock_count', 'cash', 'stock']).optional(),
+  kind: z.enum(['cash_in', 'cash_out', 'stock_in', 'stock_count', 'shift_in', 'cash', 'stock', 'mismatch']).optional(),
   status: z.enum(['pending', 'approved', 'rejected']).optional(),
   station: z.enum(['gate', 'food', 'drinks']).optional(),
   scanner_id: z.string().uuid().optional(),
@@ -292,7 +380,8 @@ export async function listReports(c: Db, f: z.infer<typeof reportFilter>, tz: st
   const w = new Where();
   w.period('r.created_at', tz, f);
   if (f.kind === 'cash') w.add(`r.kind IN ('cash_in','cash_out')`);
-  else if (f.kind === 'stock') w.add(`r.kind IN ('stock_in','stock_count')`);
+  else if (f.kind === 'stock') w.add(`r.kind IN ('stock_in','stock_count','shift_in')`);
+  else if (f.kind === 'mismatch') w.add(`r.mismatch`);
   else if (f.kind) w.add(`r.kind = ${w.p(f.kind)}`);
   if (f.status) w.add(`r.status = ${w.p(f.status)}`);
   if (f.station) w.add(`r.station = ${w.p(f.station)}`);

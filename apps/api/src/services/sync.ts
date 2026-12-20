@@ -54,7 +54,8 @@ export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
   const vcs = await many(c, `SELECT id, code, name_ar, name_en, reward_points, active, member_type FROM vehicle_classes ORDER BY code`);
   const options = await rewardOptions(c);
   const rv = await one(c, `SELECT max(version) AS v FROM rules_versions`);
-  const catalog = await many(c, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor, active FROM catalog_items ORDER BY category, name_ar`);
+  const catalog = await many(c, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor, active FROM catalog_items
+    WHERE price_points IS NOT NULL OR price_cash_minor IS NOT NULL ORDER BY category, name_ar`); // meal options are not sold
   const recent = await many(c,
     `SELECT driver_id, max(occurred_at) AS last_reward_at FROM visits
      WHERE txn_id IS NOT NULL AND occurred_at > now() - make_interval(mins => $1) GROUP BY driver_id`, [settings.cooldownMinutes]);

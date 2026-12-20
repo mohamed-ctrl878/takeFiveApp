@@ -278,7 +278,7 @@ adminRouter.get('/catalog-items', h(async (_req, res) => {
 }));
 adminRouter.post('/catalog-items', h(async (req, res) => {
   const b = itemSchema.parse(req.body);
-  if (b.price_points == null && b.price_cash_minor == null) throw new DomainError('VALIDATION_FAILED', 'At least one price is required');
+  if (b.price_points == null && b.price_cash_minor == null && !b.food_kind_id) throw new DomainError('VALIDATION_FAILED', 'A price is required, unless the item is a meal option');
   const row = await tx(async (c) => {
     const r = await one(c,
       `INSERT INTO catalog_items (name_ar, name_en, category, price_points, price_cash_minor, active, food_kind_id)
@@ -296,7 +296,7 @@ adminRouter.patch('/catalog-items/:id', h(async (req, res) => {
     const before = await one(c, `SELECT * FROM catalog_items WHERE id = $1 FOR UPDATE`, [id]);
     if (!before) throw new DomainError('NOT_FOUND');
     const next = { ...before, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined)) };
-    if (next.price_points == null && next.price_cash_minor == null) throw new DomainError('VALIDATION_FAILED', 'At least one price is required');
+    if (next.price_points == null && next.price_cash_minor == null && !next.food_kind_id) throw new DomainError('VALIDATION_FAILED', 'A price is required, unless the item is a meal option');
     const r = await one(c,
       `UPDATE catalog_items SET name_ar=$2, name_en=$3, category=$4, price_points=$5, price_cash_minor=$6, active=$7, food_kind_id=$8
        WHERE id=$1 RETURNING *`,
@@ -698,7 +698,9 @@ adminRouter.get('/reports/summary', h(async (req, res) => {
               (SELECT count(*) FROM grant_requests WHERE status = 'pending')::int AS grant_requests,
               (SELECT count(*) FROM food_extra_requests WHERE status = 'pending' AND expires_at > now())::int AS food_requests,
               (SELECT count(*) FROM manual_identifications WHERE status = 'pending' AND created_at > now() - interval '120 minutes')::int AS identify_requests,
-              (SELECT count(*) FROM staff_reports WHERE status = 'pending')::int AS staff_reports,
+              -- What a cashier left waits for the next cashier first, not for the administration.
+              (SELECT count(*) FROM staff_reports r WHERE r.status = 'pending'
+                AND NOT (r.kind = 'stock_count' AND NOT EXISTS (SELECT 1 FROM staff_reports g WHERE g.handover_id = r.id)))::int AS staff_reports,
               (SELECT count(*) FROM flagged_events WHERE status = 'open')::int AS flagged,
               (SELECT count(*) FROM anomaly_alerts WHERE status = 'open')::int AS alerts`);
     const liabilities = await one(c,

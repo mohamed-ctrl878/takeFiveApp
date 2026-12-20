@@ -11,7 +11,7 @@ const pounds = (minor: number | null | undefined) => (minor == null ? '' : Strin
 interface FoodKind { id: string; code: string; name_ar: string; sort: number; extra_max: number; station: 'food' | 'drinks'; active: boolean }
 
 /** Food kinds of the visit meal. extra_max: what a kitchen cashier may add per person per visit without asking. */
-function FoodKinds({ kinds, onSaved }: { kinds: FoodKind[]; onSaved: () => Promise<unknown> }) {
+function FoodKinds({ kinds, items, onSaved }: { kinds: FoodKind[]; items: any[]; onSaved: () => Promise<unknown> }) {
   const empty = { id: '', code: '', name_ar: '', extra_max: '1', sort: '0', station: 'food', active: true };
   const [f, setF] = useState(empty);
   const [error, setError] = useState<unknown>();
@@ -21,6 +21,16 @@ function FoodKinds({ kinds, onSaved }: { kinds: FoodKind[]; onSaved: () => Promi
     try {
       if (f.id) await api.patch(`/v1/admin/food/kinds/${f.id}`, body); else await api.post('/v1/admin/food/kinds', body);
       toast(f.id ? 'تم حفظ البند' : 'تمت إضافة البند'); setF(empty); await onSaved();
+    } catch (e) { setError(e); }
+  };
+  /** A meal option (sandwich: beans, potatoes...): the cashier picks it, the person sees only the kind. No price needed. */
+  const addOption = async (k: FoodKind) => {
+    const name = await askText(`اختيار جديد في «${k.name_ar}»`, { label: 'اسم الاختيار كما يراه الكاشير', body: k.station === 'drinks' ? 'مثلاً: شاي، قهوة تركي' : 'مثلاً: ساندويتش فول، ساندويتش بطاطس', confirmText: 'إضافة' });
+    if (!name?.trim()) return;
+    setError(undefined);
+    try {
+      await api.post('/v1/admin/catalog-items', { name_ar: name.trim(), category: k.station === 'drinks' ? 'مشروبات' : 'مأكولات', food_kind_id: k.id });
+      toast('أُضيف الاختيار'); await onSaved();
     } catch (e) { setError(e); }
   };
   return (
@@ -41,10 +51,17 @@ function FoodKinds({ kinds, onSaved }: { kinds: FoodKind[]; onSaved: () => Promi
       <ErrorBox error={error} />
       {kinds.length > 0 && (
         <div className="table-wrap"><table>
-          <thead><tr><th>البند</th><th>يصرفه</th><th className="num">الزيادة المسموحة</th><th>الحالة</th><th /></tr></thead>
+          <thead><tr><th>البند (يراه السائق)</th><th>الاختيارات (يراها الكاشير)</th><th>يصرفه</th><th className="num">الزيادة المسموحة</th><th>الحالة</th><th /></tr></thead>
           <tbody>{kinds.map((k) => (
             <tr key={k.id} style={{ opacity: k.active ? 1 : 0.5 }}>
-              <td>{k.name_ar} <span className="muted small ltr">{k.code}</span></td><td>{k.station === 'drinks' ? 'المشروبات' : 'الطعام'}</td><td className="num">{k.extra_max}</td>
+              <td>{k.name_ar} <span className="muted small ltr">{k.code}</span></td>
+              <td data-testid={`options-${k.code}`}>
+                <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
+                  {items.filter((i) => i.food_kind_id === k.id).map((i) => <span key={i.id} className={`badge ${i.active ? 's-active' : 's-suspended'}`}>{i.name_ar}</span>)}
+                  <button className="btn small ghost" onClick={() => void addOption(k)}><Plus {...ic} />اختيار</button>
+                </div>
+              </td>
+              <td>{k.station === 'drinks' ? 'المشروبات' : 'الطعام'}</td><td className="num">{k.extra_max}</td>
               <td><span className={`badge ${k.active ? 's-active' : 's-suspended'}`}>{k.active ? 'مفعّل' : 'موقوف'}</span></td>
               <td><button className="btn small ghost" onClick={() => setF({ id: k.id, code: k.code, name_ar: k.name_ar, extra_max: String(k.extra_max), sort: String(k.sort), station: k.station, active: k.active })}><Pencil {...ic} />تعديل</button></td>
             </tr>
@@ -79,10 +96,10 @@ export function Catalog() {
   return (
     <div className="stack">
       <PageHead title="الأصناف والأسعار" sub="ما يُصرف من وجبة الزيارة، وما يمكن شراؤه بالنقاط أو بالرصيد النقدي" />
-      <FoodKinds kinds={kinds} onSaved={food.reload} />
+      <FoodKinds kinds={kinds} items={list.data ?? []} onSaved={() => Promise.all([food.reload(), list.reload()])} />
       <div className="card">
         <div className="card-head"><h2>{f.id ? <><Pencil {...ic} />تعديل صنف</> : <><Plus {...ic} />صنف جديد</>}</h2></div>
-        <p className="muted small">الصنف الذي ليس له سعر بالنقاط لا يمكن دفعه بالنقاط (مثل السجائر).</p>
+        <p className="muted small">الصنف الذي ليس له سعر بالنقاط لا يمكن دفعه بالنقاط (مثل السجائر). الصنف المربوط ببند وجبة بدون أي سعر هو اختيار للوجبة فقط ولا يُباع.</p>
         <div className="toolbar">
           <Field label="الاسم"><input value={f.name_ar} onChange={(e) => setF({ ...f, name_ar: e.target.value })} /></Field>
           <Field label="القسم"><input value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} /></Field>
@@ -92,7 +109,7 @@ export function Catalog() {
             <option value="">لا يُصرف من الوجبة</option>{kinds.filter((k) => k.active || k.id === f.food_kind_id).map((k) => <option key={k.id} value={k.id}>{k.name_ar}</option>)}
           </select></Field>
           <label className="check"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> متاح للبيع</label>
-          <ActionButton disabled={!f.name_ar || (!f.price_points && !f.price_cash)} onClick={save}>{f.id ? 'حفظ' : 'إضافة'}</ActionButton>
+          <ActionButton disabled={!f.name_ar || (!f.price_points && !f.price_cash && !f.food_kind_id)} onClick={save}>{f.id ? 'حفظ' : 'إضافة'}</ActionButton>
           {f.id && <button className="btn ghost" onClick={() => setF(empty)}>إلغاء</button>}
         </div>
         <ErrorBox error={error} />
@@ -103,7 +120,7 @@ export function Catalog() {
           <tbody>{list.data.map((i: any) => (
             <tr key={i.id} style={{ opacity: i.active ? 1 : 0.5 }}>
               <td>{i.name_ar}</td><td>{i.category}</td><td>{kindName(i.food_kind_id) ?? '—'}</td><td className="num">{i.price_points ?? '—'}</td><td className="num">{i.price_cash_minor ? fmtMoney(i.price_cash_minor) : '—'}</td>
-              <td><span className={`badge ${i.active ? 's-active' : 's-suspended'}`}>{i.active ? 'متاح' : 'موقوف'}</span></td>
+              <td><span className={`badge ${i.active ? 's-active' : 's-suspended'}`}>{!i.active ? 'موقوف' : i.price_points == null && i.price_cash_minor == null ? 'اختيار وجبة فقط' : 'متاح'}</span></td>
               <td><button className="btn small ghost" onClick={() => { setF({ id: i.id, name_ar: i.name_ar, category: i.category, price_points: i.price_points ? String(i.price_points) : '', price_cash: pounds(i.price_cash_minor), active: i.active, food_kind_id: i.food_kind_id ?? '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil {...ic} />تعديل</button></td>
             </tr>
           ))}</tbody>
