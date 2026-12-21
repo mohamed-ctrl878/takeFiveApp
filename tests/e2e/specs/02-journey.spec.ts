@@ -306,6 +306,27 @@ test('gate reads a code from a hardware reader that types like a keyboard; slow 
   await expect(gate.locator('.camera')).toBeVisible();
 });
 
+test('gate keeps working without internet: the device says it is ready, the app opens offline, the driver card comes from the device', async () => {
+  await driver.goto(URLS.driver + '/');
+  await gate.goto(URLS.cashier + '/queue');
+  const ready = gate.getByTestId('offline-ready');
+  for (const row of ['app', 'data', 'window']) await expect(ready.getByTestId(`ready-${row}`)).toHaveAttribute('data-ok', 'true', { timeout: 20_000 });
+  await expect(ready.locator('.badge')).toHaveText('جاهز');
+  const qr = await driverQr(driver);
+  await gate.context().setOffline(true);
+  try {
+    await gate.reload(); // the app files come from the device
+    await expect(gate.getByText(/بدون إنترنت · العمل مستمر/)).toBeVisible();
+    await gate.getByRole('link', { name: 'مسح' }).click();
+    await showToCamera(gate, qr);
+    await expect(gate.getByText('النقاط (آخر معروف)')).toBeVisible(); // checked on the device with the saved keys
+    await showToCamera(gate, null);
+  } finally {
+    await gate.context().setOffline(false);
+  }
+  await expect(gate.getByText(/بدون إنترنت · العمل مستمر/)).toHaveCount(0);
+});
+
 test('admin turns InstaPay off; the driver\'s withdrawal form stops offering it; turned on again', async () => {
   if (s.seed.role !== 'owner') {
     // Staging signs in as a manager, never the owner: the switches are the owner's alone, so they must be shown locked.

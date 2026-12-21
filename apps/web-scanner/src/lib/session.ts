@@ -1,6 +1,7 @@
 import { createApi } from '@tf/web-common';
 
-export const api = createApi({ storageKey: 'tf.scanner.tokens' });
+/** 15 s: past that, a sale or a reward is saved on the device and uploaded later (same id, so it counts once). */
+export const api = createApi({ storageKey: 'tf.scanner.tokens', timeoutMs: 15_000 });
 
 /** Device credentials issued by the admin console (doc 05 §2: staff login is device-bound). */
 export interface DeviceCreds { device_id: string; device_secret: string }

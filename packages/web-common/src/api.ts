@@ -15,6 +15,12 @@ export interface ApiOptions {
   storageKey: string;
   base?: string;
   onLogout?: () => void;
+  /**
+   * Gives up on a request after this many milliseconds and reports it as no connection, so a weak signal that
+   * neither answers nor fails moves the work to the offline path instead of leaving the screen waiting.
+   * Reads (GET) are left alone: they run in the background and a large refresh may need longer.
+   */
+  timeoutMs?: number;
 }
 
 export type Api = ReturnType<typeof createApi>;
@@ -54,6 +60,7 @@ export function createApi(opts: ApiOptions) {
           ...headers,
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: opts.timeoutMs && method !== 'GET' ? AbortSignal.timeout(opts.timeoutMs) : undefined,
       });
     } catch {
       throw new ApiError('NETWORK', 0, { detail: 'Network error' });
