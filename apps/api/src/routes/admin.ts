@@ -22,6 +22,7 @@ import { cancelCard, cardsForPrint, createCards, linkCard } from '../services/ca
 import { adjustFood, decideExtra, foodHistory, foodWallet } from '../services/food.js';
 import { clearPin, decideIdentify, IDENTIFY_SELECT, IDENTIFY_STATUS, pinState, setPin } from '../services/manual-id.js';
 import { withdrawalRoutes } from './withdrawals.js';
+import { getRecipe, recipeInput, setRecipe } from '../services/recipes.js';
 import { cashFilter, cashMovements, cashSummary, decideReport, listReports, reportFilter, stockFilter, stockSummary } from '../services/staff-reports.js';
 import { timezone } from '../services/reports.js';
 
@@ -274,7 +275,14 @@ const itemSchema = z.object({
   food_kind_id: z.string().uuid().nullable().optional(),
 });
 adminRouter.get('/catalog-items', h(async (_req, res) => {
-  res.json(await many(pool, `SELECT * FROM catalog_items ORDER BY category, name_ar`));
+  res.json(await many(pool, `SELECT i.*, (SELECT count(*) FROM recipe_lines r WHERE r.item_id = i.id)::int AS recipe_count
+    FROM catalog_items i ORDER BY i.category, i.name_ar`));
+}));
+// Standard recipe of an item: what one unit takes from the counter's materials (grams by weight, pieces by number).
+adminRouter.get('/catalog-items/:id/recipe', h(async (req, res) => { res.json(await withClient((c) => getRecipe(c, uuidParam(req)))); }));
+adminRouter.put('/catalog-items/:id/recipe', h(async (req, res) => {
+  const b = recipeInput.parse(req.body);
+  res.json(await tx((c) => setRecipe(c, uuidParam(req), b, actorOf(req))));
 }));
 adminRouter.post('/catalog-items', h(async (req, res) => {
   const b = itemSchema.parse(req.body);
@@ -849,6 +857,7 @@ const settingsSchema = z.object({
   gateDailyExtraCap: z.object({ points: z.number().int().min(0).max(10_000_000), cashMinor: z.number().int().min(0).max(100_000_000) }).partial(),
   grantNoApproval: z.object({ points: z.number().int().min(0).max(10_000_000), cashMinor: z.number().int().min(0).max(100_000_000) }).partial(),
   manualIdentify: z.object({ enabled: z.boolean(), dailyCap: z.number().int().min(0).max(1000) }).partial(),
+  recipeVariancePct: z.number().int().min(0).max(1000),
   offline: z.object({
     maxOfflineHours: z.number().int().min(1).max(168),
     maxGrantsPerDevice: z.number().int().min(0),
