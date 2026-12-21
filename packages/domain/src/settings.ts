@@ -45,6 +45,8 @@ export interface RestSettings {
   grantNoApproval: { points: number; cashMinor: number };
   /** A driver without phone or card: found by phone number and identified by their own PIN. Above dailyCap per cashier, the administration approves. */
   manualIdentify: { enabled: boolean; dailyCap: number };
+  /** Use above the recipes' expected use by more than this percent, at a count, tells the administration; 0 = never. */
+  recipeVariancePct: number;
 }
 
 /** The places where a cashier gives a reason, each with its own list. */
@@ -89,6 +91,7 @@ export const DEFAULT_SETTINGS: RestSettings = {
   gateDailyExtraCap: { points: 500, cashMinor: 500_00 },
   grantNoApproval: { points: 0, cashMinor: 0 },
   manualIdentify: { enabled: true, dailyCap: 10 },
+  recipeVariancePct: 10,
 };
 
 export function mergeSettings(partial: unknown): RestSettings {

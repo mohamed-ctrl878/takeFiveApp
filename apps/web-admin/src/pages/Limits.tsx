@@ -129,6 +129,8 @@ export function Limits() {
               <td><LimitInput disabled={!owner} money value={s.grantNoApproval.cashMinor} label="مبلغ الإضافة اليدوية بدون موافقة" onSave={(n) => setSettings({ grantNoApproval: { cashMinor: n } })} /></td></tr>
             <tr><td>خدمة سائق بدون هاتف بالرقم السري: مرات في اليوم لكل كاشير بدون موافقة</td>
               <td><LimitInput disabled={!owner} value={s.manualIdentify.dailyCap} label="مرات الخدمة بدون هاتف اليومية" onSave={(n) => setSettings({ manualIdentify: { dailyCap: n } })} /></td></tr>
+            <tr><td>استهلاك خامات أكبر من الوصفات بهذه النسبة ٪ عند الجرد يصلك إشعاراً (0 = بدون إشعار)</td>
+              <td><LimitInput disabled={!owner} value={s.recipeVariancePct} label="نسبة فرق الاستهلاك" onSave={(n) => setSettings({ recipeVariancePct: n })} /></td></tr>
           </tbody>
         </table></div>
         <p className="muted small" style={{ margin: 0 }}>

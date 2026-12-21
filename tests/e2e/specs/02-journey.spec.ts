@@ -240,6 +240,29 @@ test('food cashier reports materials received; the admin rejects with a reason; 
   await expect(kitchen.getByTestId('my-reports')).toContainText('العدد غير مطابق', { timeout: 15_000 });
 });
 
+test('admin writes the recipe of a menu item from the counter\'s materials; the stock page shows the expected use', async () => {
+  const row = () => admin.getByRole('row').filter({ has: admin.getByTestId(`recipe-${s.food.itemName}`) });
+  const save = async (qty: string) => {
+    await admin.goto(URLS.admin + '/catalog');
+    await admin.getByTestId(`recipe-${s.food.itemName}`).click();
+    const card = admin.getByTestId('recipe');
+    await card.getByLabel(`كمية ${s.material.name}`).fill(qty);
+    const put = admin.waitForResponse((r) => r.url().includes('/recipe') && r.request().method() === 'PUT');
+    await card.getByRole('button', { name: 'حفظ الوصفة' }).click();
+    expect((await put).ok()).toBe(true);
+    await expect(card).toHaveCount(0);
+  };
+  await save('1');
+  try {
+    await expect(row()).toContainText('1 خامة');
+    await admin.goto(URLS.admin + '/staff-reports?tab=stock');
+    await expect(admin.getByRole('columnheader', { name: 'المتوقع حسب الوصفات' })).toBeVisible();
+  } finally {
+    await save(''); // leave the test item without a recipe
+  }
+  await expect(row()).toContainText('بلا وصفة');
+});
+
 test('admin moves the tip worker to the drinks counter; the cashier app switches by itself, without signing in again', async () => {
   const move = async (to: string, label: string) => {
     await admin.goto(URLS.admin + '/staff');

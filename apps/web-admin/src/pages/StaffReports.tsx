@@ -177,11 +177,13 @@ function Stock({ p }: { p: P }) {
     <Notice>
       الاستهلاك = جرد البداية + ما استُلم بعده − جرد النهاية، بين آخر جرد معتمد قبل بداية الفترة (أو أول جرد فيها) وآخر جرد معتمد فيها. تسليم الوردية واستلامها كلاهما جرد.
       إذا رُبطت الخامة ببند طعام، يظهر بجانبها عدد ما صُرف من هذا البند بين الجردين، ونصيب الوحدة الواحدة.
+      المتوقع = ما بيع وصُرف بين الجردين × وصفة كل صنف (من «الأصناف والأسعار» ← «الوصفة»). الفرق بالأحمر إذا زاد عن {data.data?.variance_alert_pct ?? 10}٪.
     </Notice>
     <ErrorBox error={data.error} />
     {!data.data ? <Spinner /> : !data.data.materials.length ? <Empty>لا توجد خامات. أضفها من «قائمة احتياجات الكاشير»</Empty> : (
-      <div className="table-wrap"><table>
-        <thead><tr><th>الخامة</th><th>المكان</th><th>استُلم في الفترة</th><th>آخر جرد</th><th>بين الجردين</th><th>الاستهلاك</th><th>المصروف للسائقين</th><th>لكل وحدة مصروفة</th></tr></thead>
+      // A wide table: focusable so it scrolls from the keyboard too.
+      <div className="table-wrap" tabIndex={0} role="region" aria-label="استهلاك الخامات"><table>
+        <thead><tr><th>الخامة</th><th>المكان</th><th>استُلم في الفترة</th><th>آخر جرد</th><th>بين الجردين</th><th>الاستهلاك</th><th>المتوقع حسب الوصفات</th><th>الفرق</th><th>المصروف للسائقين</th><th>لكل وحدة مصروفة</th></tr></thead>
         <tbody>{data.data.materials.map((m: any) => (
           <tr key={m.material_id}>
             <td><b>{m.name_ar}</b>{m.food_kind && <div className="muted small">مرتبط بـ {m.food_kind}</div>}</td>
@@ -194,6 +196,13 @@ function Stock({ p }: { p: P }) {
             </> : <span className="muted">يحتاج جردين معتمدين</span>}</td>
             <td>{m.use ? <b style={{ color: m.use.used < 0 ? 'var(--red)' : undefined }}>{qtyText(m.use.used, m.measure, m.unit_ar)}</b> : '—'}
               {m.use && m.use.used < 0 && <div className="small" style={{ color: 'var(--red)' }}>الجرد أكبر من المتوقع: استلام لم يُسجَّل؟</div>}</td>
+            <td>{m.use?.expected != null ? qtyText(m.use.expected, m.measure, m.unit_ar) : <span className="muted small">{m.use ? 'لا تدخل في وصفة' : '—'}</span>}</td>
+            <td data-testid={`variance-${m.name_ar}`}>{m.use?.variance != null ? (() => {
+              const over = m.use.variance > 0 && (m.use.variance_pct === null || m.use.variance_pct > (data.data.variance_alert_pct || Infinity));
+              return <b style={{ color: over ? 'var(--red)' : undefined }}>
+                {m.use.variance > 0 ? '+' : ''}{qtyText(m.use.variance, m.measure, m.unit_ar)}{m.use.variance_pct !== null && ` (${m.use.variance > 0 ? '+' : ''}${m.use.variance_pct}٪)`}
+              </b>;
+            })() : '—'}</td>
             <td>{m.use?.served ?? (m.use && m.food_kind ? 0 : '—')}</td>
             <td>{m.per_served !== null ? qtyText(m.per_served, m.measure, m.unit_ar) : '—'}</td>
           </tr>
