@@ -261,6 +261,28 @@ test('admin moves the tip worker to the drinks counter; the cashier app switches
   await expect(gate.getByRole('link', { name: 'السحوبات' })).toBeVisible();
 });
 
+test('gate reads a code from a hardware reader that types like a keyboard; slow typing is not a scan', async () => {
+  await gate.goto(URLS.cashier + '/');
+  await expect(gate.locator('.camera')).toBeVisible();
+  await gate.keyboard.type('notAcode1234.abcd', { delay: 150 }); // a person typing
+  await gate.keyboard.press('Enter');
+  await expect(gate.locator('.alert.error')).toHaveCount(0);
+  // A reader: a burst of keys ended by Enter, sent inside the page as fast as a real reader types.
+  // No timers between keys: the page may be in the background, where the browser slows timers down.
+  await gate.evaluate((text) => {
+    for (const ch of [...text, 'Enter']) {
+      const code = ch === 'Enter' ? 'Enter' : ch === '.' ? 'Period' : /[0-9]/.test(ch) ? `Digit${ch}` : `Key${ch.toUpperCase()}`;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ch, code, shiftKey: ch !== ch.toLowerCase(), bubbles: true }));
+    }
+  }, 'notAcode1234.abcd');
+  await expect(gate.getByText('القارئ الخارجي متصل ويعمل.')).toBeVisible();
+  // The camera can be turned off for a reader-only device, and on again.
+  await gate.getByRole('button', { name: /إيقاف الكاميرا/ }).click();
+  await expect(gate.getByTestId('reader-ready')).toBeVisible();
+  await gate.getByRole('button', { name: 'تشغيل الكاميرا' }).click();
+  await expect(gate.locator('.camera')).toBeVisible();
+});
+
 test('admin turns InstaPay off; the driver\'s withdrawal form stops offering it; turned on again', async () => {
   if (s.seed.role !== 'owner') {
     // Staging signs in as a manager, never the owner: the switches are the owner's alone, so they must be shown locked.

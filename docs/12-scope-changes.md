@@ -169,3 +169,13 @@ A driver or companion who arrives with neither the phone nor the printed card ca
 - Meal options: a menu item linked to a meal kind needs no sale price (e.g. «ساندويتش فول» and «ساندويتش بطاطس» under
   «ساندويتش»). The cashier picks the option; the person sees only the kind. Items without a price are never sold.
 
+## Reading codes every way at the cashier
+
+- One reader on every scanning screen (gate, food, drinks, device pairing), all ways at once:
+  - the camera, with a torch button where the camera has one, continuous focus, and a sharper frame for jsQR;
+  - a hardware reader that types like a keyboard (USB or Bluetooth scanners, the built-in reader of rugged handhelds in
+    keyboard output). No field needs focus: a fast burst of keys ended by Enter or Tab is a scan, a person typing is not.
+    Keys are read by position, so a reader works with the Arabic keyboard layout too;
+  - a photo of the code («مسح من صورة»), for a device whose live camera does not open;
+  - typing or pasting the code, as before.
+- The camera can be turned off on a device that uses a hardware reader only; the choice is kept on the device.
