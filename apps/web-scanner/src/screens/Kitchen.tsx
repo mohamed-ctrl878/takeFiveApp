@@ -61,7 +61,7 @@ function KitchenPoints({ locked }: { locked: boolean }) {
       <ErrorBox error={error} />
       <Camera onCode={(t) => void onCode(t)} paused={busy} hint="امسح رمز العميل لخصم النقاط" />
       <details>
-        <summary className="muted">إدخال الرمز يدوياً أو بقارئ خارجي</summary>
+        <summary className="muted">إدخال الرمز يدوياً</summary>
         <form className="row" onSubmit={(e) => { e.preventDefault(); void onCode(manual.trim()); setManual(''); }}>
           <input className="grow ltr" value={manual} onChange={(e) => setManual(e.target.value)} placeholder="الصق نص الرمز" /><button className="btn" disabled={busy}>خصم</button>
         </form>
