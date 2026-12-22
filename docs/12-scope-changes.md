@@ -191,3 +191,25 @@ A driver or companion who arrives with neither the phone nor the printed card ca
   - a photo of the code («مسح من صورة»), for a device whose live camera does not open;
   - typing or pasting the code, as before.
 - The camera can be turned off on a device that uses a hardware reader only; the choice is kept on the device.
+
+## Cashier ready for offline work
+
+The offline base was already there:
+- the app files are saved by the service worker;
+- members, keys, prices and settings are kept in IndexedDB;
+- sales and rewards wait in a queue that uploads on reconnect;
+- the device stops at `offline_valid_until`.
+
+This change closes the gaps:
+
+| Gap | Now |
+|---|---|
+| Screen turned off during the shift | `useWakeLock()` (web-common) keeps it on while the app is shown, and asks again each time the page comes back, because the browser drops the lock when hidden. Also used for the driver's QR screen, which lost the lock after the phone was locked once. |
+| Browser could clear the saved work when space is low | `persistStorage()` asks `navigator.storage.persist()` when the cashier opens. Chrome grants it to installed apps; where it is not granted, the readiness card offers a «حماية التخزين» button. |
+| A weak signal that neither answers nor fails left the screen waiting | The cashier's API client gives up on writes after 15 s (`timeoutMs`). A sale or reward then goes to the offline queue with the same id, so it counts once. Reads are not limited. |
+| No way to know before the connection drops | Card «الجاهزية للعمل بدون إنترنت» on the sync screen. It shows app files saved, members and prices loaded, hours left offline, storage protected, screen kept on, and space used. |
+
+**Tests:** a new E2E test reads the readiness card, cuts the network, reloads the app, and checks that it opens from the device and shows the driver card from the saved keys.
+- In CI the browser now starts with `--ignore-certificate-errors`, because service workers refuse Caddy's local certificate even with `ignoreHTTPSErrors`.
+- Not tested in a browser: the wake lock and storage protection on real devices.
+

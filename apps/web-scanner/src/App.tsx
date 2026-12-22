@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { Activity as ActivityIcon, Banknote, ClipboardList, CloudOff, CloudUpload, Lock, LogOut, ReceiptText, RefreshCw, ScanLine, UtensilsCrossed } from 'lucide-react';
-import { ApiError, askConfirm, ic, InstallBanner, LiveDot, Logo, SecureContextNotice, secureContextOk, toast, UiHost, useInterval, useLive, useNotifySound, useOnline } from '@tf/web-common';
+import { ApiError, askConfirm, ic, InstallBanner, LiveDot, Logo, SecureContextNotice, secureContextOk, toast, UiHost, persistStorage, useInterval, useLive, useNotifySound, useOnline, useWakeLock } from '@tf/web-common';
 import { getSnapshot, type Snapshot } from './lib/db';
 import { api, device, isKitchen, staff, STATION_AR } from './lib/session';
 import { bootstrap, loadOffset, now, onSyncChange, pendingCount, STATION_CHANGED, syncNow } from './lib/sync';
@@ -30,6 +30,9 @@ function Main() {
   const [toPay, setToPay] = useState(0);
   const [snap, setSnap] = useState<Snapshot | undefined>();
   const refresh = async () => { setPending(await pendingCount()); setSnap(await getSnapshot()); };
+  // The counter screen stays on during the shift, and the work saved on the device is never cleared by the browser.
+  useWakeLock();
+  useEffect(() => { void persistStorage(); }, []);
 
   useEffect(() => {
     const moved = sessionStorage.getItem(STATION_CHANGED);

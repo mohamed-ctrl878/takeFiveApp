@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { Car, CheckCircle2, IdCard, RefreshCw, ShoppingBag, UtensilsCrossed, X } from 'lucide-react';
-import { ErrorBox, fmtAsset, fmtMoney, fmtNum, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, playSound, toast, useInterval, useLive, useLoad, useRealtime } from '@tf/web-common';
+import { ErrorBox, fmtAsset, fmtMoney, fmtNum, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, playSound, toast, useInterval, useLive, useLoad, useRealtime, useWakeLock } from '@tf/web-common';
 import { PrintedCard } from './PrintedCard';
 import { CashierPin } from './CashierPin';
 import { GroupRank } from './GroupRank';
@@ -43,11 +43,7 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
   }, 1000);
 
   // Keep the screen on while the QR is shown (where supported).
-  useEffect(() => {
-    let lock: any;
-    (navigator as any).wakeLock?.request('screen').then((l: any) => { lock = l; }).catch(() => undefined);
-    return () => { lock?.release?.(); };
-  }, []);
+  useWakeLock();
 
   const checkPending = useCallback(async () => {
     try {

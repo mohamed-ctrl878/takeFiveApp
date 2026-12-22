@@ -26,6 +26,9 @@ export default defineConfig({
     locale: 'ar-EG',
     timezoneId: 'Africa/Cairo',
     ignoreHTTPSErrors: target === 'ci', // the CI stack uses Caddy's local certificates; staging must have a real one
+    // Service workers refuse a local certificate even with ignoreHTTPSErrors: without this the cashier could not be
+    // tested offline in CI (the app files would never be saved on the device).
+    launchOptions: target === 'ci' ? { args: ['--ignore-certificate-errors'] } : undefined,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
