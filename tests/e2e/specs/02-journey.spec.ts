@@ -417,9 +417,11 @@ async function offlineSale(allowed: boolean) {
     await showToCamera(gate, qr);
     await btn(gate, 'بيع من الاستراحة').click();
     await showToCamera(gate, null);
+    const balance = gate.getByText(/^الرصيد \(آخر معروف\):/);
+    await expect(balance).toBeVisible(); // the sale screen is ready: settings read from the device
     const cash = gate.getByRole('button', { name: 'نقدي' }); // absent when buying with points is switched off: cash only
     if (await cash.isVisible()) await cash.click();
-    await expect(gate.getByText(`الرصيد (آخر معروف): ${money(140)}`)).toBeVisible(); // 200 added − 60 paid out, from the device
+    await expect(balance).toContainText(money(140)); // 200 added − 60 paid out, from the device
     await gate.locator('.item-row', { hasText: s.food.itemName }).getByRole('button', { name: 'زيادة' }).click();
     await btn(gate, 'تحصيل').click();
     if (allowed) {
