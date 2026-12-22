@@ -207,7 +207,7 @@ export async function createOrder(card: DriverCard, lines: CartLine[], payAsset:
 /** Offline purchase: no driver confirmation, bounded by last-known balance and per-driver caps. */
 export async function offlinePurchase(card: DriverCard, lines: CartLine[], payAsset: Asset, clientEventId?: string) {
   const { payload, snapshot: s } = await verifyLocal(card.qr, 'PURCHASE');
-  if (payAsset === 'EGP' && !s.settings.offline.cashPurchasesEnabled) throw new LocalError('CAP_EXCEEDED', 'Offline cash purchases are disabled');
+  if (payAsset === 'EGP' && !s.settings.offline.cashPurchasesEnabled) throw new LocalError('OFFLINE_CASH_OFF');
   const items = await db.catalog.toArray();
   const catalog = new Map<string, CatalogItemPrice>(items.map((i) => [i.id, { id: i.id, nameAr: i.name_ar, pricePoints: i.price_points, priceCashMinor: i.price_cash_minor, active: i.active }]));
   const priced = priceOrder(lines, catalog, payAsset);
