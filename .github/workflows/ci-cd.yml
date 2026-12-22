@@ -206,6 +206,8 @@ jobs:
       - name: E2E browser tests
         run: pnpm --filter @tf/e2e test
       - uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: '2.4.0' # pinned: "latest" asks the GitHub API, which sometimes fails (500 / TLS alert) and fails the run
       - name: Performance test (load, 30 users)
         run: |
           TOKEN=$(NODE_TLS_REJECT_UNAUTHORIZED=0 SEED_CMD="bash scripts/ci/stack.sh seed" ADMIN_URL="$E2E_ADMIN_URL" node scripts/ci/admin-token.mjs)
@@ -302,6 +304,8 @@ jobs:
       - name: E2E browser tests on staging
         run: pnpm --filter @tf/e2e test
       - uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: '2.4.0' # pinned: "latest" asks the GitHub API, which sometimes fails (500 / TLS alert) and fails the run
       - name: Performance check on staging (5 users, read-only)
         run: |
           TOKEN=$(SEED_CMD="$E2E_SEED_CMD" ADMIN_URL="$E2E_ADMIN_URL" node scripts/ci/admin-token.mjs)
