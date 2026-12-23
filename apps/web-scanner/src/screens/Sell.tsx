@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Asset } from '@tf/domain';
 import { ArrowRight, Hourglass, Minus, Plus, ShoppingCart, Smartphone } from 'lucide-react';
-import { ErrorBox, fmtAsset, ic, isCompanion, Notice, playSound, useInterval, useRealtime, uuidv7 } from '@tf/web-common';
+import { ErrorBox, fmtAsset, ic, isCompanion, Notice, playSound, Spinner, useInterval, useRealtime, uuidv7 } from '@tf/web-common';
 import { createOrder, offlinePurchase, type DriverCard } from '../lib/actions';
 import { db, getSnapshot, type CachedItem } from '../lib/db';
 import { api } from '../lib/session';
@@ -17,7 +17,8 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
   const [secs, setSecs] = useState(0);
   const cardSale = useRef(uuidv7()); // a printed card pays at once, so a retry after a lost answer must be the same sale
 
-  const [pointsOn, setPointsOn] = useState(true);
+  /** null until the saved settings are read: the points/cash switch must not show and then vanish under the cashier's finger. */
+  const [pointsOn, setPointsOn] = useState<boolean | null>(null);
   useEffect(() => { void db.catalog.toArray().then((x) => setItems(x.filter((i) => i.active))); }, []);
   // Points can be turned off by the administration: they still add up, but nothing is bought with them.
   useEffect(() => { void getSnapshot().then((x) => { const on = !!x?.settings.pointsSpendingEnabled; setPointsOn(on); if (!on) setAsset('EGP'); }); }, []);
@@ -73,6 +74,8 @@ export function Sell({ card, onDone }: { card: DriverCard; onDone: (text: string
       </div>
     );
   }
+
+  if (pointsOn === null) return <Spinner />;
 
   return (
     <div className="stack">

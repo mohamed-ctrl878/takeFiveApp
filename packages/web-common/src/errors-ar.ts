@@ -22,6 +22,7 @@ const AR: Record<string, string> = {
   COOLDOWN_CONFLICT: 'مكافأة مكررة خلال فترة الانتظار',
   LIMIT_EXCEEDED: 'تم الوصول للحد اليومي',
   CAP_EXCEEDED: 'تم تجاوز الحد المسموح',
+  OFFLINE_CASH_OFF: 'البيع بالرصيد النقدي بدون إنترنت متوقف من الإدارة. بِع بالنقاط أو انتظر عودة الإنترنت',
   INSUFFICIENT_FUNDS: 'الرصيد غير كافٍ',
   ORDER_EXPIRED: 'انتهت مهلة تأكيد الطلب',
   ORDER_NOT_PENDING: 'الطلب لم يعد بانتظار التأكيد',

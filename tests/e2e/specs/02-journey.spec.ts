@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { call } from '../lib/api.js';
 import {
-  adminSignIn, btn, cashierSignIn, confirmModal, DESKTOP, driverQr, expectCleanScreen, openApp, PHONE, problems, showToCamera, touch,
+  adminSignIn, btn, cashierSignIn, confirmModal, DESKTOP, driverQr, expectCleanScreen, openApp, PHONE, problems, qrImage, showToCamera, touch,
 } from '../lib/browser.js';
 import { loadState, URLS, type RunState } from '../lib/env.js';
 
@@ -20,6 +20,22 @@ let REASON: string;
 /** A real 64×40 picture (a checkerboard), so the browser really decodes and shrinks it. */
 const LICENSE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAAAoCAIAAADBrGu+AAAAV0lEQVR42u3XMQ0AIAwEQJQwowl1yEEOEjBQpi4QLvnxh970aVmzhal9hLmtXwAAAAAAUoBXDj31AQAAAAByAEsMAAAA4B+wxAAAAAD+AUsMAAAA8CVgA9rA2NM4fVavAAAAAElFTkSuQmCC', 'base64');
 let admin: Page, driver: Page, gate: Page, kitchen: Page;
+/** Money as the apps show it (Arabic digits). */
+const money = (pounds: number) => `${new Intl.NumberFormat('ar-EG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(pounds)} ج.م`;
+/** Approves a request row and waits for the server's answer: leaving the page earlier would cancel the request. */
+async function approveGrant(row: ReturnType<Page['locator']>) {
+  const answer = admin.waitForResponse((r) => /\/v1\/admin\/grant-requests\/[^/]+\/approve$/.test(r.url()));
+  await row.getByRole('button', { name: 'موافقة' }).click();
+  await confirmModal(admin, 'تأكيد');
+  expect((await answer).ok(), 'the approval was saved').toBe(true);
+}
+/** A QR the server has not seen yet: each scan ends the QR it read. */
+async function freshQr() {
+  const fresh = btn(driver, 'رمز جديد');
+  if (await fresh.isVisible()) await fresh.click();
+  await driver.waitForTimeout(500);
+  return driverQr(driver);
+}
 
 test.beforeAll(async ({ browser }) => {
   s = loadState();
@@ -108,9 +124,7 @@ test('admin sees the extra above the limit with its reason and approves it', asy
   await admin.goto(URLS.admin + '/grant-requests');
   const row = admin.locator('tr', { hasText: REASON }).filter({ hasText: 'زيادة فوق الحد' });
   await expect(row).toContainText(s.driver.name);
-  await row.getByRole('button', { name: 'موافقة' }).click();
-  await confirmModal(admin, 'تأكيد');
-  await expect(row.getByRole('button', { name: 'موافقة' })).toHaveCount(0);
+  await approveGrant(row);
   // Leave the shared reason list as it was (the staging server keeps its data).
   await admin.goto(URLS.admin + '/limits');
   await admin.getByTestId('reasons-reward_extra').locator('li', { hasText: REASON }).getByRole('button', { name: 'إيقاف' }).click();
@@ -327,6 +341,178 @@ test('gate keeps working without internet: the device says it is ready, the app 
   await expect(gate.getByText(/بدون إنترنت · العمل مستمر/)).toHaveCount(0);
 });
 
+test('gate asks the administration to add money by hand; the admin approves it', async () => {
+  const G_REASON = `إضافة E2E ${s.seed.run}`;
+  await admin.goto(URLS.admin + '/limits');
+  const reasons = admin.getByTestId('reasons-grant');
+  await reasons.getByRole('textbox').fill(G_REASON);
+  await reasons.getByRole('button', { name: 'إضافة' }).click();
+  await expect(reasons).toContainText(G_REASON);
+  try {
+    await driver.goto(URLS.driver + '/');
+    await gate.goto(URLS.cashier + '/');
+    await showToCamera(gate, await freshQr());
+    await btn(gate, 'إضافة رصيد يدوياً (بموافقة الإدارة)').click();
+    await showToCamera(gate, null);
+    await gate.getByLabel('المبلغ (ج.م)').fill('200');
+    await gate.getByLabel('السبب').selectOption(G_REASON);
+    await btn(gate, /^إرسال/).click();
+    await expect(gate.getByText(/ستُضاف بعد موافقة الإدارة/)).toBeVisible();
+
+    await admin.goto(URLS.admin + '/grant-requests');
+    const row = admin.locator('tr', { hasText: G_REASON });
+    await expect(row).toContainText(s.driver.name);
+    await approveGrant(row);
+  } finally {
+    await admin.goto(URLS.admin + '/limits');
+    await admin.getByTestId('reasons-grant').locator('li', { hasText: G_REASON }).getByRole('button', { name: 'إيقاف' }).click();
+  }
+});
+
+test('gate pays money out at the counter from the driver\'s balance; the driver is told', async () => {
+  await gate.goto(URLS.cashier + '/cash-out');
+  await showToCamera(gate, await freshQr());
+  await expect(gate.getByText('الرصيد المتاح للسحب')).toBeVisible();
+  await showToCamera(gate, null);
+  await gate.getByLabel('المبلغ المسحوب (ج.م)').fill('60');
+  await btn(gate, /تأكيد السحب/).click();
+  await confirmModal(gate, 'تأكيد');
+  await expect(gate.getByText(`تم سحب ${money(60)}`, { exact: false })).toBeVisible();
+  await driver.goto(URLS.driver + '/notifications');
+  await expect(driver.getByText(/تم سحب 60/).first()).toBeVisible();
+});
+
+test('gate sells without internet only when the administration allows it; the sale uploads by itself when the connection is back', async () => {
+  if (s.seed.role !== 'owner') {
+    test.skip(true, 'changing offline sales needs the owner; the test admin is not the owner on this server');
+    return;
+  }
+  const before = (await call<{ settings: { offline: { cashPurchasesEnabled: boolean; purchaseCapCashMinorPerDriver: number } } }>(s.token, 'GET', '/v1/admin/settings')).settings.offline;
+  const offline = (o: Partial<typeof before>) => call(s.token, 'PATCH', '/v1/admin/settings', { settings: { offline: o } });
+  await offline({ cashPurchasesEnabled: false });
+  try {
+    await offlineSale(false);
+    await offline({ cashPurchasesEnabled: true, purchaseCapCashMinorPerDriver: Math.max(before.purchaseCapCashMinorPerDriver, 1000) });
+    await offlineSale(true);
+  } finally {
+    await offline({ cashPurchasesEnabled: before.cashPurchasesEnabled, purchaseCapCashMinorPerDriver: before.purchaseCapCashMinorPerDriver });
+  }
+  await expect(gate.getByText(/عملية محفوظة|جارٍ رفع/)).toHaveCount(0, { timeout: 45_000 });
+  await expect.poll(async () => (await call<any[]>(s.token, 'GET', '/v1/admin/orders'))
+    .some((o) => o.driver_name === s.driver.name && o.status === 'paid' && String(o.items).includes(s.food.itemName)), { timeout: 15_000 }).toBe(true);
+});
+
+/** One cash sale with the connection cut. `allowed`: the administration lets cash be spent offline. */
+async function offlineSale(allowed: boolean) {
+  await driver.goto(URLS.driver + '/');
+  // The device takes the new balance before the connection drops.
+  await gate.goto(URLS.cashier + '/queue');
+  const boot = gate.waitForResponse((r) => r.url().includes('/v1/sync/bootstrap') && r.ok());
+  await btn(gate, /مزامنة الآن/).click();
+  await boot;
+  const qr = await freshQr();
+  await gate.context().setOffline(true);
+  try {
+    await gate.getByRole('link', { name: 'مسح' }).click();
+    await showToCamera(gate, qr);
+    await btn(gate, 'بيع من الاستراحة').click();
+    await showToCamera(gate, null);
+    const balance = gate.getByText(/^الرصيد \(آخر معروف\):/);
+    await expect(balance).toBeVisible(); // the sale screen is ready: settings read from the device
+    const cash = gate.getByRole('button', { name: 'نقدي' }); // absent when buying with points is switched off: cash only
+    if (await cash.isVisible()) await cash.click();
+    await expect(balance).toContainText(money(140)); // 200 added − 60 paid out, from the device
+    await gate.locator('.item-row', { hasText: s.food.itemName }).getByRole('button', { name: 'زيادة' }).click();
+    await btn(gate, 'تحصيل').click();
+    if (allowed) {
+      await expect(gate.getByText(/تم البيع بدون إنترنت/)).toBeVisible();
+      await expect(gate.getByText(/بدون إنترنت · العمل مستمر · 1 عملية محفوظة/)).toBeVisible();
+    } else {
+      await expect(gate.locator('.alert.error')).toContainText('البيع بالرصيد النقدي بدون إنترنت متوقف من الإدارة');
+      await btn(gate, 'رجوع', true).click(); // back from the sale also closes the driver's card
+      await expect(gate.locator('.camera')).toBeVisible();
+    }
+  } finally {
+    await gate.context().setOffline(false);
+  }
+}
+
+/** The driver asks for money to a wallet, confirming with the code sent to the phone. Returns the request's row. */
+async function askWithdrawal(pounds: number, wallet: string) {
+  await driver.goto(URLS.driver + '/withdraw');
+  await driver.getByLabel('المبلغ (ج.م)').fill(String(pounds));
+  await btn(driver, 'محفظة إلكترونية').click();
+  await driver.getByLabel('رقم الحساب أو المحفظة').fill(wallet);
+  await btn(driver, /إرسال رمز التأكيد/).click();
+  const code = await driver.getByText('وضع تجريبي').locator('b').innerText();
+  await driver.getByLabel('رمز التأكيد المرسل إلى هاتفك').fill(code);
+  await btn(driver, /تأكيد طلب سحب/).click();
+  const row = driver.locator('.list li').filter({ hasText: wallet.slice(-4) }).first();
+  await expect(row).toContainText('محفظة إلكترونية');
+  await gate.goto(URLS.cashier + '/withdrawals');
+  await gate.locator('li', { hasText: s.driver.name }).filter({ hasText: money(pounds) }).first().getByRole('button', { name: /فتح/ }).click();
+  return row;
+}
+
+test('driver asks to withdraw to a new wallet: it waits for the safety period, so the gate rejects it and the money returns', async () => {
+  const row = await askWithdrawal(50, '01000000000');
+  await expect(gate.getByText('وجهة جديدة لم يُدفع إليها من قبل')).toBeVisible();
+  await gate.getByLabel('سبب الرفض').fill('رقم المحفظة غير صحيح');
+  await btn(gate, 'رفض وإرجاع المبلغ').click();
+  await confirmModal(gate, 'تأكيد');
+  await driver.reload();
+  await expect(row).toContainText('رقم المحفظة غير صحيح');
+  await expect(row).toContainText('مرفوض');
+});
+
+test('with no safety period set, the gate approves the driver\'s withdrawal and pays it; the driver sees it paid', async () => {
+  if (s.seed.role !== 'owner') {
+    test.skip(true, 'changing the safety period needs the owner; the test admin is not the owner on this server');
+    return;
+  }
+  const hours = (await call<{ settings: { newDestinationCooldownHours: number } }>(s.token, 'GET', '/v1/admin/settings')).settings.newDestinationCooldownHours;
+  await call(s.token, 'PATCH', '/v1/admin/settings', { settings: { newDestinationCooldownHours: 0 } });
+  try {
+    const row = await askWithdrawal(50, '01000000001');
+    await btn(gate, 'موافقة', true).click();
+    await btn(gate, 'تم التحويل').click();
+    await confirmModal(gate, 'تأكيد');
+    await expect(gate.getByText('تم تسجيل الدفع باسمك')).toBeVisible();
+    await driver.reload();
+    await expect(row).toContainText('مدفوع');
+  } finally {
+    await call(s.token, 'PATCH', '/v1/admin/settings', { settings: { newDestinationCooldownHours: hours } });
+  }
+});
+
+test('admin makes a printed card; the driver links it; the gate serves the driver by the card; the driver cancels it', async () => {
+  await admin.goto(URLS.admin + '/cards');
+  await admin.getByLabel('العدد (حتى 100)').fill('1');
+  const made = admin.waitForResponse((r) => /\/v1\/admin\/cards$/.test(r.url()) && r.request().method() === 'POST');
+  await btn(admin, 'إنشاء وطباعة').click();
+  const [card] = await (await made).json() as { id: string }[];
+  await expect.poll(() => admin.evaluate(() => (window as any).__prints)).toBeGreaterThan(0);
+  const [printed] = await call<{ code: string }[]>(s.token, 'POST', '/v1/admin/cards/print', { ids: [card!.id] });
+
+  await driver.goto(URLS.driver + '/');
+  await btn(driver, 'ربط كارت').click();
+  await showToCamera(driver, await qrImage(printed!.code)); // the driver scans the card with the phone camera
+  await confirmModal(driver, 'ربط'); // "whoever holds it can use your balance"
+  await showToCamera(driver, null);
+  await expect(driver.getByText('مربوط بحسابك')).toBeVisible();
+
+  await gate.goto(URLS.cashier + '/');
+  await showToCamera(gate, await qrImage(printed!.code));
+  await expect(gate.getByText(/كارت مطبوع رقم/)).toBeVisible();
+  await expect(gate.getByText(s.driver.name).first()).toBeVisible();
+  await showToCamera(gate, null);
+  await btn(gate, 'إنهاء').click();
+
+  await driver.getByRole('button', { name: 'إلغاء' }).click();
+  await confirmModal(driver, 'تأكيد');
+  await expect(btn(driver, 'ربط كارت')).toBeVisible();
+});
+
 test('admin turns InstaPay off; the driver\'s withdrawal form stops offering it; turned on again', async () => {
   if (s.seed.role !== 'owner') {
     // Staging signs in as a manager, never the owner: the switches are the owner's alone, so they must be shown locked.
@@ -356,7 +542,37 @@ test('admin turns InstaPay off; the driver\'s withdrawal form stops offering it;
 
 const ADMIN_PAGES = ['', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
   'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
-  'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits', 'identify-requests'];
+  'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits', 'identify-requests', 'notify'];
+
+test('driver signs in on a new phone: code, then the admin\'s approval; the old phone\'s QR stops working', async ({ browser }) => {
+  await driver.goto(URLS.driver + '/');
+  const oldQr = await freshQr();
+  const phone2 = await openApp(browser, 'driver-new-phone', URLS.driver, PHONE);
+  await phone2.getByLabel('رقم الهاتف').fill(s.driver.phone);
+  await btn(phone2, 'متابعة').click();
+  await phone2.getByLabel('رمز التحقق').fill(await phone2.locator('.ltr').filter({ hasText: /^\d{6}$/ }).first().innerText());
+  await btn(phone2, 'دخول').click();
+  await btn(phone2, 'إرسال رمز التحقق').click();
+  await phone2.getByLabel('رمز التحقق').fill(await phone2.getByText('وضع تجريبي').locator('b').innerText());
+  await btn(phone2, 'تسجيل الهاتف').click();
+  await expect(phone2.getByText('هاتفك الجديد بانتظار الموافقة')).toBeVisible();
+
+  await admin.goto(URLS.admin + '/device-approvals');
+  const row = admin.locator('tr', { hasText: s.driver.name });
+  await row.getByRole('button', { name: 'موافقة' }).click();
+  await expect(row).toHaveCount(0);
+  const qr = phone2.locator('.qr-frame canvas');
+  if (!(await qr.waitFor({ timeout: 10_000 }).then(() => true, () => false))) await btn(phone2, 'تحديث الحالة').click();
+  await expect(qr).toBeVisible();
+  await touch(phone2);
+
+  await gate.goto(URLS.cashier + '/');
+  await showToCamera(gate, oldQr);
+  await expect(gate.locator('.alert.error')).toBeVisible();
+  await showToCamera(gate, null);
+  await driver.context().close();
+  driver = phone2; // the rest of the journey uses the new phone
+});
 
 test('admin: every screen on desktop and phone is clean and has no serious accessibility problem', async () => {
   test.setTimeout(240_000); // about 20 pages, twice, with an accessibility scan each

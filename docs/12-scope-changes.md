@@ -213,3 +213,21 @@ This change closes the gaps:
 - In CI the browser now starts with `--ignore-certificate-errors`, because service workers refuse Caddy's local certificate even with `ignoreHTTPSErrors`.
 - Not tested in a browser: the wake lock and storage protection on real devices.
 
+## Browser tests for every cashier and driver flow
+
+The browser journey (`tests/e2e/specs/02-journey.spec.ts`) now also clicks through:
+
+| Flow | Checked |
+|---|---|
+| Manual add by the gate, approved by the admin | The approval is saved before the page is left. The old reward-extra approval had the same race and is fixed too. |
+| Cash out at the counter | Amount, confirm, and the driver's notification. |
+| Cash sale with the network cut | Refused while offline cash sales are off; accepted when the owner turns them on; uploaded by itself on reconnect. Settings are restored afterwards. |
+| Driver withdrawal to a wallet with the phone code | A new wallet is held for the safety period, so the gate rejects it and the money returns. With the period set to 0 (owner only), the gate approves and pays and the driver sees it paid. |
+| Printed card | The admin makes and prints it; the driver links it by camera; the gate serves the driver by the card; the driver cancels it. |
+| New phone | Sign-in code, then the admin's approval; the old phone's QR is refused. |
+| Notifications and sound page | Added to the screen and accessibility sweep. |
+
+**Fix found by these tests:** with offline cash sales off, the cashier saw «تم تجاوز الحد المسموح». It now has its own message, `OFFLINE_CASH_OFF`.
+
+**On staging:** the two tests that change the owner's settings are skipped when the test admin is not the owner.
+
