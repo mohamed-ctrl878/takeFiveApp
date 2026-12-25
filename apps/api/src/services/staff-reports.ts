@@ -49,7 +49,7 @@ export type ReportInput = z.infer<typeof reportInput>;
 // ───────── Cash ─────────
 
 /** Every cash movement of gate cashiers: approved reports and cash withdrawals they paid. */
-const CASH_EVENTS = `
+export const CASH_EVENTS = `
   SELECT r.scanner_id AS uid, r.created_at AS at, 'report' AS src, r.id, r.ref::text AS ref, r.kind, r.note,
          CASE WHEN r.kind = 'cash_in' THEN r.amount_minor ELSE -r.amount_minor END AS delta
   FROM staff_reports r WHERE r.status = 'approved' AND r.kind IN ('cash_in','cash_out')
@@ -77,7 +77,7 @@ export async function cashBalance(c: Db, scannerId: string): Promise<CashBalance
 }
 
 /** Bounds of a local period as timestamps (open ends: the beginning of time and now). */
-async function bounds(c: Db, f: { from?: string; to?: string }) {
+export async function bounds(c: Db, f: { from?: string; to?: string }) {
   const w = new Where();
   const tz = `(SELECT timezone FROM rest_settings WHERE id = 1)`;
   const to = f.to ? (f.to.length === 10 ? new Date(Date.parse(`${f.to}T00:00:00Z`) + 86400_000).toISOString().slice(0, 10) : f.to) : null;
@@ -199,7 +199,7 @@ const round3 = (x: number) => Math.round(x * 1000) / 1000;
  * in kilograms for a material counted by weight (recipes are in grams), in pieces otherwise. Today's recipes apply.
  * A material in no recipe is not in the map.
  */
-export async function expectedUse(c: Db, materialIds: string[], from: Date, to: Date) {
+export async function expectedUse(c: Db, materialIds: string[], from: Date | string, to: Date | string) {
   const out = new Map<string, number>();
   if (!materialIds.length) return out;
   const rows = await many(c,

@@ -260,3 +260,34 @@ A new member type next to drivers and companions: **عامل في المكان**
 - both counters handing out the allowance once, and the extra going to the administration;
 - the renewal at the set hour;
 - nothing for a worker who is not approved yet.
+
+## Shift analysis
+
+A new admin page, «تحليل الورديات» (`/shift-analysis`), adds no tables. It reads the cashiers' reports, the orders and the recipes.
+
+| Counter | What it shows |
+|---|---|
+| Food and drinks | Per material: what the cashier received at the start + what the administration delivered (approved) − what the sales take by the recipes = **what should be left**. Beside it: what was left at the next count, the actual use, and the difference (shortage in red above `recipeVariancePct`). Below that, **what was made**: units per item, split into food allowance (with extras), wallet balance (with value) and points. |
+| Gate (cash) | What the cashier held at the start + cash received from the administration − cash paid to drivers − cash handed back = **what they should hold**, with every movement and the balance after it. |
+
+**How long to analyse** (`mode`):
+- **By shift** (the default) is the latest shift, or one chosen from the list, optionally of one cashier.
+  - A food or drinks shift starts at a cashier's «ما استلمته» (`shift_in`). It ends at their «ما تركته» (`stock_count`), or at the next cashier's `shift_in`, whichever comes first. Until then it is open and runs to now.
+  - A gate shift starts at a cashier's first `cash_in` with nothing before it, or with a `cash_out` just before it. It ends at their next `cash_out`. Further `cash_in` reports in between belong to the same shift.
+- **By period** uses the usual presets or set days and hours.
+  - The materials run between the counter's approved counts: the last at or before the start, else the first inside the period, to the last inside it.
+  - The sales can be narrowed to one cashier.
+
+**Report statuses:**
+- Rejected reports never count.
+- A pending count can still bound a shift.
+- Pending deliveries and pending cash are shown apart, not added to the totals.
+- Times are kept as exact database text, because a JavaScript date drops the microseconds, so a count is never taken as being on both sides of a bound.
+
+**API:**
+- `GET /v1/admin/shift-analysis/shifts?station=` lists the shifts.
+- `GET /v1/admin/shift-analysis?station=&mode=shift|period&shift_id=&from=&to=&scanner_id=` gives the analysis.
+
+**Tests:**
+- `apps/api/test/shift-analysis.test.ts` covers a drinks shift (open, then closed with a shortage, by id, by period) and a gate shift (with a top-up and a hand-back, then an open shift with a pending receipt).
+- In the browser test, the gate shift is shown, and the page is checked for layout and accessibility at every screen size.
