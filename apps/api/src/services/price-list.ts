@@ -48,7 +48,8 @@ export async function loadPriceList(c: Db): Promise<{ changes: string[]; notInLi
   };
 
   const all = await many(c, `SELECT * FROM vehicle_classes ORDER BY created_at, id FOR UPDATE`);
-  for (const v of all.filter((x) => x.member_type !== 'driver')) await points(v);
+  // Companions only: a place worker never gets points (migration 018).
+  for (const v of all.filter((x) => x.member_type !== 'driver' && x.member_type !== 'worker')) await points(v);
   const vehicles = all.filter((x) => x.member_type === 'driver');
   const nationalities = await many(c, `SELECT * FROM nationalities FOR UPDATE`);
   const listed = new Set<string>(), priced = new Set<string>();
@@ -137,7 +138,7 @@ export async function loadPriceList(c: Db): Promise<{ changes: string[]; notInLi
   }
   const meal = kinds.map((k) => `${k.name_ar} 1`).join('، ');
   const eaters = (await many(c, `SELECT id, name_ar, member_type FROM vehicle_classes ORDER BY member_type = 'driver' DESC, created_at, id`))
-    .filter((v) => v.member_type !== 'driver' || listed.has(v.id));
+    .filter((v) => (v.member_type !== 'driver' && v.member_type !== 'worker') || listed.has(v.id)); // a worker's daily allowance is set apart
   for (const v of eaters) {
     const have = await many(c, `SELECT food_kind_id, qty FROM vehicle_food_allowances WHERE vehicle_class_id = $1`, [v.id]);
     if (kinds.every((k) => have.some((h) => h.food_kind_id === k.id && h.qty === 1))) continue;

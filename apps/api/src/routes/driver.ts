@@ -15,7 +15,7 @@ import { assertMethodOn, transitionWithdrawal, requestWithdrawal, withdrawalView
 import { getRest } from '../services/settings.js';
 import { cancelCard, cardOf, linkOwnCard } from '../services/cards.js';
 import { config } from '../config.js';
-import { foodHistory, foodWallet } from '../services/food.js';
+import { ensureWorkerDay, foodHistory, foodWallet } from '../services/food.js';
 import { pinState, setPin } from '../services/manual-id.js';
 import { myGroupRank } from '../services/reports.js';
 
@@ -38,7 +38,7 @@ const registerBody = z.preprocess(
       license_image_key: z.string().max(200).optional(),
     }),
     z.object({
-      member_type: z.enum(COMPANION_TYPES),
+      member_type: z.enum(COMPANION_TYPES), // a place worker is registered by the administration only
       name: z.string().trim().min(2).max(100),
       id_image_key: z.string().max(200),
     }),
@@ -108,11 +108,12 @@ driverRouter.get('/wallet', active, h(async (req, res) => {
 
 /** «وجبتك»: what the last visit gives at the kitchen, and whether points can buy anything now. */
 driverRouter.get('/food', active, h(async (req, res) => {
-  const c = await pool.connect();
-  try {
+  // A place worker sees today's allowance before reaching the counter.
+  res.json(await tx(async (c) => {
+    await ensureWorkerDay(c, auth(req).userId);
     const { settings } = await getRest(c);
-    res.json({ wallet: await foodWallet(c, auth(req).userId), points_spending: settings.pointsSpendingEnabled });
-  } finally { c.release(); }
+    return { wallet: await foodWallet(c, auth(req).userId), points_spending: settings.pointsSpendingEnabled };
+  }));
 }));
 driverRouter.get('/food/history', active, h(async (req, res) => {
   const c = await pool.connect();

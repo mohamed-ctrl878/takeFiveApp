@@ -54,7 +54,9 @@ export type ErrorCode =
   | 'FOOD_NO_VISIT'
   | 'FOOD_EXTRA_LIMIT'
   | 'POINTS_SPENDING_OFF'
-  | 'WITHDRAWAL_METHOD_OFF';
+  | 'WITHDRAWAL_METHOD_OFF'
+  | 'WORKER_NO_REWARD'
+  | 'WORKER_DAILY_DONE';
 
 export class DomainError extends Error {
   constructor(

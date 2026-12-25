@@ -22,6 +22,7 @@ export const listGrantRequests = (c: Db, q: { status?: string; requestedBy?: str
 async function assertReceivable(c: Db, driverId: string, asset: Asset) {
   const d = await one(c, `SELECT member_type, verification_status FROM driver_profiles WHERE user_id = $1 FOR SHARE`, [driverId]);
   if (!d) throw new DomainError('NOT_FOUND', 'Driver not found');
+  if (d.member_type === 'worker') throw new DomainError('WORKER_NO_REWARD', 'Place workers hold no points or cash');
   if (asset === 'EGP' && isCompanion(d.member_type)) throw new DomainError('VALIDATION_FAILED', 'Companions have no cash balance', { field: 'asset' });
   if (d.verification_status !== 'approved') throw new DomainError('DRIVER_NOT_ACTIVE', 'Account is not approved');
 }

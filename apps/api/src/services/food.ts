@@ -9,6 +9,7 @@ import { assertReason } from './reasons.js';
  * Food wallet (migration 012). A visit gives units per kind (sandwich, water, hot drink...) from the visit's vehicle or
  * companion type. They live in lots that end after `foodValidHours`; the kitchen hands them out from the lot that ends first.
  * Every change is a row in food_entries, so for every lot: remaining = sum of its entries (checked by reconcile).
+ * A place worker (migration 018) has no visits: each work day gives the allowance of the worker row instead (ensureWorkerDay).
  */
 
 export interface FoodGrant { kind_id: string; name_ar: string; qty: number }
@@ -37,6 +38,28 @@ export async function grantFood(c: Db, a: { driverId: string; visitId: string; o
   }
   await c.query(`UPDATE visits SET food_units = $2, food = $3 WHERE id = $1`,
     [a.visitId, a.grants.reduce((s, g) => s + g.qty, 0), JSON.stringify(a.grants)]);
+}
+
+/**
+ * Place worker: gives today's allowance once per work day, on first use (the counter's scan, the app's food card).
+ * The day starts at settings.workerDayStartHour, rest's time, and the lots end when the next one starts.
+ * Nothing for anyone else, or for an account that is not approved and active. Safe to call twice: one lot per kind and day.
+ */
+export async function ensureWorkerDay(c: Db, userId: string): Promise<void> {
+  const p = await one(c,
+    `SELECT p.member_type, p.vehicle_class_id FROM driver_profiles p JOIN users u ON u.id = p.user_id
+     WHERE p.user_id = $1 AND p.member_type = 'worker' AND p.verification_status = 'approved' AND u.status = 'active'`, [userId]);
+  if (!p) return;
+  const { settings, timezone } = await getRest(c);
+  const made = await many(c,
+    `WITH d AS (SELECT ((now() AT TIME ZONE $3) - make_interval(hours => $4))::date AS day)
+     INSERT INTO food_lots (user_id, kind_id, qty, remaining, expires_at, work_day)
+     SELECT $1, a.food_kind_id, a.qty, a.qty, ((d.day + 1) + make_interval(hours => $4)) AT TIME ZONE $3, d.day
+     FROM vehicle_food_allowances a JOIN food_kinds k ON k.id = a.food_kind_id AND k.active CROSS JOIN d
+     WHERE a.vehicle_class_id = $2
+     ON CONFLICT (user_id, kind_id, work_day) WHERE work_day IS NOT NULL DO NOTHING
+     RETURNING id, kind_id, qty`, [userId, p.vehicle_class_id, timezone, settings.workerDayStartHour]);
+  for (const l of made) await entry(c, { userId, kindId: l.kind_id, lotId: l.id, qty: l.qty, reason: 'grant', note: 'daily' });
 }
 
 async function entry(c: Db, e: {
@@ -77,7 +100,10 @@ export async function foodWallet(c: Db, userId: string, station?: 'food' | 'drin
        COALESCE((SELECT json_agg(json_build_object('id', i.id, 'name_ar', i.name_ar) ORDER BY i.name_ar) FROM catalog_items i WHERE i.food_kind_id = k.id AND i.active), '[]') AS items
      FROM food_kinds k WHERE k.active AND ($3::text IS NULL OR k.station = $3) ORDER BY k.sort, k.name_ar`,
     [userId, visit?.occurred_at ?? new Date(), station ?? null]);
-  return { visit_at: visit?.occurred_at ?? null, valid_until: visit?.valid_until ?? null, kinds: rows as FoodKindView[] };
+  // A place worker has no visit: the day's lots end together.
+  const ends = rows.filter((k) => k.expires_at).map((k) => new Date(k.expires_at).getTime());
+  const dayEnd = ends.length ? new Date(Math.max(...ends)) : null;
+  return { visit_at: visit?.occurred_at ?? null, valid_until: visit?.valid_until ?? dayEnd, kinds: rows as FoodKindView[] };
 }
 
 /** Units of extra this kitchen cashier still may give today (rest's day). */
@@ -182,6 +208,8 @@ export async function redeemFood(c: Db, a: {
   const p = await plan(c, a.driverId, a.lines, a.station);
   if (p.extra) {
     const short = [...p.kinds.values()].filter((k) => k.extra).map((k) => ({ kind: k.name_ar, extra: k.extra }));
+    // A place worker's extra is never given at the counter: the cashier asks the administration (requestExtra).
+    if (await isPlaceWorker(c, a.driverId)) throw new DomainError('WORKER_DAILY_DONE', 'The worker\'s allowance for today does not cover this', { short });
     if (!a.allowExtra) throw new DomainError('FOOD_INSUFFICIENT', 'Not enough food balance', { short });
     if (!a.reason?.trim()) throw new DomainError('VALIDATION_FAILED', 'A reason is required for extra food', { field: 'reason' });
     a = { ...a, reason: await assertReason(c, 'food_extra', a.reason) };
@@ -195,6 +223,9 @@ export async function redeemFood(c: Db, a: {
   const orderId = await apply(c, { ...a, p, reason: a.reason?.trim(), source: 'online' });
   return { orderId, replayed: false, realtime: [] };
 }
+
+const isPlaceWorker = async (c: Db, userId: string) =>
+  !!(await one(c, `SELECT 1 FROM driver_profiles WHERE user_id = $1 AND member_type = 'worker'`, [userId]));
 
 /** Above the limits: the cashier asks the administration; approval hands it out as an order in the cashier's name. */
 export async function requestExtra(c: Db, a: {

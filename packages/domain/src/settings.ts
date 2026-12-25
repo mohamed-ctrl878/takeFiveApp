@@ -47,6 +47,8 @@ export interface RestSettings {
   manualIdentify: { enabled: boolean; dailyCap: number };
   /** Use above the recipes' expected use by more than this percent, at a count, tells the administration; 0 = never. */
   recipeVariancePct: number;
+  /** Place workers: the hour (rest's time, 0-23) a new work day starts and the daily food allowance renews. */
+  workerDayStartHour: number;
 }
 
 /** The places where a cashier gives a reason, each with its own list. */
@@ -92,6 +94,7 @@ export const DEFAULT_SETTINGS: RestSettings = {
   grantNoApproval: { points: 0, cashMinor: 0 },
   manualIdentify: { enabled: true, dailyCap: 10 },
   recipeVariancePct: 10,
+  workerDayStartHour: 6,
 };
 
 export function mergeSettings(partial: unknown): RestSettings {

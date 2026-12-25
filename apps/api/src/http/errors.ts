@@ -59,6 +59,8 @@ const STATUS: Partial<Record<ErrorCode, number>> = {
   FOOD_EXTRA_LIMIT: 409,
   POINTS_SPENDING_OFF: 409,
   WITHDRAWAL_METHOD_OFF: 409,
+  WORKER_NO_REWARD: 409,
+  WORKER_DAILY_DONE: 409,
 };
 
 export const notFound = (what = 'Resource') => new DomainError('NOT_FOUND', `${what} not found`);

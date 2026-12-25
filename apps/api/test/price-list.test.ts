@@ -14,8 +14,9 @@ describe('tips list of 18/8/2026', () => {
     expect(r.notInList).toEqual([]);
     const get = async (p: string) => (await api().get(`/v1/admin/${p}`).set(bearer(boss.token))).body as any[];
     const vehicles = await get('vehicle-classes');
-    expect(vehicles).toHaveLength(9); // 6 vehicles + 3 companion types
-    expect(new Set(vehicles.map((v) => v.reward_points))).toEqual(new Set([50]));
+    expect(vehicles).toHaveLength(10); // 6 vehicles + 3 companion types + the place worker row
+    expect(vehicles.find((v) => v.member_type === 'worker')).toMatchObject({ reward_points: 0 }); // the list gives a worker nothing
+    expect(new Set(vehicles.filter((v) => v.member_type !== 'worker').map((v) => v.reward_points))).toEqual(new Set([50]));
     const rates = await get('vehicle-rates');
     expect(rates).toHaveLength(20);
     expect(rates.find((x) => x.vehicle === 'أتوبيس سياحي' && x.nationality === 'عرب 48').cash_minor).toBe(50000);

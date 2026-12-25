@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { ArrowRight, Clock, Hourglass, Minus, Phone, Plus, Send, UtensilsCrossed } from 'lucide-react';
 import {
-  ActionButton, Camera, Empty, ErrorBox, fmtDateTime, fmtNum, fmtTime, ic, MEMBER_TYPE_AR, Notice, playSound, ReasonPicker, useLive, useLoad, useOnline,
+  ActionButton, Camera, Empty, ErrorBox, fmtDateTime, fmtNum, fmtTime, ic, isWorker, MEMBER_TYPE_AR, type MemberType, Notice, playSound, ReasonPicker, useLive, useLoad, useOnline,
 } from '@tf/web-common';
 import { foodAskExtra, foodRedeem, foodScan, newSaleId, type ExtraRequest, type FoodKind, type FoodScan, type Receipt } from '../lib/kitchen';
 import { api } from '../lib/session';
@@ -90,7 +90,9 @@ export function FoodCounter() {
   const visitValid = !!scan.wallet.valid_until;
   const overKind = plan.filter((p) => p.extra > p.extraLeft);
   const overCashier = extra > scan.cashier_extra_left;
-  const needsAdmin = extra > 0 && (!visitValid || overKind.length > 0 || overCashier);
+  // A place worker gets the day's allowance; anything above it goes to the administration.
+  const worker = isWorker(scan.person.member_type as MemberType);
+  const needsAdmin = extra > 0 && (worker || !visitValid || overKind.length > 0 || overCashier);
   const noKinds = !scan.wallet.kinds.length;
 
   return (
@@ -101,11 +103,13 @@ export function FoodCounter() {
           <div className="muted small">{MEMBER_TYPE_AR[scan.person.member_type as keyof typeof MEMBER_TYPE_AR] ?? ''}{scan.person.plate ? ` · ${scan.person.plate}` : ''}{scan.card_serial ? ` · كارت ${scan.card_serial}` : ''}</div>
         </div>
         {visitValid
-          ? <span className="badge s-active">صالحة حتى {fmtTime(scan.wallet.valid_until!)}</span>
-          : <span className="badge s-suspended">لا توجد وجبة سارية</span>}
+          ? <span className="badge s-active">{worker ? 'حصة اليوم حتى' : 'صالحة حتى'} {fmtTime(scan.wallet.valid_until!)}</span>
+          : <span className="badge s-suspended">{worker ? 'لا توجد حصة اليوم' : 'لا توجد وجبة سارية'}</span>}
       </div>
       {scan.manual && <Notice kind="info">خدمة بدون هاتف (بالرقم السري أو بموافقة الإدارة).</Notice>}
-      {!visitValid && <Notice kind="warn">لم يُسجَّل له وصول تُصرف به وجبة الآن (أو انتهى وقتها). أي صرف له يحتاج موافقة الإدارة.</Notice>}
+      {!visitValid && <Notice kind="warn">{worker
+        ? 'لم تحدد الإدارة حصة يومية للعامل في المكان بعد. أي صرف له يحتاج موافقة الإدارة.'
+        : 'لم يُسجَّل له وصول تُصرف به وجبة الآن (أو انتهى وقتها). أي صرف له يحتاج موافقة الإدارة.'}</Notice>}
       <ErrorBox error={error} />
 
       {noKinds ? <Empty icon={<UtensilsCrossed {...ic} />}>لم تُحدَّد بنود الطعام بعد. تضيفها الإدارة من «الأصناف والأسعار».</Empty> : plan.map((p) => (
@@ -127,7 +131,7 @@ export function FoodCounter() {
           ))}
           {p.extra > 0 && (
             <div className="small" style={{ color: p.extra > p.extraLeft ? 'var(--danger)' : 'var(--warn)', fontWeight: 700 }}>
-              زيادة {fmtNum(p.extra)} فوق الوجبة · المسموح بدون موافقة: {fmtNum(p.extraLeft)}
+              {worker ? `زيادة ${fmtNum(p.extra)} فوق حصة اليوم · تحتاج موافقة الإدارة` : `زيادة ${fmtNum(p.extra)} فوق الوجبة · المسموح بدون موافقة: ${fmtNum(p.extraLeft)}`}
             </div>
           )}
         </div>
@@ -136,9 +140,9 @@ export function FoodCounter() {
       {extra > 0 && (
         <div className="card stack" style={{ gap: 8 }}>
           <ReasonPicker key={saleId} choices={reasons} onChange={setReason} label="سبب الزيادة (مطلوب)" />
-          <div className="muted small">باقي لك اليوم: {fmtNum(scan.cashier_extra_left)} صنف زيادة بدون موافقة.</div>
+          {!worker && <div className="muted small">باقي لك اليوم: {fmtNum(scan.cashier_extra_left)} صنف زيادة بدون موافقة.</div>}
           {needsAdmin && <Notice kind="warn">
-            {!visitValid ? 'لا توجد وجبة سارية لهذا العميل.' : overCashier ? 'تجاوزت حدك اليومي للزيادة.' : `الزيادة أكبر من المسموح في: ${overKind.map((p) => p.kind.name_ar).join('، ')}.`} أرسل الطلب للإدارة.
+            {worker ? 'الزيادة على حصة العامل اليومية.' : !visitValid ? 'لا توجد وجبة سارية لهذا العميل.' : overCashier ? 'تجاوزت حدك اليومي للزيادة.' : `الزيادة أكبر من المسموح في: ${overKind.map((p) => p.kind.name_ar).join('، ')}.`} أرسل الطلب للإدارة.
           </Notice>}
         </div>
       )}
@@ -159,7 +163,7 @@ export function FoodCounter() {
             } catch (e: any) {
               setError(e);
               // The balance or limits changed meanwhile: show the person's wallet as it is now.
-              if (['FOOD_INSUFFICIENT', 'FOOD_EXTRA_LIMIT', 'FOOD_NO_VISIT', 'ITEM_UNAVAILABLE'].includes(e?.code)) {
+              if (['FOOD_INSUFFICIENT', 'FOOD_EXTRA_LIMIT', 'FOOD_NO_VISIT', 'WORKER_DAILY_DONE', 'ITEM_UNAVAILABLE'].includes(e?.code)) {
                 const s = await foodScan(scan.qr).catch(() => null);
                 if (s) setScan({ ...s, qr: scan.qr });
               }

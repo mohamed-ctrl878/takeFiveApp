@@ -57,7 +57,7 @@ adminRouter.post('/drivers', h(async (req, res) => {
       national_id: z.string().trim().min(6).max(30).optional(),
       plate: z.string().trim().min(2).max(20),
     }),
-    z.object({ ...common, member_type: z.enum(COMPANION_TYPES), id_image_key: z.string().max(200) }),
+    z.object({ ...common, member_type: z.enum([...COMPANION_TYPES, 'worker']), id_image_key: z.string().max(200) }),
   ]).parse(req.body);
   const phone = normalizePhone(b.phone);
   const actor = actorOf(req);
@@ -183,6 +183,8 @@ adminRouter.patch('/vehicle-classes/:id', h(async (req, res) => {
     if (before.member_type !== 'driver' && Object.keys(b).some((k) => k !== 'reward_points' && k !== 'extra_points_max')) {
       throw new DomainError('VALIDATION_FAILED', 'Only the points of a companion type can be changed');
     }
+    // The place worker row gives food only (its daily allowance is set with the other rows' food).
+    if (before.member_type === 'worker') throw new DomainError('VALIDATION_FAILED', 'A place worker gets no points');
     const r = await one(c,
       `UPDATE vehicle_classes SET code = COALESCE($2, code), name_ar = COALESCE($3, name_ar), name_en = COALESCE($4, name_en),
          reward_points = COALESCE($5, reward_points), active = COALESCE($6, active), extra_points_max = COALESCE($7, extra_points_max)
@@ -749,6 +751,7 @@ adminRouter.post('/drivers/:id/grants', h(async (req, res) => {
   const out = await tx(async (c) => {
     const d = await one(c, `SELECT member_type, verification_status FROM driver_profiles WHERE user_id = $1 FOR SHARE`, [id]);
     if (!d) throw new DomainError('NOT_FOUND', 'Driver not found');
+    if (d.member_type === 'worker') throw new DomainError('WORKER_NO_REWARD', 'Place workers hold no points or cash');
     if (b.asset === 'EGP' && isCompanion(d.member_type)) {
       throw new DomainError('VALIDATION_FAILED', 'Companions have no cash balance', { field: 'asset' });
     }
@@ -786,7 +789,10 @@ adminRouter.post('/adjustments', ownerOnly, h(async (req, res) => {
   const out = await tx(async (c) => {
     const d = await one(c, `SELECT 1 FROM wallets WHERE user_id = $1`, [b.driver_id]);
     if (!d) throw new DomainError('NOT_FOUND', 'Driver wallet not found');
-    if (b.asset === 'EGP' && isCompanion(await memberTypeOf(c, b.driver_id))) {
+    const type = await memberTypeOf(c, b.driver_id);
+    // A place worker holds nothing: a correction may take away, never add.
+    if (type === 'worker' && b.amount > 0) throw new DomainError('WORKER_NO_REWARD', 'Place workers hold no points or cash');
+    if (b.asset === 'EGP' && isCompanion(type)) {
       throw new DomainError('VALIDATION_FAILED', 'Companions have no cash balance', { field: 'asset' });
     }
     const sys = b.asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP';
@@ -858,6 +864,7 @@ const settingsSchema = z.object({
   grantNoApproval: z.object({ points: z.number().int().min(0).max(10_000_000), cashMinor: z.number().int().min(0).max(100_000_000) }).partial(),
   manualIdentify: z.object({ enabled: z.boolean(), dailyCap: z.number().int().min(0).max(1000) }).partial(),
   recipeVariancePct: z.number().int().min(0).max(1000),
+  workerDayStartHour: z.number().int().min(0).max(23),
   offline: z.object({
     maxOfflineHours: z.number().int().min(1).max(168),
     maxGrantsPerDevice: z.number().int().min(0),

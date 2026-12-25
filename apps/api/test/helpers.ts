@@ -27,7 +27,8 @@ export async function resetDb(settings: Record<string, unknown> = {}) {
     ('system','WITHDRAWAL_HOLD_EGP','EGP'),('system','PAYOUTS_EGP','EGP'),('system','ADJUSTMENTS_POINTS','POINTS'),('system','ADJUSTMENTS_EGP','EGP'),
     ('system','WRITE_OFFS_POINTS','POINTS'),('system','WRITE_OFFS_EGP','EGP')`);
   await owner.query(`INSERT INTO vehicle_classes (code, name_ar, reward_points, reward_cash_minor, member_type) VALUES
-    ('PHOTOGRAPHER','مصور',0,0,'photographer'),('SECURITY','أمن',0,0,'security'),('TRIP_LEADER','قائد رحلة',0,0,'trip_leader')`);
+    ('PHOTOGRAPHER','مصور',0,0,'photographer'),('SECURITY','أمن',0,0,'security'),('TRIP_LEADER','قائد رحلة',0,0,'trip_leader'),
+    ('WORKER','عامل في المكان',0,0,'worker')`);
   // Tests written before the food wallet buy with points: keep that on unless a test says otherwise.
   await owner.query(`UPDATE rest_settings SET settings = $1, name = 'استراحة الاختبار'`, [JSON.stringify({ pointsSpendingEnabled: true, ...settings })]);
   clearLedgerCaches();
