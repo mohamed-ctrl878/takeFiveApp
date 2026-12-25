@@ -22,7 +22,7 @@ export function Vehicles() {
     return error ? <ErrorBox error={error} /> : <Spinner />;
   }
   const vehicles = classes.data.filter((v: any) => v.member_type === 'driver');
-  const companions = classes.data.filter((v: any) => v.member_type !== 'driver');
+  const companions = classes.data.filter((v: any) => v.member_type !== 'driver' && v.member_type !== 'worker'); // a place worker gets no points
   const anyPrice = rates.data.some((r: any) => r.active && r.vehicle_active && r.nationality_active);
   return (
     <div className="stack">
@@ -224,13 +224,14 @@ function FoodAllowances({ rows, setup, onSaved }: StepProps & { setup: FoodSetup
   return (
     <div className="card" id="step-food">
       <div className="card-head"><h2><UtensilsCrossed {...ic} />٤. وجبة كل زيارة</h2><span className="chip">رصيد طعام</span></div>
-      <p className="muted small">عدد ما يحصل عليه كل شخص عند تسجيل وصوله، ويستلمه من المطبخ بمسح رمزه. ينتهي بعد المدة المحددة في الإعدادات. اكتب 0 لعدم الإعطاء.</p>
+      <p className="muted small">عدد ما يحصل عليه كل شخص عند تسجيل وصوله، ويستلمه من المطبخ بمسح رمزه. ينتهي بعد المدة المحددة في الإعدادات. اكتب 0 لعدم الإعطاء.
+        العامل في المكان لا يُسجَّل له وصول: صفّه هو <b>حصته كل يوم</b>، وتتجدد في الساعة المحددة في «الحدود».</p>
       {!kinds.length ? <Notice>أضف بنود الطعام أولاً (ساندويتش، مياه، مشروب ساخن) من «الأصناف والأسعار».</Notice> : (
         <div className="table-wrap"><table>
           <thead><tr><th>المركبة / النوع</th>{kinds.map((k) => <th key={k.id}>{k.name_ar}</th>)}<th /></tr></thead>
           <tbody>{rows.map((v) => (
             <tr key={v.id}>
-              <td>{v.name_ar}{v.member_type !== 'driver' && <div className="muted small">مرافق</div>}</td>
+              <td>{v.name_ar}{v.member_type !== 'driver' && <div className="muted small">{v.member_type === 'worker' ? 'حصة يومية' : 'مرافق'}</div>}</td>
               {kinds.map((k) => (
                 <td key={k.id}><input inputMode="numeric" aria-label={`${k.name_ar} لـ ${v.name_ar}`} style={{ width: 64 }} value={value(v.id, k.id)}
                   onChange={(e) => setEdit({ ...edit, [`${v.id}:${k.id}`]: digits(e.target.value).slice(0, 2) })} /></td>

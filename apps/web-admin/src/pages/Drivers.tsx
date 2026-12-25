@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ActionButton, askConfirm, askText, Badge, Empty, ErrorBox, Field, ic, PageHead, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, toast, toMinor, useLive, useLoad, uuidv7,
-  errorText, fmtAsset, ApiError, compressImage, isCompanion, MEMBER_TYPE_AR, MEMBER_TYPES, type MemberType,
+  errorText, fmtAsset, ApiError, compressImage, isCompanion, isWorker, MEMBER_TYPE_AR, MEMBER_TYPES, type MemberType,
 } from '@tf/web-common';
 import { ArrowRight, Car, Check, Eye, Gift, IdCard, Image as ImageIcon, KeyRound, Scale, Smartphone, UserPlus, UtensilsCrossed, X } from 'lucide-react';
 import { api, isOwner, latinNumber } from '../lib';
@@ -34,7 +34,7 @@ export function Drivers() {
   useLive(api.live, ['drivers'], list.reload);
   return (
     <div>
-      <PageHead title="السائقون والمرافقون" sub="مراجعة طلبات التسجيل وإدارة حسابات السائقين والمصورين والأمن وقادة الرحلات">
+      <PageHead title="السائقون والمرافقون" sub="مراجعة طلبات التسجيل وإدارة حسابات السائقين والمصورين والأمن وقادة الرحلات وعمال المكان">
         <button className="btn brand" onClick={() => setAdding(true)}><UserPlus {...ic} />تسجيل جديد</button>
       </PageHead>
       {adding && <NewDriver onClose={() => setAdding(false)} />}
@@ -127,7 +127,9 @@ function NewDriver({ onClose }: { onClose: () => void }) {
             {MEMBER_TYPES.map((t) => <option key={t} value={t}>{MEMBER_TYPE_AR[t]}</option>)}
           </select>
         </Field>
-        <p className="muted">{companion ? 'راجع بطاقة الرقم القومي قبل الحفظ. يحصل على نقاط طعام فقط بدون رصيد نقدي.' : 'راجع الرخصة وبطاقة الهوية مع السائق قبل الحفظ.'}</p>
+        <p className="muted">{isWorker(type)
+          ? 'راجع بطاقة الرقم القومي قبل الحفظ. لا يحصل على نقاط ولا رصيد من البوابة: يستلم حصته اليومية من الطعام والمشروبات، وتحددها من «المركبات والجنسيات».'
+          : companion ? 'راجع بطاقة الرقم القومي قبل الحفظ. يحصل على نقاط طعام فقط بدون رصيد نقدي.' : 'راجع الرخصة وبطاقة الهوية مع السائق قبل الحفظ.'}</p>
         <Field label="رقم الهاتف" hint="يدخل به إلى التطبيق برمز يصله على هذا الرقم">
           <input className="ltr" inputMode="tel" placeholder="01xxxxxxxxx" value={f.phone} onChange={set('phone')} required autoFocus />
         </Field>
@@ -190,7 +192,7 @@ export function DriverDetail() {
             </>}
             <dt>تاريخ التسجيل</dt><dd>{fmtDateTime(x.created_at)}</dd>
             {x.reject_reason && <><dt>سبب الرفض</dt><dd>{x.reject_reason}</dd></>}
-            <dt>النقاط</dt><dd>{fmtPoints(x.balance.points)}</dd>
+            {!isWorker(x.member_type) && <><dt>النقاط</dt><dd>{fmtPoints(x.balance.points)}</dd></>}
             {!companion && <><dt>النقدي</dt><dd>{fmtMoney(x.balance.cash_minor)}</dd></>}
           </dl>
         </div>
@@ -199,7 +201,7 @@ export function DriverDetail() {
           {image ? <img src={image} alt={imageTitle} style={{ maxWidth: '100%', borderRadius: 8 }} /> : <Empty>لم تُرفع صورة</Empty>}
         </div>
       </div>
-      {x.verification_status === 'approved' && <Grant id={x.id} name={x.name} typeAr={typeAr} pointsOnly={companion} onDone={d.reload} />}
+      {x.verification_status === 'approved' && !isWorker(x.member_type) && <Grant id={x.id} name={x.name} typeAr={typeAr} pointsOnly={companion} onDone={d.reload} />}
       {x.verification_status === 'approved' && <FoodWallet userId={x.id} name={x.name} />}
       {x.verification_status === 'approved' && <MemberCard userId={x.id} name={x.name} />}
       <div className="card stack">
@@ -255,7 +257,7 @@ export function DriverDetail() {
           ))}</ul>
         )}
       </div>
-      {isOwner() && <Adjustment driverId={x.id} pointsOnly={companion} onDone={d.reload} />}
+      {isOwner() && !isWorker(x.member_type) && <Adjustment driverId={x.id} pointsOnly={companion} onDone={d.reload} />}
     </div>
   );
 }

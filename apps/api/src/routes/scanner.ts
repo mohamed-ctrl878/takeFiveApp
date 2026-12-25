@@ -14,7 +14,7 @@ import { gateExtraLeft, listGrantRequests, requestGrant } from '../services/gran
 import { reasonChoices } from '../services/reasons.js';
 import { identificationStatus, identifyByPin, lookupByPhone, requestIdentify } from '../services/manual-id.js';
 import { counterWithdrawal } from '../services/withdrawals.js';
-import { cashierExtraLeft, foodWallet, redeemFood, requestExtra } from '../services/food.js';
+import { cashierExtraLeft, ensureWorkerDay, foodWallet, redeemFood, requestExtra } from '../services/food.js';
 import { withdrawalRoutes } from './withdrawals.js';
 import { cashBalance, cashMovements, createReport, myReports, openHandover, reportInput, stationMaterials, type Station } from '../services/staff-reports.js';
 
@@ -55,6 +55,7 @@ scannerRouter.post('/kitchen/scan', requireStation('kitchen'), h(async (req, res
       `SELECT u.id AS driver_id, u.name, p.member_type, p.plate FROM users u JOIN driver_profiles p ON p.user_id = u.id
        WHERE u.id = $1 AND u.status = 'active' AND p.verification_status = 'approved'`, [p.mid]);
     if (!person) throw new DomainError('DRIVER_NOT_ACTIVE', 'Account is not active');
+    await ensureWorkerDay(c, p.mid);
     return { body: { person, card_serial: p.cardSerial ?? null, manual: !!p.manualId, wallet: await foodWallet(c, p.mid, counter(req)), cashier_extra_left: await cashierExtraLeft(c, a.userId) }, used: p.realtime };
   });
   emitRealtime(r.used);
@@ -68,6 +69,7 @@ scannerRouter.post('/kitchen/redeem', requireStation('kitchen'), h(async (req, r
   const a = auth(req);
   const r = await tx(async (c) => {
     const p = await useKitchenQr(c, b.qr, a.userId);
+    await ensureWorkerDay(c, p.mid);
     const x = await redeemFood(c, {
       driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, lines: b.lines.map((l) => ({ itemId: l.item_id, qty: l.qty })),
       allowExtra: b.allow_extra, reason: b.reason, clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
@@ -86,6 +88,7 @@ scannerRouter.post('/kitchen/extra-requests', requireStation('kitchen'), h(async
     const ex = await one(c, `SELECT * FROM food_extra_requests WHERE client_key = $1 AND scanner_id = $2`, [b.client_key, a.userId]);
     if (ex) return { row: ex, replayed: true };
     const p = await useKitchenQr(c, b.qr, a.userId);
+    await ensureWorkerDay(c, p.mid);
     const row = await requestExtra(c, {
       clientKey: b.client_key, driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null,
       lines: b.lines.map((l) => ({ itemId: l.item_id, qty: l.qty })), reason: b.reason, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },

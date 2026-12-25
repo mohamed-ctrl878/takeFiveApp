@@ -16,8 +16,8 @@ const parsePoints = (s: string) => (/^\d+$/.test(latinNumber(s)) ? Number(latinN
 const parseMinor = (s: string) => (/^\d+(\.\d{1,2})?$/.test(latinNumber(s)) ? toMinor(latinNumber(s)) : null);
 
 /** One number that saves by itself: the save button appears only when it changed and is valid. */
-function LimitInput({ value, money, label, disabled, onSave }: {
-  value: number; money?: boolean; label: string; disabled?: boolean; onSave: (v: number) => Promise<unknown>;
+function LimitInput({ value, money, unit, label, disabled, onSave }: {
+  value: number; money?: boolean; unit?: string; label: string; disabled?: boolean; onSave: (v: number) => Promise<unknown>;
 }) {
   const shown = money ? pounds(value) : String(value);
   const [text, setText] = useState(shown);
@@ -34,7 +34,7 @@ function LimitInput({ value, money, label, disabled, onSave }: {
     <div className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
       <input aria-label={label} inputMode={money ? 'decimal' : 'numeric'} value={text} disabled={disabled || busy} style={{ width: 110 }}
         onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void save(); }} />
-      <span className="muted small">{money ? 'ج.م' : 'نقطة'}</span>
+      <span className="muted small">{money ? 'ج.م' : unit ?? 'نقطة'}</span>
       {changed && <button className="btn small" disabled={busy} onClick={() => void save()}><Save {...ic} />حفظ</button>}
       {parsed === null && <span className="small" style={{ color: 'var(--danger)' }}>رقم غير صحيح</span>}
     </div>
@@ -130,7 +130,9 @@ export function Limits() {
             <tr><td>خدمة سائق بدون هاتف بالرقم السري: مرات في اليوم لكل كاشير بدون موافقة</td>
               <td><LimitInput disabled={!owner} value={s.manualIdentify.dailyCap} label="مرات الخدمة بدون هاتف اليومية" onSave={(n) => setSettings({ manualIdentify: { dailyCap: n } })} /></td></tr>
             <tr><td>استهلاك خامات أكبر من الوصفات بهذه النسبة ٪ عند الجرد يصلك إشعاراً (0 = بدون إشعار)</td>
-              <td><LimitInput disabled={!owner} value={s.recipeVariancePct} label="نسبة فرق الاستهلاك" onSave={(n) => setSettings({ recipeVariancePct: n })} /></td></tr>
+              <td><LimitInput disabled={!owner} value={s.recipeVariancePct} unit="٪" label="نسبة فرق الاستهلاك" onSave={(n) => setSettings({ recipeVariancePct: n })} /></td></tr>
+            <tr><td>الساعة التي يبدأ فيها يوم العامل في المكان وتتجدد حصته اليومية من الطعام والمشروبات (0 إلى 23، مثلاً 6 = السادسة صباحاً)</td>
+              <td><LimitInput disabled={!owner} value={s.workerDayStartHour} unit="ساعة" label="بداية يوم العامل" onSave={(n) => setSettings({ workerDayStartHour: n })} /></td></tr>
           </tbody>
         </table></div>
         <p className="muted small" style={{ margin: 0 }}>

@@ -1,4 +1,4 @@
-import { DomainError, enabledWithdrawalMethods, MEMBER_TYPE_AR, QR_FINISH_SEC, type CompanionType, type MemberType } from '@tf/domain';
+import { DomainError, enabledWithdrawalMethods, MEMBER_TYPE_AR, QR_FINISH_SEC, type MemberType, type NonDriverType } from '@tf/domain';
 import { isCardCode, parseQr, verifyQr, type DriverDirectoryEntry, type QrPayload } from '@tf/qr-protocol';
 import { many, one, type Db } from '../db.js';
 import { encryptField, lookupHash } from '../lib/crypto.js';
@@ -19,8 +19,8 @@ export interface DriverInput {
   plate: string;
   licenseImageKey?: string;
 }
-/** Companions need only a name and an ID-card photo (the phone is verified by OTP). */
-export interface CompanionInput { memberType: CompanionType; name: string; idImageKey: string }
+/** Companions and place workers need only a name and an ID-card photo (the phone is verified by OTP). */
+export interface CompanionInput { memberType: NonDriverType; name: string; idImageKey: string }
 export type RegisterInput = DriverInput | CompanionInput;
 
 export async function memberTypeOf(c: Db, userId: string): Promise<MemberType> {
@@ -51,6 +51,11 @@ export async function registerDriver(c: Db, userId: string, input: RegisterInput
     // Companions can never hold cash: an account that somehow has some keeps its driver type.
     const egp = await one(c, `SELECT balance FROM wallets WHERE user_id = $1 AND code = 'EGP'`, [userId]);
     if (Number(egp?.balance ?? 0) > 0) throw new DomainError('INVALID_STATE', 'Account holds a cash balance');
+    // A place worker holds no points either.
+    if (input.memberType === 'worker') {
+      const pts = await one(c, `SELECT balance FROM wallets WHERE user_id = $1 AND code = 'POINTS'`, [userId]);
+      if (Number(pts?.balance ?? 0) > 0) throw new DomainError('INVALID_STATE', 'Account holds points');
+    }
     const reward = await one(c, `SELECT id FROM vehicle_classes WHERE member_type = $1`, [input.memberType]);
     if (!reward) throw new DomainError('VALIDATION_FAILED', 'Unknown member type');
     vals = [userId, null, null, null, null, null, null, reward.id, input.memberType, input.idImageKey];

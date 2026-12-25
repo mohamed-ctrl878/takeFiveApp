@@ -76,6 +76,8 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
   const prof = await one(c,
     `SELECT member_type, vehicle_class_id FROM driver_profiles WHERE user_id = $1`, [input.driverId]);
   if (!prof) throw new DomainError('DRIVER_NOT_ACTIVE', 'Driver has no verified profile');
+  // A place worker is not a visitor: no visit, no points, no food from the gate (their food comes per work day).
+  if (prof.member_type === 'worker') throw new DomainError('WORKER_NO_REWARD', 'Place workers get nothing at the gate');
   const companion = isCompanion(prof.member_type);
   if (companion && (input.outcome === 'POINTS_AND_CASH' || input.override?.cashMinor)) {
     throw new DomainError('VALIDATION_FAILED', 'Companions earn points only', { field: 'outcome' });

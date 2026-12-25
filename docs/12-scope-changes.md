@@ -231,3 +231,32 @@ The browser journey (`tests/e2e/specs/02-journey.spec.ts`) now also clicks throu
 
 **On staging:** the two tests that change the owner's settings are skipped when the test admin is not the owner.
 
+
+## Place workers (migration 018)
+
+A new member type next to drivers and companions: **عامل في المكان**, for people who work at the rest and take sandwiches and drinks.
+
+| Decision (owner) | How it works |
+|---|---|
+| Who registers them | The administration only: «السائقون» → «تسجيل جديد» → «عامل في المكان», with name, phone and ID-card photo. The driver app does not offer the type. The worker then signs in on their phone, or gets a printed card. |
+| What they take | A free daily allowance, set on the «عامل في المكان» row of «المركبات والجنسيات» → «وجبة كل زيارة». Example: 2 sandwiches and 3 hot drinks. |
+| When it renews | At `workerDayStartHour` (default 6, the rest's time), set by the owner in «الحدود». A day runs from that hour to the same hour the next day, so a night shift keeps its allowance after midnight. What is left ends with the day. |
+| At the gate | Nothing: no points, no cash, no visit, no manual addition (`WORKER_NO_REWARD`). The gate shows «عامل في المكان» and only «إنهاء». |
+| Above the allowance | Never at the counter (`WORKER_DAILY_DONE`). The cashier sends «اطلب موافقة الإدارة», as for any extra food. |
+
+**How the allowance is given:** a worker has no visits. The first time a counter scans them in a work day, or their app opens the food card, the day's lots are made from the worker row (`ensureWorkerDay`).
+- Each lot carries `work_day`, unique per person and kind, so the day is given once.
+- The entries are `grant` with the note `daily`.
+- Days the worker does not come leave nothing behind.
+- If the administration changes the allowance during the day, it applies from the next day. A kind added during the day is given at the next scan.
+
+**Recipes:** the worker's orders are paid FOOD orders, so they count in the expected use like every other order.
+
+**Rules kept in the database:** the worker row can never carry points (`vehicle_classes_worker_no_points`), and, like companions, never cash. A driver who holds points or cash cannot be turned into a worker.
+
+**Tests:** `apps/api/test/workers.test.ts` covers:
+- registration by the administration only;
+- the refusals at the gate and in the administration;
+- both counters handing out the allowance once, and the extra going to the administration;
+- the renewal at the set hour;
+- nothing for a worker who is not approved yet.

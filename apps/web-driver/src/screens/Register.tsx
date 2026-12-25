@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { ArrowRight, Camera, Car, Flag, IdCard, Image as ImageIcon, Send, ShieldCheck } from 'lucide-react';
-import { ApiError, compressImage, ErrorBox, Field, ic, isCompanion, MEMBER_TYPE_AR, MEMBER_TYPES, Notice, type MemberType } from '@tf/web-common';
+import { ApiError, compressImage, ErrorBox, Field, ic, isCompanion, MEMBER_TYPE_AR, Notice, SELF_REGISTER_TYPES, type MemberType } from '@tf/web-common';
 import { api, keystore, type Me } from '../lib';
 
-const TYPE_UI: Record<MemberType, { icon: typeof Car; hint: string }> = {
+const TYPE_UI: Record<Exclude<MemberType, 'worker'>, { icon: typeof Car; hint: string }> = {
   driver: { icon: Car, hint: 'بيانات الرخصة ورقم اللوحة' },
   photographer: { icon: Camera, hint: 'الاسم وصورة البطاقة فقط' },
   security: { icon: ShieldCheck, hint: 'الاسم وصورة البطاقة فقط' },
@@ -75,7 +75,8 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
         <p className="muted small" style={{ marginTop: 0 }}>اختر نوع حسابك. لا يمكنك تغييره بعد قبول الطلب.</p>
         {rejected}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '.7rem' }}>
-          {MEMBER_TYPES.map((t) => {
+          {/* A place worker is added by the administration, never from here. */}
+          {(SELF_REGISTER_TYPES as Exclude<MemberType, 'worker'>[]).map((t) => {
             const I = TYPE_UI[t].icon;
             return (
               <button key={t} type="button" className="btn ghost" onClick={() => choose(t)}

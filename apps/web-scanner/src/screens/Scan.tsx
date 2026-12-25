@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Banknote, Car, CircleSlash, CloudOff, HandCoins, IdCard, Phone, ShoppingCart, User, X } from 'lucide-react';
-import { ApiError, Camera, compressImage, ErrorBox, errorText, fmtAsset, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
+import { ApiError, Camera, compressImage, ErrorBox, errorText, fmtAsset, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, isWorker, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
 import { reward, scan, type DriverCard, type Trip } from '../lib/actions';
 import { getSnapshot } from '../lib/db';
 import { api } from '../lib/session';
@@ -64,6 +64,7 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
 
   const companion = isCompanion(card?.member_type);
   const noPoints = companion && !card?.companion_points;
+  const worker = isWorker(card?.member_type);
 
   if (selling && card) return <Sell card={card} onDone={(text, queued) => { setSelling(false); setCard(null); if (text) setResult({ kind: queued ? 'queued' : 'ok', text }); }} />;
 
@@ -105,11 +106,12 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
               </div>
               {card.offline && <span className="chip red"><CloudOff {...ic} />بدون إنترنت</span>}
             </div>
-            <div className="hero-grid">
+            {!worker && <div className="hero-grid">
               <div><div className="k">النقاط{card.offline ? ' (آخر معروف)' : ''}</div><div className="v" style={{ fontSize: '1.4rem' }}>{fmtPoints(card.balance.points)}</div></div>
               {!companion && <div><div className="k">النقدي{card.offline ? ' (آخر معروف)' : ''}</div><div className="v" style={{ fontSize: '1.4rem' }}>{fmtMoney(card.balance.cash_minor)}</div></div>}
-            </div>
+            </div>}
           </div>
+          {worker ? <Notice kind="info">عامل في المكان: لا تُمنح له مكافآت ولا يُباع له من البوابة. يستلم حصته اليومية من الطعام والمشروبات بمسح رمزه عند كاشير الطعام أو المشروبات.</Notice> : <>
           {card.manual && <Notice kind="info">خدمة بدون هاتف (بالرقم السري أو بموافقة الإدارة): المكافأة والإضافة فقط، بدون بيع أو سحب.</Notice>}
           {card.card_serial && <Notice kind="warn">كارت مطبوع رقم <b className="ltr">{String(card.card_serial).padStart(5, '0')}</b>. تأكد أن حامله هو <b>{card.name}</b>.</Notice>}
           {card.cooldown.active ? (
@@ -130,6 +132,7 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
           {!card.manual && <button className="btn secondary block" disabled={busy} onClick={() => setSelling(true)}><ShoppingCart {...ic} />بيع من الاستراحة</button>}
           {!card.offline && !companion && !card.manual && <button className="btn block" disabled={busy} onClick={() => setCashing(true)}><Banknote {...ic} />سحب مال</button>}
           {!card.offline && <button className="btn ghost block" disabled={busy} onClick={() => setGranting(true)}><HandCoins {...ic} />إضافة رصيد يدوياً (بموافقة الإدارة)</button>}
+          </>}
           <button className="btn ghost block" disabled={busy} onClick={() => { setCard(null); setError(undefined); }}><X {...ic} />إنهاء</button>
         </div>
       )}

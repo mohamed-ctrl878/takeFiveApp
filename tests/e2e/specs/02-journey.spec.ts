@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { call } from '../lib/api.js';
+import { call, testPhone } from '../lib/api.js';
 import {
   adminSignIn, btn, cashierSignIn, confirmModal, DESKTOP, driverQr, expectCleanScreen, openApp, PHONE, problems, qrImage, showToCamera, touch,
 } from '../lib/browser.js';
@@ -572,6 +572,70 @@ test('driver signs in on a new phone: code, then the admin\'s approval; the old 
   await showToCamera(gate, null);
   await driver.context().close();
   driver = phone2; // the rest of the journey uses the new phone
+});
+
+test('admin registers a place worker with a daily allowance; the gate gives nothing; the food counter hands out the day\'s share', async ({ browser }) => {
+  const name = `عامل اختبار آلي ${s.seed.run}`;
+  const phone = testPhone(s.seed.test_phone_prefix);
+  const allowance = admin.getByLabel(`${s.food.kindName} لـ عامل في المكان`);
+  const setAllowance = async (n: string) => {
+    await admin.goto(URLS.admin + '/vehicle-classes');
+    await allowance.fill(n);
+    const saved = admin.waitForResponse((r) => /\/v1\/admin\/vehicle-classes\/[^/]+\/food$/.test(r.url()));
+    await admin.locator('tr', { has: allowance }).getByRole('button', { name: 'حفظ' }).click();
+    expect((await saved).ok()).toBe(true);
+  };
+  try {
+    // The worker row has no points, only the daily allowance.
+    await setAllowance('2');
+
+    await admin.goto(URLS.admin + '/drivers');
+    await btn(admin, 'تسجيل جديد').click();
+    await admin.getByLabel('التسجيل كـ').selectOption({ label: 'عامل في المكان' });
+    await expect(admin.getByText('يستلم حصته اليومية من الطعام والمشروبات')).toBeVisible();
+    await admin.getByLabel('رقم الهاتف').fill(phone);
+    await admin.getByLabel('الاسم بالكامل').fill(name);
+    await admin.locator('.modal input[type="file"]').setInputFiles({ name: 'id.png', mimeType: 'image/png', buffer: LICENSE_PNG });
+    await expect(admin.getByRole('img', { name: 'صورة البطاقة' })).toBeVisible();
+    await btn(admin, 'حفظ').click();
+    await expect(admin.getByText(name).first()).toBeVisible();
+    await expect(admin.getByRole('heading', { name: /منح نقاط/ })).toHaveCount(0); // no points for a worker
+
+    // The worker signs in on their phone: the first phone is activated at once.
+    const worker = await openApp(browser, 'place-worker', URLS.driver, PHONE);
+    await worker.getByLabel('رقم الهاتف').fill(phone);
+    await btn(worker, 'متابعة').click();
+    await worker.getByLabel('رمز التحقق').fill(await worker.locator('.ltr').filter({ hasText: /^\d{6}$/ }).first().innerText());
+    await btn(worker, 'دخول').click();
+    await btn(worker, 'تفعيل الهاتف').click();
+    await expect(worker.locator('.qr-frame canvas')).toBeVisible();
+    await expect(worker.locator('.card', { hasText: 'حصتك اليوم' })).toContainText(`${s.food.kindName} × ٢`);
+    await expect(worker.getByText('النقاط', { exact: true })).toHaveCount(0);
+
+    // The gate: no reward, no sale, only the note and «إنهاء».
+    await gate.goto(URLS.cashier + '/');
+    await showToCamera(gate, await driverQr(worker));
+    await expect(gate.getByText('عامل في المكان: لا تُمنح له مكافآت')).toBeVisible();
+    await showToCamera(gate, null);
+    await expect(btn(gate, 'بيع من الاستراحة')).toHaveCount(0);
+    await btn(gate, 'إنهاء').click();
+
+    // The food counter hands out the day's share (filled in already); the worker's card empties live.
+    await kitchen.goto(URLS.cashier + '/');
+    await btn(worker, 'رمز جديد').click();
+    await worker.waitForTimeout(500);
+    await showToCamera(kitchen, await driverQr(worker));
+    await expect(kitchen.getByText(name).first()).toBeVisible();
+    await showToCamera(kitchen, null);
+    await expect(kitchen.getByText(/حصة اليوم حتى/)).toBeVisible();
+    await btn(kitchen, 'صرف', true).click();
+    await expect(btn(kitchen, 'العميل التالي')).toBeVisible();
+    await btn(kitchen, 'العميل التالي').click();
+    await expect(worker.locator('.card', { hasText: 'حصتك اليوم' })).toContainText('لا يوجد متبقٍ من حصتك اليوم', { timeout: 15_000 });
+    await worker.context().close();
+  } finally {
+    await setAllowance('0');
+  }
 });
 
 test('admin: every screen on desktop and phone is clean and has no serious accessibility problem', async () => {

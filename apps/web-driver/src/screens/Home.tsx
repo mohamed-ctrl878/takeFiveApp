@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { Car, CheckCircle2, IdCard, RefreshCw, ShoppingBag, UtensilsCrossed, X } from 'lucide-react';
-import { ErrorBox, fmtAsset, fmtMoney, fmtNum, fmtPoints, fmtTime, ic, isCompanion, MEMBER_TYPE_AR, playSound, toast, useInterval, useLive, useLoad, useRealtime, useWakeLock } from '@tf/web-common';
+import { ErrorBox, fmtAsset, fmtMoney, fmtNum, fmtPoints, fmtTime, ic, isCompanion, isWorker, MEMBER_TYPE_AR, playSound, toast, useInterval, useLive, useLoad, useRealtime, useWakeLock } from '@tf/web-common';
 import { PrintedCard } from './PrintedCard';
 import { CashierPin } from './CashierPin';
 import { GroupRank } from './GroupRank';
@@ -70,17 +70,18 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
   });
 
   const companion = isCompanion(me.member_type);
+  const worker = isWorker(me.member_type);
   const flash = (t: string) => { toast(t); void wallet.reload(); };
 
   return (
     <div className="stack">
-      <div className="hero">
+      {!worker && <div className="hero">
         <div className={companion ? undefined : 'hero-grid'} style={companion ? { position: 'relative', zIndex: 1 } : undefined}>
           <div><div className="k">النقاط</div><div className="v">{wallet.data ? fmtPoints(wallet.data.points) : '—'}</div></div>
           {!companion && <div><div className="k">الرصيد النقدي</div><div className="v">{wallet.data ? fmtMoney(wallet.data.cash_minor) : '—'}</div></div>}
         </div>
-      </div>
-      {food.data && <FoodCard food={food.data} />}
+      </div>}
+      {food.data && <FoodCard food={food.data} worker={worker} />}
       <div className="qr-box">
         <div className="qr-frame"><canvas ref={canvas} aria-label="رمز QR الخاص بك" /></div>
         <div className="qr-timer" aria-hidden><div style={{ width: `${(left / life) * 100}%` }} /></div>
@@ -88,7 +89,7 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
           <span className="muted small">صالح لمسح واحد، لمدة {Math.ceil(left / 60)} دقيقة</span>
           <button className="btn small ghost" onClick={() => void render(true)}><RefreshCw {...ic} />رمز جديد</button>
         </div>
-        <p className="muted small center" style={{ margin: '.4rem 0 0' }}>لا ترسل صورة الرمز لأحد: من يحملها يستطيع استخدام نقاطك.</p>
+        <p className="muted small center" style={{ margin: '.4rem 0 0' }}>لا ترسل صورة الرمز لأحد: من يحملها يستطيع استخدام {worker ? 'حصتك' : 'نقاطك'}.</p>
         <ErrorBox error={qrError} />
       </div>
       {!companion && <GroupRank />}
@@ -108,21 +109,23 @@ interface Food {
   wallet: { valid_until: string | null; kinds: { id: string; name_ar: string; available: number }[] };
 }
 
-/** «وجبتك»: what the last visit gives at the kitchen, until it ends. */
-function FoodCard({ food }: { food: Food }) {
+/** «وجبتك»: what the last visit gives at the kitchen, until it ends. A place worker: today's allowance. */
+function FoodCard({ food, worker }: { food: Food; worker: boolean }) {
   const kinds = food.wallet.kinds.filter((k) => k.available > 0);
   return (
     <div className="card stack" style={{ gap: 8 }}>
       <div className="row between">
-        <b className="row" style={{ gap: 6 }}><UtensilsCrossed {...ic} color="var(--red)" />وجبتك</b>
+        <b className="row" style={{ gap: 6 }}><UtensilsCrossed {...ic} color="var(--red)" />{worker ? 'حصتك اليوم' : 'وجبتك'}</b>
         {food.wallet.valid_until && kinds.length > 0 && <span className="muted small">صالحة حتى {fmtTime(food.wallet.valid_until)}</span>}
       </div>
       {kinds.length ? (
         <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
           {kinds.map((k) => <span key={k.id} className="badge s-active" style={{ fontSize: '.95rem' }}>{k.name_ar} × {fmtNum(k.available)}</span>)}
         </div>
-      ) : <div className="muted small">تُضاف وجبتك عند تسجيل وصولك للاستراحة، وتستلمها من المطبخ بمسح رمزك.</div>}
-      {!food.points_spending && <div className="muted small">النقاط تُجمع في حسابك ولا تُستخدم في الشراء حالياً.</div>}
+      ) : <div className="muted small">{worker
+        ? 'لا يوجد متبقٍ من حصتك اليوم. تتجدد الحصة كل يوم، وتستلمها من كاشير الطعام أو المشروبات بمسح رمزك.'
+        : 'تُضاف وجبتك عند تسجيل وصولك للاستراحة، وتستلمها من المطبخ بمسح رمزك.'}</div>}
+      {!food.points_spending && !worker && <div className="muted small">النقاط تُجمع في حسابك ولا تُستخدم في الشراء حالياً.</div>}
     </div>
   );
 }
