@@ -459,7 +459,10 @@ test('driver asks to withdraw to a new wallet: it waits for the safety period, s
   await expect(gate.getByText('وجهة جديدة لم يُدفع إليها من قبل')).toBeVisible();
   await gate.getByLabel('سبب الرفض').fill('رقم المحفظة غير صحيح');
   await btn(gate, 'رفض وإرجاع المبلغ').click();
+  // Reload the driver only once the rejection is saved: a reload before it shows the request still waiting.
+  const saved = gate.waitForResponse((r) => /\/v1\/scanner\/withdrawals\/[^/]+\/reject$/.test(r.url()));
   await confirmModal(gate, 'تأكيد');
+  expect((await saved).ok()).toBe(true);
   await driver.reload();
   await expect(row).toContainText('رقم المحفظة غير صحيح');
   await expect(row).toContainText('مرفوض');
@@ -620,7 +623,7 @@ test('admin registers a place worker with a daily allowance; the gate gives noth
     await expect(btn(gate, 'بيع من الاستراحة')).toHaveCount(0);
     await btn(gate, 'إنهاء').click();
 
-    // The food counter hands out the day's share (filled in already); the worker's card empties live.
+    // The food counter hands out from the day's share (filled in already).
     await kitchen.goto(URLS.cashier + '/');
     await btn(worker, 'رمز جديد').click();
     await worker.waitForTimeout(500);
@@ -631,7 +634,8 @@ test('admin registers a place worker with a daily allowance; the gate gives noth
     await btn(kitchen, 'صرف', true).click();
     await expect(btn(kitchen, 'العميل التالي')).toBeVisible();
     await btn(kitchen, 'العميل التالي').click();
-    await expect(worker.locator('.card', { hasText: 'حصتك اليوم' })).toContainText('لا يوجد متبقٍ من حصتك اليوم', { timeout: 15_000 });
+    // The counter fills in one of each kind: one of the two is left, shown live on the worker's phone.
+    await expect(worker.locator('.card', { hasText: 'حصتك اليوم' })).toContainText(`${s.food.kindName} × ١`, { timeout: 15_000 });
     await worker.context().close();
   } finally {
     await setAllowance('0');

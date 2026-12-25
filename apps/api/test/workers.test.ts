@@ -151,8 +151,9 @@ describe('place workers: food every work day, nothing at the gate', () => {
   it('gives nothing to a worker who is not approved yet, or to anyone else', async () => {
     const pending = await makeWorker(boss, false);
     const app = await api().get('/v1/driver/food').set(bearer(pending.token));
-    expect(app.status).toBe(200);
-    expect(kinds(app.body.wallet)).toEqual({ 'ساندويتش': 0, 'مشروب ساخن': 0 }); // nothing until the approval
+    expect(app.status).toBe(403); // the app opens only after the approval
+    const food = await counter(boss, 'food', 'كاشير الطعام');
+    expect((await api().post('/v1/scanner/kitchen/scan').set(bearer(food.token)).send({ qr: await pending.qr() })).body.code).toBe('DRIVER_NOT_ACTIVE');
     expect((await db.query(`SELECT count(*)::int AS n FROM food_lots WHERE user_id = $1`, [pending.id])).rows[0].n).toBe(0);
   });
 });
