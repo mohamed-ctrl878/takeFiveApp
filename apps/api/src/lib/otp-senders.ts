@@ -11,8 +11,9 @@ import type { OtpPurpose, OtpSender } from '../services/otp.js';
  *   http    : any SMS gateway with an HTTP API (most Egyptian providers), configured by a URL and body template
  */
 export function otpMessage(code: string, purpose: OtpPurpose): string {
-  const what = purpose === 'withdrawal' ? 'رمز تأكيد طلب السحب' : purpose === 'device' ? 'رمز تسجيل الهاتف الجديد' : 'رمز الدخول';
-  return `${what} في Take 5: ${code}\nصالح لمدة 5 دقائق. لا تشاركه مع أي شخص، ولن يطلبه منك موظفونا.`;
+  // Arabic SMS is billed per 70 characters: keep every message within one part.
+  const what = purpose === 'withdrawal' ? 'رمز تأكيد السحب' : purpose === 'device' ? 'رمز تسجيل هاتف جديد' : 'رمز الدخول';
+  return `${what} في Take 5: ${code}\nلا تشاركه مع أحد. صالح 5 دقائق.`;
 }
 
 const TIMEOUT_MS = 10_000;

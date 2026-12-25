@@ -23,6 +23,12 @@ describe('OTP delivery providers', () => {
     expect(body).toEqual({ to: '201012345678', text: otpMessage('123456', 'login'), otp: '123456' });
   });
 
+  it('every OTP message fits in one Arabic SMS part (70 characters)', () => {
+    for (const purpose of ['login', 'device', 'withdrawal'] as const) {
+      expect([...otpMessage('123456', purpose)].length).toBeLessThanOrEqual(70);
+    }
+  });
+
   it('codes reach the app in production only in the explicit screen mode', async () => {
     const load = async (provider: string) => {
       vi.resetModules();
