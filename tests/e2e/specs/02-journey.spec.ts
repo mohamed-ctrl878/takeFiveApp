@@ -149,7 +149,8 @@ test('kitchen cashier scans the driver and hands out the meal', async ({ browser
   await expect(kitchen.locator('.item-row', { hasText: s.food.itemName })).toBeVisible();
   await btn(kitchen, 'صرف', true).click();
   await expect(btn(kitchen, 'العميل التالي')).toBeVisible();
-  expect(await kitchen.evaluate(() => (window as any).__prints)).toBeGreaterThan(0); // the receipt was printed
+  // The receipt prints once the fonts and logo are ready, a moment after the screen changes.
+  await expect.poll(() => kitchen.evaluate(() => (window as any).__prints)).toBeGreaterThan(0);
 });
 
 test('driver\'s meal is used up, live', async () => {
