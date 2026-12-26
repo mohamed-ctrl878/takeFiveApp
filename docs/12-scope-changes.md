@@ -260,3 +260,31 @@ A new member type next to drivers and companions: **عامل في المكان**
 - both counters handing out the allowance once, and the extra going to the administration;
 - the renewal at the set hour;
 - nothing for a worker who is not approved yet.
+
+## «إضافة رصيد وسحبه» at the gate
+
+**Request:** the tip worker gives a reward with cash and hands that cash to the driver at once, in one operation and one button. Pressing the button shows an alert that names the amount and the driver's balance.
+
+| Item | How it works |
+|---|---|
+| Where | After the scan, «نعم، معه ركاب» → vehicle → nationality. Under «تأكيد» there is a second button: «إضافة رصيد وسحبه نقداً (المبلغ)». |
+| The alert | «إضافة رصيد X وسحبه نقداً لـ(الاسم)؟» It shows the balance now, the balance after (the same), the points the driver keeps, and «سلّم X للسائق نقداً». If part of the extra goes to the administration, the alert says that part reaches the balance after approval and is not withdrawn now. |
+| What happens | `POST /v1/scanner/rewards` with `cash_out: true`. One transaction records the visit and the reward, then a paid counter withdrawal (`method = cash`) of the cash just given, including the extra within the limit. If any step fails (cooldown, caps, plate photo, cash payouts off), nothing is saved. |
+| Result | «تمت إضافة رصيد X وسحبه نقداً: سلّمه للسائق · رصيده الآن Y · مرجع WD-…». The driver gets both notices: the reward and the withdrawal. |
+| Minimum withdrawal | Does not apply: the money is the reward that was just added. |
+| When it is not offered | Offline, a driver served without phone (PIN or approval), companions, a trip without passengers, or when the administration turned cash payouts off. The server refuses `cash_out` outside a reward with cash (`VALIDATION_FAILED`, field `cash_out`) and for a driver without phone. |
+| Records | The withdrawal is `at_counter`, named «مكافأة سُحبت نقداً عند موظف الإكرامية». Its ledger entry and audit (`withdrawal.counter`, `with_reward`) carry the visit. It counts in the cashier's cash in hand («صرف نقدي»), so the shift analysis subtracts it. |
+| Retries | The same `client_event_id` pays once. A reward saved without paying out is not paid out by a later retry. |
+
+**Tests:**
+- `apps/api/test/reward-cash-out.test.ts` (9 tests) covers:
+  - the payout and the balances;
+  - the audit and the cashier's cash in hand;
+  - retries;
+  - the refusals with nothing saved;
+  - cash payouts turned off;
+  - the cooldown, the caps and the photo;
+  - the extra within and above the limit;
+  - a driver without phone;
+  - another station.
+- The browser journey presses the button and checks the alert and the result.

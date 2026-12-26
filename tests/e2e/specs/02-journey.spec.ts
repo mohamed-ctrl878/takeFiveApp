@@ -383,6 +383,43 @@ test('gate pays money out at the counter from the driver\'s balance; the driver 
   await expect(driver.getByText(/تم سحب 60/).first()).toBeVisible();
 });
 
+test('gate adds the reward and hands its cash over in one step: the alert shows the balance; the driver keeps it as it was', async () => {
+  if (s.seed.role !== 'owner') {
+    test.skip(true, 'a second reward the same day needs the cooldown off, which only the owner changes');
+    return;
+  }
+  const { settings } = await call<{ settings: { cooldownMinutes: number } }>(s.token, 'GET', '/v1/admin/settings');
+  const nat = await call<{ id: string }>(s.token, 'POST', '/v1/admin/nationalities', { name_ar: `جنسية E2E ${s.seed.run}` });
+  await call(s.token, 'POST', '/v1/admin/vehicle-rates', { vehicle_class_id: s.vehicle.id, nationality_id: nat.id, cash_minor: 2_500 });
+  await call(s.token, 'PATCH', '/v1/admin/settings', { settings: { cooldownMinutes: 0 } });
+  try {
+    await driver.goto(URLS.driver + '/');
+    await gate.goto(URLS.cashier + '/');
+    await showToCamera(gate, await freshQr());
+    await btn(gate, 'نعم، معه ركاب').click();
+    await showToCamera(gate, null);
+    const balance = (await gate.locator('.hero .k', { hasText: 'النقدي' }).locator('xpath=following-sibling::div').innerText()).trim();
+    await btn(gate, new RegExp(s.vehicle.name)).click();
+    await btn(gate, new RegExp(`جنسية E2E ${s.seed.run}`)).click();
+    await btn(gate, /إضافة رصيد وسحبه نقداً/).click();
+    // The alert: add and withdraw, with the driver's balance before and after (unchanged).
+    const alert = gate.locator('.modal').last();
+    await expect(alert).toContainText(`إضافة رصيد ${money(25)} وسحبه نقداً`);
+    await expect(alert.getByTestId('cash-out-confirm')).toContainText(`رصيده الآن ${balance}`);
+    await expect(alert.getByTestId('cash-out-confirm')).toContainText(`فيبقى رصيده ${balance}`);
+    const saved = gate.waitForResponse((r) => r.url().endsWith('/v1/scanner/rewards') && r.request().method() === 'POST');
+    await confirmModal(gate, 'تأكيد');
+    expect((await saved).status()).toBe(201);
+    await expect(gate.getByText(`تمت إضافة رصيد ${money(25)} وسحبه نقداً`, { exact: false })).toBeVisible();
+    await expect(gate.getByText(`رصيده الآن ${balance}`, { exact: false })).toBeVisible();
+    await driver.goto(URLS.driver + '/notifications');
+    await expect(driver.getByText(/تم سحب 25/).first()).toBeVisible();
+  } finally {
+    await call(s.token, 'PATCH', '/v1/admin/settings', { settings: { cooldownMinutes: settings.cooldownMinutes } });
+    await call(s.token, 'PATCH', `/v1/admin/nationalities/${nat.id}`, { active: false });
+  }
+});
+
 test('gate sells without internet only when the administration allows it; the sale uploads by itself when the connection is back', async () => {
   if (s.seed.role !== 'owner') {
     test.skip(true, 'changing offline sales needs the owner; the test admin is not the owner on this server');

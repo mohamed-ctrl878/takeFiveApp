@@ -251,7 +251,7 @@ function Materials() {
       <div className="table-wrap"><table>
         <thead><tr><th>الخامة</th><th>المكان</th><th>القياس</th><th>تُستخدم في</th><th>الحالة</th><th /></tr></thead>
         <tbody>{list.data.map((x: any) => (
-          <tr key={x.id} style={{ opacity: x.active ? 1 : .55 }}>
+          <tr key={x.id} className={x.active ? undefined : 'off'}>
             <td><b>{x.name_ar}</b></td>
             <td>{STATION_AR[x.station]}</td>
             <td>{x.measure === 'weight' ? 'وزن (كجم)' : `عدد (${x.unit_ar})`}</td>

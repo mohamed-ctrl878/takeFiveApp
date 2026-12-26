@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { ArrowRight, Car, CheckCircle2, PlusCircle, User, Users } from 'lucide-react';
-import { Field, fmtMoney, fmtPoints, ic, latinNumber, Notice, ReasonPicker, toMinor } from '@tf/web-common';
+import { ArrowRight, Banknote, Car, CheckCircle2, PlusCircle, User, Users } from 'lucide-react';
+import { ActionButton, Field, fmtMoney, fmtPoints, ic, latinNumber, Notice, ReasonPicker, toMinor } from '@tf/web-common';
 import type { RewardOptions, Trip } from '../lib/actions';
 import { useReasons } from '../lib/reasons';
 
@@ -12,8 +12,10 @@ const grid = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '.6rem' } a
 const tile = { flexDirection: 'column', height: 'auto', padding: '.9rem .5rem', whiteSpace: 'normal' } as const;
 
 /** Driver reward: passengers or not → vehicle → (nationality) → confirm. Every amount comes from the admin's tables. */
-export function TripReward({ options, busy, photo, onGive, extraLeft }: {
-  options: RewardOptions; busy: boolean; photo: ReactNode; onGive: (outcome: 'POINTS' | 'POINTS_AND_CASH', trip: Trip) => void;
+export function TripReward({ options, busy, photo, onGive, extraLeft, cashOut }: {
+  options: RewardOptions; busy: boolean; photo: ReactNode; onGive: (outcome: 'POINTS' | 'POINTS_AND_CASH', trip: Trip) => Promise<void> | void;
+  /** Set when the cash can be handed over at once («إضافة رصيد وسحبه»): online, a driver with a phone or card, cash payouts on. */
+  cashOut?: { name: string; balance_minor: number };
   /** Online only: what this cashier may still give today above the table without approval. Absent = no extra (offline). */
   extraLeft?: { points: number; cash_minor: number };
 }) {
@@ -36,6 +38,9 @@ export function TripReward({ options, busy, photo, onGive, extraLeft }: {
   const nowC = Math.min(askC, rate?.extra_cash_max_minor ?? 0, extraLeft?.cash_minor ?? 0);
   const laterP = askP - nowP, laterC = askC - nowC;
   const hasExtra = askP + askC > 0;
+  const tripOf = (): Trip => ({
+    vehicleId, ...(people ? { nationalityId } : {}), ...(hasExtra ? { extra: { points: askP, cash_minor: askC, reason } } : {}),
+  });
 
   if (!options.vehicles.length) return <Notice kind="warn">لم تضف الإدارة أي مركبات بعد.</Notice>;
   if (people === null) {
@@ -113,11 +118,22 @@ export function TripReward({ options, busy, photo, onGive, extraLeft }: {
           ))}
           {people && photo}
           <button className="btn huge brand" disabled={busy || (hasExtra && !reason)}
-            onClick={() => onGive(people ? 'POINTS_AND_CASH' : 'POINTS', {
-              vehicleId, ...(people ? { nationalityId } : {}), ...(hasExtra ? { extra: { points: askP, cash_minor: askC, reason } } : {}),
-            })}>
+            onClick={() => onGive(people ? 'POINTS_AND_CASH' : 'POINTS', tripOf())}>
             <CheckCircle2 {...ic} />{busy ? 'جارٍ التسجيل…' : 'تأكيد'}
           </button>
+          {people && rate && cashOut && rate.cash_minor + nowC > 0 && (
+            <ActionButton className="btn huge block" disabled={busy || (hasExtra && !reason)}
+              confirm={`إضافة رصيد ${fmtMoney(rate.cash_minor + nowC)} وسحبه نقداً لـ${cashOut.name}؟`}
+              confirmBody={<div data-testid="cash-out-confirm">
+                رصيده الآن <b>{fmtMoney(cashOut.balance_minor)}</b>. يُضاف <b>{fmtMoney(rate.cash_minor + nowC)}</b> ثم يُسحب في نفس العملية،
+                فيبقى رصيده <b>{fmtMoney(cashOut.balance_minor)}</b>{vehicle.reward_points + nowP > 0 ? ` ويحصل على ${fmtPoints(vehicle.reward_points + nowP)}` : ''}.<br />
+                سلّم <b>{fmtMoney(rate.cash_minor + nowC)}</b> للسائق نقداً. تُسجَّل باسمك ولا يمكن التراجع.
+                {laterC > 0 && <><br />الزيادة المرسلة للإدارة ({fmtMoney(laterC)}) تُضاف لرصيده بعد الموافقة ولا تُسحب الآن.</>}
+              </div>}
+              onClick={() => onGive('POINTS_AND_CASH', { ...tripOf(), cashOut: true })}>
+              <Banknote {...ic} />إضافة رصيد وسحبه نقداً ({fmtMoney(rate.cash_minor + nowC)})
+            </ActionButton>
+          )}
         </>
       )}
     </div>

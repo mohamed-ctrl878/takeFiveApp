@@ -221,6 +221,8 @@ label.switch .switch-state { font-size: .85rem; color: var(--muted); font-weight
 .card .table-wrap { border: 0; box-shadow: none; border-radius: 0; margin: 0 -1.1rem; }
 @media (max-width: 900px) { .table-wrap td { min-width: 6.5rem; } } /* dates must not run into the next column; the table scrolls */
 table { width: 100%; border-collapse: collapse; }
+/* A row that is turned off: readable (no opacity, which fails contrast), set apart by its background and its badge. */
+tr.off > td { background: var(--bg); color: var(--muted); }
 th, td { text-align: right; padding: .7rem .9rem; border-bottom: 1px solid var(--line); vertical-align: middle; font-size: .92rem; }
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: #fafbfe; }

@@ -53,7 +53,7 @@ function FoodKinds({ kinds, items, onSaved }: { kinds: FoodKind[]; items: any[];
         <div className="table-wrap"><table>
           <thead><tr><th>البند (يراه السائق)</th><th>الاختيارات (يراها الكاشير)</th><th>يصرفه</th><th className="num">الزيادة المسموحة</th><th>الحالة</th><th /></tr></thead>
           <tbody>{kinds.map((k) => (
-            <tr key={k.id} style={{ opacity: k.active ? 1 : 0.5 }}>
+            <tr key={k.id} className={k.active ? undefined : 'off'}>
               <td>{k.name_ar} <span className="muted small ltr">{k.code}</span></td>
               <td data-testid={`options-${k.code}`}>
                 <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
@@ -173,7 +173,7 @@ export function Catalog() {
         <div className="table-wrap"><table>
           <thead><tr><th>الصنف</th><th>القسم</th><th>من الوجبة</th><th className="num">نقاط</th><th className="num">نقدي</th><th>الوصفة</th><th>الحالة</th><th /></tr></thead>
           <tbody>{list.data.map((i: any) => (
-            <tr key={i.id} style={{ opacity: i.active ? 1 : 0.5 }}>
+            <tr key={i.id} className={i.active ? undefined : 'off'}>
               <td>{i.name_ar}</td><td>{i.category}</td><td>{kindName(i.food_kind_id) ?? '—'}</td><td className="num">{i.price_points ?? '—'}</td><td className="num">{i.price_cash_minor ? fmtMoney(i.price_cash_minor) : '—'}</td>
               <td>{i.recipe_count ? `${i.recipe_count} ${i.recipe_count === 1 ? 'خامة' : 'خامات'}` : <span className="muted small">بلا وصفة</span>}</td>
               <td><span className={`badge ${i.active ? 's-active' : 's-suspended'}`}>{!i.active ? 'موقوف' : i.price_points == null && i.price_cash_minor == null ? 'اختيار وجبة فقط' : 'متاح'}</span></td>
