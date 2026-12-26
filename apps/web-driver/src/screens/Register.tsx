@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ArrowRight, Camera, Car, Flag, IdCard, Image as ImageIcon, Send, ShieldCheck } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ArrowRight, Camera, Car, Flag, IdCard, Image as ImageIcon, ScanText, Send, ShieldCheck } from 'lucide-react';
 import { ApiError, compressImage, ErrorBox, Field, ic, isCompanion, MEMBER_TYPE_AR, Notice, SELF_REGISTER_TYPES, type MemberType } from '@tf/web-common';
 import { api, keystore, type Me } from '../lib';
 
@@ -15,20 +15,47 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
   const companion = isCompanion(type);
   const doc = companion ? 'البطاقة' : 'الرخصة';
   const [f, setF] = useState({ name: me.name ?? '', license_no: '', national_id: '', plate: me.plate ?? '' });
+  const latest = useRef(f); latest.current = f; // the read ends seconds later: fill what is still empty then
   const [photo, setPhoto] = useState<Blob | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
+  /** The photo already uploaded (a driver's license is uploaded at once, to be read). */
+  const [imageKey, setImageKey] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const [read, setRead] = useState<{ filled: string[]; expired: boolean } | 'failed' | null>(null);
   const pick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = ''; // allow choosing the same file again
     if (!file) return;
-    setPreparing(true); setError(undefined);
+    setPreparing(true); setError(undefined); setImageKey(null); setRead(null);
+    let img: Blob;
     try {
-      const img = await compressImage(file);
+      img = await compressImage(file);
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(img.type)) throw new ApiError('UNSUPPORTED_IMAGE', 0, {});
       setPhoto(img);
       setPreview((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(img); });
-    } catch (err) { setError(err); } finally { setPreparing(false); }
+    } catch (err) { setError(err); return; } finally { setPreparing(false); }
+    if (!companion) void readLicense(img);
+  };
+  /** Uploads the license and reads it; fills only the fields still empty. Any failure leaves the form to the driver. */
+  const readLicense = async (img: Blob) => {
+    setReading(true);
+    try {
+      const u = await api.post('/v1/driver/uploads/license', { content_type: img.type });
+      await api.upload(u.upload_url, img);
+      setImageKey(u.key);
+      const x = await api.post('/v1/driver/license/read', { key: u.key });
+      if (!x.readable) { setRead('failed'); return; }
+      const old = latest.current, next = { ...old }, filled: string[] = [];
+      if (x.name && !old.name.trim()) { next.name = x.name; filled.push('الاسم'); }
+      if (x.license_no && !old.license_no.trim()) { next.license_no = x.license_no; filled.push('رقم الرخصة'); }
+      if (x.national_id && !old.national_id.trim()) { next.national_id = x.national_id; filled.push('الرقم القومي'); }
+      setF(next);
+      setRead({ filled, expired: !!x.expiry_date && x.expiry_date < new Date().toISOString().slice(0, 10) });
+    } catch (err) {
+      // Turned off on this server: nothing to say. Anything else: the driver types the details.
+      if (!(err instanceof ApiError && err.code === 'FEATURE_OFF')) setRead('failed');
+    } finally { setReading(false); }
   };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -36,7 +63,7 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
 
   // The photo belongs to one document (license or ID card): changing the type starts it over.
   const choose = (t: MemberType | null) => {
-    setType(t); setError(undefined); setPhoto(null);
+    setType(t); setError(undefined); setPhoto(null); setImageKey(null); setRead(null);
     setPreview((old) => { if (old) URL.revokeObjectURL(old); return null; });
   };
 
@@ -48,15 +75,15 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
       const existing = await keystore.get();
       const needsKey = !existing || existing.userId !== me.id || !me.devices.some((d) => d.kid === existing.kid);
       const newKey = needsKey ? await keystore.create(me.id) : null;
-      let imageKey: string | undefined;
-      if (photo) {
+      let key = imageKey ?? undefined;
+      if (photo && !key) {
         const u = await api.post(`/v1/driver/uploads/${companion ? 'id-card' : 'license'}`, { content_type: photo.type });
         await api.upload(u.upload_url, photo);
-        imageKey = u.key;
+        key = u.key;
       }
-      await api.post('/v1/driver/register', companion ? { member_type: type, name: f.name, id_image_key: imageKey } : {
+      await api.post('/v1/driver/register', companion ? { member_type: type, name: f.name, id_image_key: key } : {
         member_type: 'driver', name: f.name, license_no: f.license_no, plate: f.plate,
-        ...(f.national_id ? { national_id: f.national_id } : {}), ...(imageKey ? { license_image_key: imageKey } : {}),
+        ...(f.national_id ? { national_id: f.national_id } : {}), ...(key ? { license_image_key: key } : {}),
       });
       // The phone's public key is registered with the profile and activated on approval.
       if (newKey) await api.post('/v1/driver/devices', { kid: newKey.kid, public_jwk: newKey.publicJwk });
@@ -92,19 +119,7 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
     );
   }
 
-  return (
-    <form className="card" onSubmit={submit}>
-      <div className="card-head"><h2><IdCard {...ic} />التسجيل كـ {MEMBER_TYPE_AR[type]}</h2>
-        <button type="button" className="btn small ghost" disabled={busy} onClick={() => choose(null)}><ArrowRight {...ic} />تغيير النوع</button></div>
-      <p className="muted small" style={{ marginTop: 0 }}>تراجع إدارة الاستراحة بياناتك مرة واحدة، ثم تبدأ في جمع النقاط من أول زيارة.</p>
-      {rejected}
-      <Field label="الاسم بالكامل"><input value={f.name} onChange={set('name')} required minLength={2} /></Field>
-      <Field label="رقم الهاتف" hint="تم تأكيده برمز التحقق"><input className="ltr" value={me.phone} readOnly /></Field>
-      {!companion && <>
-      <Field label="رقم رخصة القيادة"><input value={f.license_no} onChange={set('license_no')} required minLength={4} /></Field>
-      <Field label="الرقم القومي" hint="اختياري"><input inputMode="numeric" value={f.national_id} onChange={set('national_id')} /></Field>
-      <Field label="رقم لوحة المركبة"><input value={f.plate} onChange={set('plate')} required /></Field>
-      </>}
+  const photoField = (
       <div className="field">
         <span className="field-label">صورة {doc}{companion ? ' (مطلوبة)' : ''}</span>
         <div className="card center" style={{ borderStyle: 'dashed', borderWidth: 2, boxShadow: 'none', padding: preview ? '.6rem' : '1.2rem' }}>
@@ -122,9 +137,33 @@ export function Register({ me, onDone }: { me: Me; onDone: () => void }) {
             <input type="file" accept="image/*" style={{ display: 'none' }} onChange={pick} />
           </label>
         </div>
+        {!companion && <p className="muted small" style={{ margin: '.4rem 0 0' }}>صوّر الرخصة أولاً: تُقرأ آلياً وتُملأ البيانات، ثم راجعها قبل الإرسال.</p>}
+        {reading && <p className="muted small row" style={{ margin: '.4rem 0 0' }} data-testid="license-reading"><ScanText {...ic} />جارٍ قراءة الرخصة…</p>}
+        {read === 'failed' && <Notice kind="warn">تعذّرت قراءة الرخصة من الصورة. اكتب البيانات بنفسك، أو صوّرها مرة أخرى بإضاءة أفضل.</Notice>}
+        {read && read !== 'failed' && <div data-testid="license-read">
+          <Notice kind="ok">{read.filled.length ? `تمت قراءة الرخصة وملء: ${read.filled.join('، ')}. راجعها قبل الإرسال.` : 'تمت قراءة الرخصة. راجع بياناتك قبل الإرسال.'}</Notice>
+          {read.expired && <Notice kind="warn">تاريخ انتهاء الرخصة في الصورة قد مضى.</Notice>}
+        </div>}
       </div>
+  );
+
+  return (
+    <form className="card" onSubmit={submit}>
+      <div className="card-head"><h2><IdCard {...ic} />التسجيل كـ {MEMBER_TYPE_AR[type]}</h2>
+        <button type="button" className="btn small ghost" disabled={busy} onClick={() => choose(null)}><ArrowRight {...ic} />تغيير النوع</button></div>
+      <p className="muted small" style={{ marginTop: 0 }}>تراجع إدارة الاستراحة بياناتك مرة واحدة، ثم تبدأ في جمع النقاط من أول زيارة.</p>
+      {rejected}
+      {!companion && photoField}
+      <Field label="الاسم بالكامل"><input value={f.name} onChange={set('name')} required minLength={2} /></Field>
+      <Field label="رقم الهاتف" hint="تم تأكيده برمز التحقق"><input className="ltr" value={me.phone} readOnly /></Field>
+      {!companion && <>
+      <Field label="رقم رخصة القيادة"><input value={f.license_no} onChange={set('license_no')} required minLength={4} /></Field>
+      <Field label="الرقم القومي" hint="اختياري"><input inputMode="numeric" value={f.national_id} onChange={set('national_id')} /></Field>
+      <Field label="رقم لوحة المركبة"><input value={f.plate} onChange={set('plate')} required /></Field>
+      </>}
+      {companion && photoField}
       <ErrorBox error={error} />
-      <button className="btn brand block" disabled={busy || preparing || (companion && !photo)}><Send {...ic} />{busy ? 'جارٍ الإرسال…' : 'إرسال للمراجعة'}</button>
+      <button className="btn brand block" disabled={busy || preparing || reading || (companion && !photo)}><Send {...ic} />{busy ? 'جارٍ الإرسال…' : 'إرسال للمراجعة'}</button>
     </form>
   );
 }

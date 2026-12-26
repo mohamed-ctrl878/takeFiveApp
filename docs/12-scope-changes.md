@@ -319,3 +319,29 @@ A new admin page, «تحليل الورديات» (`/shift-analysis`), adds no t
   - a driver without phone;
   - another station.
 - The browser journey presses the button and checks the alert and the result.
+
+## Reading the license photo at registration (migration 019)
+
+**Request:** the driver app reads the license photo and fills the registration form by itself.
+
+| Item | How it works |
+|---|---|
+| Driver app | For a driver, the license photo is now the first item of the form. When it is picked, it is uploaded at once and read («جارٍ قراءة الرخصة…»). The name, license number and national ID fill in, but only fields that are still empty. The app then says which fields it filled and asks the driver to check them before sending. If the photo shows an expired license, it says so. If the read fails, the driver types the details as before; registration never waits for the read. |
+| Server | `POST /v1/driver/license/read` with the uploaded photo's key. Claude Opus 5.5 at low effort reads the photo (`apps/api/src/lib/license-reader.ts`). The answer is structured (JSON schema), and values the photo does not show clearly come back empty, never guessed. The plate number is not on a driving license, so the driver always types it. |
+| Records | Each read is kept in `license_reads`, failed ones too, with the model and the time it took. A person gets at most 10 reads in 24 hours. |
+| Administration | The driver's page shows «مقروء من صورة الرخصة»: what the photo says beside what the driver typed, marked «مطابق» or «مختلف عما كتبه», plus the end date and whether it has passed. The name comparison ignores spaces and hamza / taa marbuta forms, and the numbers ignore Arabic digits and dashes. The approval stays a person's decision. |
+| Turning it on | Put `ANTHROPIC_API_KEY` (from the Claude Console) in the server's `.env.prod`, then run `tf up`. Without a key the feature is off and nothing changes for drivers. `LICENSE_READER=off` turns it off with a key set, and `LICENSE_READER_MODEL` picks another model. |
+| Test mode | `LICENSE_READER=fake` gives a fixed answer with no key and no cost. It is refused in production and used by the CI test stack. |
+| Privacy | The photo is sent to Anthropic's API to be read. The driver app tells the driver that the photo is read automatically. |
+| Cost and time | About 17 USD per 1,000 photos with Opus 5.5, a few seconds each. Usage is billed by the Claude Console account that owns the key. |
+
+**Tests:** `apps/api/test/license-read.test.ts` (8 tests) covers:
+- the read and its record;
+- the feature turned off;
+- bad or missing keys;
+- a failed read;
+- the daily limit;
+- the administration's comparison (matching, different, expired, no read);
+- the helpers that clean values and compare names.
+
+The browser journey picks the photo first, checks that the fields fill in, and checks the comparison on the admin page.

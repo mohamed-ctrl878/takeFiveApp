@@ -56,7 +56,9 @@ export type ErrorCode =
   | 'POINTS_SPENDING_OFF'
   | 'WITHDRAWAL_METHOD_OFF'
   | 'WORKER_NO_REWARD'
-  | 'WORKER_DAILY_DONE';
+  | 'WORKER_DAILY_DONE'
+  | 'FEATURE_OFF'
+  | 'READ_FAILED';
 
 export class DomainError extends Error {
   constructor(

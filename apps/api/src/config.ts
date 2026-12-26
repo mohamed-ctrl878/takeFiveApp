@@ -72,7 +72,21 @@ export const config = {
     privateKey: process.env.VAPID_PRIVATE_KEY ?? '',
     subject: process.env.VAPID_SUBJECT ?? 'mailto:admin@example.com',
   },
+  licenseReader: licenseReaderConfig(),
 };
+
+/**
+ * Reading the driver's license photo to fill the registration form. On when ANTHROPIC_API_KEY is set (claude);
+ * LICENSE_READER=off turns it off, =fake gives a fixed answer (staging and development only, for the browser tests).
+ */
+function licenseReaderConfig() {
+  const apiKey = process.env.ANTHROPIC_API_KEY ?? '';
+  const provider = (process.env.LICENSE_READER || (apiKey ? 'claude' : 'off')) as 'claude' | 'fake' | 'off';
+  if (!['claude', 'fake', 'off'].includes(provider)) throw new Error('LICENSE_READER must be claude, fake or off');
+  if (provider === 'claude' && !apiKey) throw new Error('LICENSE_READER=claude needs ANTHROPIC_API_KEY');
+  if (provider === 'fake' && deployEnv === 'production') throw new Error('LICENSE_READER=fake is for staging only');
+  return { provider, apiKey, model: process.env.LICENSE_READER_MODEL || 'claude-opus-5-5' };
+}
 
 function otpConfig() {
   // none = not configured yet: the API runs (admin, cashier) but sending a driver code fails with DELIVERY_FAILED.

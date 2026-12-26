@@ -30,6 +30,7 @@ HASH_PEPPER='$(rnd base64)'
 OTP_PROVIDER='none'
 DEPLOY_ENV='staging'
 TEST_PHONE_PREFIX='+2010999'
+LICENSE_READER='fake'
 ENV
     fi
     mkdir -p deploy/.ci-backups
