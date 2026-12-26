@@ -9,6 +9,7 @@ import { decryptField, hashPassword, randomToken, sha256 } from '../lib/crypto.j
 import { newObjectKey, signedUrl } from '../lib/storage.js';
 import { balances, post, reconcile } from '../ledger/ledger.js';
 import { audit, listAudit } from '../services/audit.js';
+import { licenseCheck } from '../services/license-reads.js';
 import { approveDevice, changeDriverStatus, memberTypeOf, registerDriver, revokeDevice } from '../services/drivers.js';
 import { emitRealtime, notifyUser } from '../services/notify.js';
 import { config } from '../config.js';
@@ -111,11 +112,14 @@ adminRouter.get('/drivers/:id', h(async (req, res) => {
       `SELECT id, kid, status, registered_at, approved_at, revoked_at FROM driver_devices WHERE user_id = $1 ORDER BY registered_at DESC`, [id]);
     const visits = await many(c,
       `SELECT v.id, v.occurred_at, v.outcome, v.points, v.cash_minor, v.source, ${VISIT_NAMES} WHERE v.driver_id = $1 ORDER BY v.occurred_at DESC LIMIT 20`, [id]);
+    const licenseNo = d.license_no_enc ? decryptField(d.license_no_enc) : null;
+    const nationalId = d.national_id_enc ? decryptField(d.national_id_enc) : null;
     return {
       id: d.id, name: d.name, phone: d.phone, status: d.status, member_type: d.member_type, plate: d.plate,
       verification_status: d.verification_status, reject_reason: d.reject_reason, verified_at: d.verified_at, created_at: d.created_at,
-      license_no: d.license_no_enc ? decryptField(d.license_no_enc) : null,
-      national_id: d.national_id_enc ? decryptField(d.national_id_enc) : null,
+      license_no: licenseNo,
+      national_id: nationalId,
+      license_read: d.member_type === 'driver' ? await licenseCheck(c, id, d.license_image_key, { name: d.name, license_no: licenseNo, national_id: nationalId }) : null,
       license_image_url: d.license_image_key ? signedUrl('get', d.license_image_key, 300) : null,
       id_image_url: d.id_image_key ? signedUrl('get', d.id_image_key, 300) : null,
       balance: await balances(c, id), devices, recent_visits: visits, pin: await pinState(c, id),

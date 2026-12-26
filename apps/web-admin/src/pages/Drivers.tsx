@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ActionButton, askConfirm, askText, Badge, Empty, ErrorBox, Field, ic, PageHead, fmtDateTime, fmtMoney, fmtPoints, outcomeText, Spinner, statusText, toast, toMinor, useLive, useLoad, uuidv7,
-  errorText, fmtAsset, ApiError, compressImage, isCompanion, isWorker, MEMBER_TYPE_AR, MEMBER_TYPES, type MemberType,
+  errorText, fmtAsset, ApiError, compressImage, isCompanion, isWorker, MEMBER_TYPE_AR, MEMBER_TYPES, Notice, type MemberType,
 } from '@tf/web-common';
-import { ArrowRight, Car, Check, Eye, Gift, IdCard, Image as ImageIcon, KeyRound, Scale, Smartphone, UserPlus, UtensilsCrossed, X } from 'lucide-react';
+import { ArrowRight, Car, Check, Eye, Gift, IdCard, Image as ImageIcon, KeyRound, Scale, ScanText, Smartphone, UserPlus, UtensilsCrossed, X } from 'lucide-react';
 import { api, isOwner, latinNumber } from '../lib';
 import { MemberCard } from './Cards';
 
@@ -201,6 +201,7 @@ export function DriverDetail() {
           {image ? <img src={image} alt={imageTitle} style={{ maxWidth: '100%', borderRadius: 8 }} /> : <Empty>لم تُرفع صورة</Empty>}
         </div>
       </div>
+      {x.license_read && <LicenseRead r={x.license_read} />}
       {x.verification_status === 'approved' && !isWorker(x.member_type) && <Grant id={x.id} name={x.name} typeAr={typeAr} pointsOnly={companion} onDone={d.reload} />}
       {x.verification_status === 'approved' && <FoodWallet userId={x.id} name={x.name} />}
       {x.verification_status === 'approved' && <MemberCard userId={x.id} name={x.name} />}
@@ -361,6 +362,30 @@ function Adjustment({ driverId, pointsOnly, onDone }: { driverId: string; points
       </div>
 
       <ErrorBox error={error} />
+    </div>
+  );
+}
+
+const MATCH = (m: boolean | null) => m === null ? null
+  : <span className={`badge ${m ? 's-active' : 's-suspended'}`}>{m ? 'مطابق' : 'مختلف عما كتبه'}</span>;
+
+/** What the photo of the license says (read automatically at registration), beside what the driver typed. */
+function LicenseRead({ r }: { r: any }) {
+  const differs = Object.values(r.matches).some((m) => m === false);
+  return (
+    <div className="card" data-testid="license-read">
+      <div className="card-head"><h2><ScanText {...ic} />مقروء من صورة الرخصة</h2><span className="muted small">{fmtDateTime(r.read_at)}</span></div>
+      {!r.readable ? <Notice kind="warn">لم تُقرأ الصورة كرخصة قيادة واضحة. راجع الصورة بنفسك.</Notice> : <>
+        {differs && <Notice kind="warn">بعض ما كتبه يختلف عن الرخصة. راجع الصورة قبل القبول.</Notice>}
+        {r.expired && <Notice kind="warn">الرخصة منتهية حسب الصورة.</Notice>}
+        <dl className="kv">
+          <dt>الاسم</dt><dd>{r.name ?? '—'} {MATCH(r.matches.name)}</dd>
+          <dt>رقم الرخصة</dt><dd><span className="ltr">{r.license_no ?? '—'}</span> {MATCH(r.matches.license_no)}</dd>
+          <dt>الرقم القومي</dt><dd><span className="ltr">{r.national_id ?? '—'}</span> {MATCH(r.matches.national_id)}</dd>
+          <dt>نهاية الترخيص</dt><dd className="ltr">{r.expiry_date ?? '—'}</dd>
+        </dl>
+      </>}
+      <p className="muted small" style={{ marginBottom: 0 }}>قراءة آلية للمساعدة فقط، وقد تخطئ. القرار للإدارة بعد مراجعة الصورة.</p>
     </div>
   );
 }

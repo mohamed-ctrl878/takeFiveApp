@@ -4,7 +4,7 @@ import { call, testPhone } from '../lib/api.js';
 import {
   adminSignIn, btn, cashierSignIn, confirmModal, DESKTOP, driverQr, expectCleanScreen, openApp, PHONE, problems, qrImage, showToCamera, touch,
 } from '../lib/browser.js';
-import { loadState, URLS, type RunState } from '../lib/env.js';
+import { loadState, TARGET, URLS, type RunState } from '../lib/env.js';
 
 /**
  * One real day at the rest stop, in the built apps, with the camera fed by the test:
@@ -58,17 +58,33 @@ test('driver signs up on the phone with a sign-in code', async () => {
   await driver.getByLabel('رمز التحقق').fill(code);
   await btn(driver, 'دخول').click();
   await btn(driver, /سائق/).first().click();
-  await driver.getByLabel('الاسم بالكامل').fill(s.driver.name);
-  await driver.getByLabel('رقم رخصة القيادة').fill(s.driver.license);
-  await driver.getByLabel('رقم لوحة المركبة').fill(s.driver.plate);
-  // The license photo from the gallery: shrunk in the browser, uploaded, then sent with the profile.
+  // The license photo first, from the gallery: shrunk in the browser, uploaded at once and read.
   await driver.locator('input[type="file"]:not([capture])').setInputFiles({ name: 'license.png', mimeType: 'image/png', buffer: LICENSE_PNG });
   await expect(driver.getByRole('img', { name: 'صورة الرخصة' })).toBeVisible();
+  if (TARGET === 'ci') {
+    // The CI stack reads with a fixed answer: the empty fields fill themselves.
+    await expect(driver.getByTestId('license-read')).toContainText('تمت قراءة الرخصة وملء');
+    await expect(driver.getByLabel('رقم رخصة القيادة')).toHaveValue('RL-204816');
+    await expect(driver.getByLabel('الرقم القومي')).toHaveValue('29001011234567');
+  }
+  // The driver corrects what was read (here: types the test's own details over it).
+  await driver.getByLabel('الاسم بالكامل').fill(s.driver.name);
+  await driver.getByLabel('رقم رخصة القيادة').fill(s.driver.license);
+  await driver.getByLabel('الرقم القومي').fill('');
+  await driver.getByLabel('رقم لوحة المركبة').fill(s.driver.plate);
   await btn(driver, 'إرسال للمراجعة').click();
   await expect(driver.getByText('طلبك قيد المراجعة')).toBeVisible();
 });
 
 test('admin approves the driver; the driver gets a QR code', async () => {
+  if (TARGET === 'ci') {
+    // The driver page shows what the photo said beside what was typed.
+    const [d] = await call<any[]>(s.token, 'GET', `/v1/admin/drivers?q=${encodeURIComponent(s.driver.name)}`);
+    await admin.goto(`${URLS.admin}/drivers/${d.id}`);
+    const card = admin.getByTestId('license-read');
+    await expect(card).toContainText('مقروء من صورة الرخصة');
+    await expect(card).toContainText('مختلف عما كتبه');
+  }
   await admin.goto(URLS.admin + '/drivers');
   const row = admin.locator('tr', { hasText: s.driver.name });
   await row.getByRole('button', { name: 'قبول' }).click();

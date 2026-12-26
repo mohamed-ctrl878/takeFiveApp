@@ -21,6 +21,7 @@
     "sms-test": "tsx src/cli/sms-test.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@tf/domain": "workspace:*",
     "@tf/qr-protocol": "workspace:*",
     "cors": "^2.8.5",

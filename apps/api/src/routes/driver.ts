@@ -18,6 +18,7 @@ import { config } from '../config.js';
 import { ensureWorkerDay, foodHistory, foodWallet } from '../services/food.js';
 import { pinState, setPin } from '../services/manual-id.js';
 import { myGroupRank } from '../services/reports.js';
+import { readLicensePhoto } from '../services/license-reads.js';
 
 export const driverRouter = Router();
 const onboarding = requireAuth(['driver'], { allowPendingDriver: true });
@@ -57,6 +58,12 @@ driverRouter.post('/uploads/license', onboarding, h(async (req, res) => {
   const b = z.object({ content_type: z.enum(['image/jpeg', 'image/png', 'image/webp']) }).parse(req.body);
   const key = newObjectKey('license', b.content_type.split('/')[1]!.replace('jpeg', 'jpg'));
   res.json({ key, upload_url: signedUrl('put', key, 600), method: 'PUT' });
+}));
+
+/** The license photo just uploaded is read, and its fields come back for the registration form (when turned on). */
+driverRouter.post('/license/read', onboarding, h(async (req, res) => {
+  const b = z.object({ key: z.string().max(200).regex(/^license\/\d{4}-\d{2}-\d{2}\/[A-Za-z0-9_-]+\.(jpg|png|webp)$/) }).parse(req.body);
+  res.json(await readLicensePhoto(auth(req).userId, b.key));
 }));
 
 driverRouter.post('/uploads/id-card', onboarding, h(async (req, res) => {
