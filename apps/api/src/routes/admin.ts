@@ -24,6 +24,7 @@ import { clearPin, decideIdentify, IDENTIFY_SELECT, IDENTIFY_STATUS, pinState, s
 import { withdrawalRoutes } from './withdrawals.js';
 import { getRecipe, recipeInput, setRecipe } from '../services/recipes.js';
 import { cashFilter, cashMovements, cashSummary, decideReport, listReports, reportFilter, stockFilter, stockSummary } from '../services/staff-reports.js';
+import { analysisFilter, listShifts, shiftAnalysis, shiftsFilter } from '../services/shift-analysis.js';
 import { timezone } from '../services/reports.js';
 
 /** Cashier stations. 'kitchen' is the old single kitchen counter: older screens may still send it, it means food. */
@@ -504,6 +505,17 @@ adminRouter.get('/staff-reports/stock', h(async (req, res) => {
   const f = stockFilter.parse(req.query);
   const c = await pool.connect();
   try { res.json(await stockSummary(c, f)); } finally { c.release(); }
+}));
+// Shift analysis: materials received, made and left at a counter, or the cash at the gate, by shift or by period.
+adminRouter.get('/shift-analysis/shifts', h(async (req, res) => {
+  const f = shiftsFilter.parse(req.query);
+  const c = await pool.connect();
+  try { res.json(await listShifts(c, f)); } finally { c.release(); }
+}));
+adminRouter.get('/shift-analysis', h(async (req, res) => {
+  const f = analysisFilter.parse(req.query);
+  const c = await pool.connect();
+  try { res.json(await shiftAnalysis(c, f)); } finally { c.release(); }
 }));
 for (const action of ['approve', 'reject'] as const) {
   adminRouter.post(`/staff-reports/:id/${action}`, h(async (req, res) => {

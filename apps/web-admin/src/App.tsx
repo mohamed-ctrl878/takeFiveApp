@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
-  Activity as ActivityIcon, BarChart3, Banknote, BellRing, UtensilsCrossed, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
+  Activity as ActivityIcon, BarChart3, ClipboardCheck, Banknote, BellRing, UtensilsCrossed, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
   ShieldAlert, Smartphone, Users, UserCog, ClipboardList, SlidersHorizontal, PhoneOff,
 } from 'lucide-react';
 import { askConfirm, fmtNum, ic, InstallBanner, LiveDot, Logo, NotifyPanel, PageHead, useNotifySound, Notice, UiHost, useInterval, useLive, useLoad } from '@tf/web-common';
@@ -18,6 +18,7 @@ import { Cards } from './pages/Cards';
 import { Vehicles } from './pages/Vehicles';
 import { StaffReports } from './pages/StaffReports';
 import { Limits } from './pages/Limits';
+import { ShiftAnalysis } from './pages/ShiftAnalysis';
 
 export function App() {
   const tokens = useSyncExternalStore(api.subscribe, () => api.tokens);
@@ -64,6 +65,7 @@ function Shell() {
         {link('/alerts', 'تنبيهات الاحتيال', ShieldAlert, p.alerts)}
         <div className="group">السجلات</div>
         {link('/activity', 'الزيارات والمبيعات', ActivityIcon)}
+        {link('/shift-analysis', 'تحليل الورديات', ClipboardCheck)}
         {link('/analytics', 'تحليل حركة السائقين', BarChart3)}
         {link('/audit', 'سجل التدقيق', ScrollText)}
         <div className="group">الإعداد</div>
@@ -103,6 +105,7 @@ function Shell() {
           <Route path="/catalog" element={<Catalog />} />
           <Route path="/vehicle-classes" element={<Vehicles />} />
           <Route path="/limits" element={<Limits />} />
+          <Route path="/shift-analysis" element={<ShiftAnalysis />} />
           <Route path="/staff" element={<Staff />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/notify" element={<div className="stack"><PageHead title="التنبيهات والصوت" sub="فعّلها على كل جهاز تستخدمه للإدارة: الكمبيوتر والهاتف" /><NotifyPanel api={api} what="طلبات التسجيل والسحب وإضافة الرصيد والهواتف الجديدة وتقارير الكاشيرات وتنبيهات الاحتيال" /></div>} />
