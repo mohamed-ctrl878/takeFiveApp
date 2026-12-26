@@ -235,6 +235,17 @@ test('gate cashier reports cash received; the admin approves it; the cashier hol
   await expect(gate.getByTestId('cash-balance')).not.toHaveText(before);
 });
 
+test('the shift analysis shows the gate cashier\'s shift: the cash received is what they should hold', async () => {
+  await admin.goto(URLS.admin + '/shift-analysis?station=gate');
+  await admin.getByLabel('الكاشير').selectOption({ label: s.gate.name });
+  await expect(admin.getByRole('heading', { name: `وردية ${s.gate.name}` })).toBeVisible();
+  await expect(admin.getByText('المفروض معه', { exact: false }).first()).toBeVisible();
+  await expect(admin.getByRole('cell', { name: 'استلام من الإدارة' }).first()).toBeVisible();
+  // By period: the same page for any days.
+  await admin.getByRole('button', { name: 'حسب المدة' }).click();
+  await expect(admin.getByRole('heading', { name: `${s.gate.name} في المدة` })).toBeVisible();
+});
+
 test('food cashier reports materials received; the admin rejects with a reason; the cashier sees why', async () => {
   await kitchen.goto(URLS.cashier + '/reports');
   // Three kinds: receiving the shift, handing it over, and materials from the administration.
@@ -583,7 +594,8 @@ test('admin turns InstaPay off; the driver\'s withdrawal form stops offering it;
 
 const ADMIN_PAGES = ['', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
   'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
-  'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits', 'identify-requests', 'notify'];
+  'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits', 'identify-requests', 'notify', 'shift-analysis', 'shift-analysis?mode=period',
+  'shift-analysis?station=gate'];
 
 test('driver signs in on a new phone: code, then the admin\'s approval; the old phone\'s QR stops working', async ({ browser }) => {
   await driver.goto(URLS.driver + '/');
