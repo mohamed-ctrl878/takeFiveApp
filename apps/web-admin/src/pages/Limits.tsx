@@ -179,7 +179,7 @@ function ReasonList({ context, title, hint, rows, allowOther, owner, onOther, on
       <ul className="list">
         {rows.map((r) => (
           <li key={r.id} className="row between">
-            <span style={{ textDecoration: r.active ? 'none' : 'line-through', opacity: r.active ? 1 : 0.6 }}>{r.label_ar}</span>
+            <span style={{ textDecoration: r.active ? 'none' : 'line-through', color: r.active ? undefined : 'var(--muted)' }}>{r.label_ar}</span>
             <button className="btn small ghost" disabled={busy}
               onClick={() => void run(() => api.patch(`/v1/admin/reasons/${r.id}`, { active: !r.active }), r.active ? `أُوقف: ${r.label_ar}` : `فُعّل: ${r.label_ar}`)}>
               {r.active ? 'إيقاف' : 'تفعيل'}

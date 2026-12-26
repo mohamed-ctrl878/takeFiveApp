@@ -68,7 +68,7 @@ function VehicleTypes({ rows, onSaved }: StepProps) {
         <div className="table-wrap"><table>
           <thead><tr><th>الرمز</th><th>المركبة</th><th>النقاط</th><th>الحالة</th><th /></tr></thead>
           <tbody>{rows.map((v) => (
-            <tr key={v.id} style={{ opacity: v.active ? 1 : 0.5 }}>
+            <tr key={v.id} className={v.active ? undefined : 'off'}>
               <td className="ltr">{v.code}</td><td>{v.name_ar}</td><td>{fmtPoints(v.reward_points)}</td><td>{onOff(v.active)}</td>
               <td><button className="btn small ghost" onClick={() => { setError(undefined); setF({ id: v.id, code: v.code, name_ar: v.name_ar, reward_points: String(v.reward_points), active: v.active }); scrollTo('step-vehicles'); }}><Pencil {...ic} />تعديل</button></td>
             </tr>
@@ -104,7 +104,7 @@ function Nationalities({ rows, onSaved }: StepProps) {
         <div className="table-wrap"><table>
           <thead><tr><th>الجنسية</th><th>الحالة</th><th /></tr></thead>
           <tbody>{rows.map((n) => (
-            <tr key={n.id} style={{ opacity: n.active ? 1 : 0.5 }}>
+            <tr key={n.id} className={n.active ? undefined : 'off'}>
               <td>{n.name_ar}</td><td>{onOff(n.active)}</td>
               <td><div className="row">
                 <button className="btn small ghost" onClick={() => { setError(undefined); setF({ id: n.id, name_ar: n.name_ar }); scrollTo('step-nationalities'); }}><Pencil {...ic} />تعديل</button>
@@ -164,7 +164,7 @@ function TripPrices({ rows, vehicles, nationalities, onSaved }: StepProps & { ve
           <tbody>{rows.map((r) => {
             const hidden = !r.vehicle_active ? 'المركبة موقوفة' : !r.nationality_active ? 'الجنسية موقوفة' : '';
             return (
-              <tr key={r.id} style={{ opacity: r.active && !hidden ? 1 : 0.5 }}>
+              <tr key={r.id} className={r.active && !hidden ? undefined : 'off'}>
                 <td>{r.vehicle}</td><td>{r.nationality}</td><td><b>{fmtMoney(r.cash_minor)}</b></td><td>{fmtPoints(r.reward_points)}</td>
                 <td>{onOff(r.active)}{hidden && <div className="muted small">{hidden}</div>}</td>
                 <td><div className="row">

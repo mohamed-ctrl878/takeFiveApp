@@ -14,6 +14,7 @@ import { gateExtraLeft, listGrantRequests, requestGrant } from '../services/gran
 import { reasonChoices } from '../services/reasons.js';
 import { identificationStatus, identifyByPin, lookupByPhone, requestIdentify } from '../services/manual-id.js';
 import { counterWithdrawal } from '../services/withdrawals.js';
+import { balances } from '../ledger/ledger.js';
 import { cashierExtraLeft, ensureWorkerDay, foodWallet, redeemFood, requestExtra } from '../services/food.js';
 import { withdrawalRoutes } from './withdrawals.js';
 import { cashBalance, cashMovements, createReport, myReports, openHandover, reportInput, stationMaterials, type Station } from '../services/staff-reports.js';
@@ -220,16 +221,32 @@ scannerRouter.post('/rewards', h(async (req, res) => {
       reason: z.string().trim().max(300).optional(),
     }).optional(),
     evidence_key: z.string().max(200).optional(),
+    /** «إضافة رصيد وسحبه»: the cash of this reward is handed to the driver at once, in the same transaction. */
+    cash_out: z.boolean().optional(),
   }).parse(req.body);
   const a = auth(req);
   const r = await tx(async (c) => {
     const p = await useDriverQr(c, b.qr, { scannerId: a.userId, purpose: 'REWARD', clientEventId: b.client_event_id });
-    return grantReward(c, {
+    if (b.cash_out && b.outcome !== 'POINTS_AND_CASH') throw new DomainError('VALIDATION_FAILED', 'Only a reward with cash can be paid out', { field: 'cash_out' });
+    if (b.cash_out && p.manualId) throw new DomainError('VALIDATION_FAILED', 'A driver served without phone cannot withdraw', { field: 'cash_out' });
+    const g = await grantReward(c, {
       driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, outcome: b.outcome, vehicleClassId: b.vehicle_class_id, nationalityId: b.nationality_id,
       override: b.override ? { points: b.override.points, cashMinor: b.override.cash_minor } : undefined,
       extra: b.extra ? { points: b.extra.points, cashMinor: b.extra.cash_minor, reason: b.extra.reason } : undefined,
       occurredAt: new Date(), clientEventId: b.client_event_id, source: 'online', evidenceKey: b.evidence_key, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
     });
+    if (!b.cash_out) return g;
+    // A retry of a reward that was saved without paying out does not pay it out now: the cashier did not hand money over then.
+    const paidBefore = g.replayed && await one(c, `SELECT 1 FROM ledger_transactions WHERE idempotency_key = $1`, [`wd-counter:${p.mid}:${b.client_event_id}`]);
+    if (g.granted.cash_minor <= 0 || (g.replayed && !paidBefore)) return { ...g, cash_out: null };
+    const w = await counterWithdrawal(c, {
+      driverId: p.mid, amountMinor: g.granted.cash_minor, method: 'cash', clientEventId: b.client_event_id, rewardVisitId: g.visit_id,
+      actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
+    });
+    return {
+      ...g, realtime: [...g.realtime, ...w.realtime], driver_balance: await balances(c, p.mid),
+      cash_out: { id: w.withdrawal.id, amount_minor: w.withdrawal.amount_minor, reference: w.withdrawal.reference },
+    };
   });
   emitRealtime(r.realtime);
   const { realtime: _rt, ...body } = r;

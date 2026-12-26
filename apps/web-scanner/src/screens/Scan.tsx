@@ -54,6 +54,7 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
       }
       const r = await reward(card, outcome, trip, evidenceKey);
       const what = outcome === 'NONE' ? 'تم تسجيل الزيارة بدون مكافأة'
+        : r.cash_out ? `تمت إضافة رصيد ${fmtMoney(r.cash_out.amount_minor)} وسحبه نقداً: سلّمه للسائق${r.granted.points ? ` · ومنح ${fmtPoints(r.granted.points)}` : ''}${r.food?.length ? ` + وجبة: ${r.food.map((f) => `${f.name_ar} ${f.qty}`).join('، ')}` : ''} · رصيده الآن ${fmtMoney(r.driver_balance?.cash_minor ?? 0)} · مرجع ${r.cash_out.reference}`
         : `تم منح ${fmtPoints(r.granted.points)}${r.granted.cash_minor ? ` + ${fmtMoney(r.granted.cash_minor)}` : ''}${r.food?.length ? ` + وجبة: ${r.food.map((f) => `${f.name_ar} ${f.qty}`).join('، ')}` : ''}`;
       const waiting = (r.extra?.requested ?? []).map((q) => fmtAsset(q.amount, q.asset));
       const text = waiting.length ? `${what}. وأُرسلت زيادة ${waiting.join(' + ')} للإدارة للموافقة` : what;
@@ -119,7 +120,8 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
           ) : (
             <>
               {card.options ? (
-                <TripReward options={card.options} busy={busy} onGive={doReward} extraLeft={card.offline ? undefined : card.extra_left} photo={needPhoto && (
+                <TripReward options={card.options} busy={busy} onGive={doReward} extraLeft={card.offline ? undefined : card.extra_left}
+                  cashOut={!card.offline && !card.manual && (!card.withdrawal_methods || card.withdrawal_methods.includes('cash')) ? { name: card.name, balance_minor: card.balance.cash_minor } : undefined} photo={needPhoto && (
                   <label className="field"><span className="field-label">صورة لوحة المركبة (مطلوبة للنقدي)</span>
                     <input type="file" accept="image/*" capture="environment" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} /></label>
                 )} />

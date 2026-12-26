@@ -70,6 +70,11 @@ const METHOD_AR: Record<string, string> = { instapay: 'إنستاباي', wallet
  */
 export async function counterWithdrawal(c: Db, a: {
   driverId: string; amountMinor: number; method: string; bankReference?: string; clientEventId: string; actor: AuditActor;
+  /**
+   * «إضافة رصيد وسحبه»: the visit whose cash reward is paid out in the same step. The reward was just added, so the
+   * minimum withdrawal does not apply to it.
+   */
+  rewardVisitId?: string;
 }): Promise<{ withdrawal: Awaited<ReturnType<typeof withdrawalView>>; replayed: boolean; realtime: RealtimeEvent[] }> {
   const { settings } = await getRest(c);
   const hold = await post(c, {
@@ -85,8 +90,8 @@ export async function counterWithdrawal(c: Db, a: {
     return { withdrawal: await withdrawalView(c, ex.id, true, true), replayed: true, realtime: [] };
   }
   assertMethodOn(settings, a.method);
-  assertWithdrawalAmount(a.amountMinor, settings.minWithdrawalMinor);
-  const destination = 'من موظف الإكرامية مباشرة';
+  if (!a.rewardVisitId) assertWithdrawalAmount(a.amountMinor, settings.minWithdrawalMinor);
+  const destination = a.rewardVisitId ? 'مكافأة سُحبت نقداً عند موظف الإكرامية' : 'من موظف الإكرامية مباشرة';
   const w = await one(c,
     `INSERT INTO withdrawals (driver_id, amount_minor, method, destination_enc, destination_hash, new_destination, status, hold_txn_id, at_counter)
      VALUES ($1,$2,$3,$4,$5,false,'approved',$6,true) RETURNING id, reference`,
@@ -94,13 +99,15 @@ export async function counterWithdrawal(c: Db, a: {
   const bankReference = a.bankReference?.trim() || undefined;
   const paid = await post(c, {
     kind: 'WITHDRAW_PAID', idempotencyKey: `wd-paid:${w.id}`, actorId: a.actor.userId, deviceId: a.actor.deviceId, sourceType: 'withdrawal', sourceId: w.id,
-    occurredAt: new Date(), meta: { reference: w.reference, bank_reference: bankReference, at_counter: true },
+    occurredAt: new Date(), meta: { reference: w.reference, bank_reference: bankReference, at_counter: true, ...(a.rewardVisitId ? { reward_visit_id: a.rewardVisitId } : {}) },
     legs: [{ system: 'WITHDRAWAL_HOLD_EGP', asset: 'EGP', amount: -a.amountMinor }, { system: 'PAYOUTS_EGP', asset: 'EGP', amount: a.amountMinor }],
   });
   await c.query(
     `UPDATE withdrawals SET status = 'paid', final_txn_id = $2, processed_by = $3, paid_reference = reference, bank_reference = $4,
        approved_at = now(), paid_at = now(), closed_at = now() WHERE id = $1`, [w.id, paid.txnId, a.actor.userId, bankReference ?? null]);
-  await audit(c, a.actor, 'withdrawal.counter', 'withdrawal', w.id, { amount_minor: a.amountMinor, method: a.method, reference: w.reference, bank_reference: bankReference });
+  await audit(c, a.actor, 'withdrawal.counter', 'withdrawal', w.id, {
+    amount_minor: a.amountMinor, method: a.method, reference: w.reference, bank_reference: bankReference, ...(a.rewardVisitId ? { with_reward: a.rewardVisitId } : {}),
+  });
   const by = await one(c, `SELECT name FROM users WHERE id = $1`, [a.actor.userId]);
   await notifyUser(c, a.driverId, 'withdrawal.paid', `تم سحب ${(a.amountMinor / 100).toFixed(2)} ج.م من رصيدك`,
     `${METHOD_AR[a.method] ?? a.method} · موظف الإكرامية ${by.name} · رقم المرجع ${w.reference}`, { withdrawal_id: w.id });
