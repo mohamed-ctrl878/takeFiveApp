@@ -63,7 +63,7 @@ export async function ensureWorkerDay(c: Db, userId: string): Promise<void> {
 }
 
 async function entry(c: Db, e: {
-  userId: string; kindId: string; lotId?: string | null; qty: number; reason: 'grant' | 'redeem' | 'extra' | 'expire' | 'adjust';
+  userId: string; kindId: string; lotId?: string | null; qty: number; reason: 'grant' | 'redeem' | 'extra' | 'expire' | 'adjust' | 'bonus';
   visitId?: string; orderId?: string; requestId?: string; note?: string; actorId?: string; deviceId?: string | null;
 }) {
   await c.query(
@@ -280,6 +280,15 @@ export async function decideExtra(c: Db, a: { id: string; approve: boolean; reas
     a.approve ? `وافقت الإدارة: سلّم ${who.name}` : 'رفضت الإدارة طلب الطعام الإضافي',
     `${text}${a.approve ? '' : a.reason ? `. السبب: ${a.reason}` : ''}`, { food_extra_request_id: r.id, order_id: orderId });
   return after;
+}
+
+/** A bonus of food: a lot of its own, valid for `hours`, received at the counter like the visit meal. */
+export async function giveFoodBonus(c: Db, a: { userId: string; kindId: string; qty: number; hours: number; note: string; actorId?: string }): Promise<{ lotId: string; expiresAt: Date }> {
+  const lot = await one(c,
+    `INSERT INTO food_lots (user_id, kind_id, qty, remaining, expires_at) VALUES ($1,$2,$3,$3, now() + make_interval(hours => $4)) RETURNING id, expires_at`,
+    [a.userId, a.kindId, a.qty, a.hours]);
+  await entry(c, { userId: a.userId, kindId: a.kindId, lotId: lot.id, qty: a.qty, reason: 'bonus', note: a.note, actorId: a.actorId });
+  return { lotId: lot.id, expiresAt: lot.expires_at };
 }
 
 /** Owner/admin correction: + adds a lot valid for foodValidHours, − takes from open lots. */

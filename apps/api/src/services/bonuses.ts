@@ -2,17 +2,19 @@ import { COMPANION_TYPES, DomainError } from '@tf/domain';
 import { many, one, type Db } from '../db.js';
 import { post } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
+import { giveFoodBonus } from './food.js';
 import { notifyUser } from './notify.js';
 import { getRest } from './settings.js';
 
 /**
- * Bonuses from the administration: points or cash to one person or a group, once or every N days / weeks / months.
+ * Bonuses from the administration: points, cash or food (N of a food kind, valid for a set time) to one person or a group, once or every N days / weeks / months.
  * The worker pays what is due (runDueBonuses); a bonus that starts now is paid at once when it is created.
  * Each run pays each person once (ledger key per run and person), so a retried run never pays twice.
  * When the worker was down over several due times, it pays once and moves on to the next future time.
  */
 
-type Asset = 'POINTS' | 'EGP';
+/** FOOD: `amount` is the number of the food kind per person. */
+type Asset = 'POINTS' | 'EGP' | 'FOOD';
 export type BonusTarget = 'drivers' | 'types' | 'list' | 'top';
 export type BonusUnit = 'day' | 'week' | 'month';
 
@@ -21,6 +23,8 @@ export interface BonusInput {
   member_types?: string[]; driver_ids?: string[]; top_n?: number | null;
   only_visited?: boolean; every_n?: number | null; every_unit?: BonusUnit | null;
   starts_at?: Date | null; ends_at?: Date | null;
+  /** FOOD only: which kind, and how long it stays valid after it is given. */
+  food_kind_id?: string | null; food_valid_hours?: number | null;
 }
 
 const amountText = (asset: Asset, n: number) => (asset === 'POINTS' ? `${n} نقطة` : `${(n / 100).toFixed(2)} ج.م`);
@@ -40,15 +44,15 @@ async function periodOf(c: Db, b: { every_n: number | null; every_unit: BonusUni
   return { from: r.t, to: due };
 }
 
-/** Who a run pays. Approved, active accounts only; cash only to drivers (companions hold points, place workers nothing). */
+/** Who a run pays. Approved, active accounts only; cash only to drivers (companions hold points); place workers get food only. */
 async function recipients(c: Db, b: {
   asset: Asset; target: BonusTarget; member_types: string[]; driver_ids: string[]; top_n: number | null; only_visited: boolean;
 }, from: Date, to: Date): Promise<string[]> {
   const rows = await many<{ id: string }>(c,
     `WITH base AS (
        SELECT u.id FROM users u JOIN driver_profiles p ON p.user_id = u.id
-       WHERE u.role = 'driver' AND u.status = 'active' AND p.verification_status = 'approved' AND p.member_type <> 'worker'
-         AND ($1 = 'POINTS' OR p.member_type = 'driver')
+       WHERE u.role = 'driver' AND u.status = 'active' AND p.verification_status = 'approved'
+         AND ($1 = 'FOOD' OR p.member_type <> 'worker') AND ($1 <> 'EGP' OR p.member_type = 'driver')
          AND CASE $2 WHEN 'drivers' THEN p.member_type = 'driver' WHEN 'top' THEN p.member_type = 'driver'
                      WHEN 'types' THEN p.member_type = ANY($3::text[]) ELSE u.id = ANY($4::uuid[]) END
          AND (NOT $5 OR EXISTS (SELECT 1 FROM visits v WHERE v.driver_id = u.id AND v.occurred_at >= $6 AND v.occurred_at < $7)))
@@ -70,21 +74,26 @@ function check(input: BonusInput): void {
   if (input.only_visited && !repeat) bad('only_visited', 'Only a repeating bonus can depend on visits');
   if (input.target === 'types') {
     if (!input.member_types?.length) bad('member_types', 'Pick at least one account type');
-    if (input.member_types!.includes('worker')) bad('member_types', 'Place workers hold no points or cash');
+    if (input.member_types!.includes('worker') && input.asset !== 'FOOD') bad('member_types', 'Place workers hold no points or cash');
     if (input.asset === 'EGP' && input.member_types!.some((t) => COMPANIONS.has(t))) bad('member_types', 'Companions have no cash balance');
   }
+  if (input.asset === 'FOOD') {
+    if (!input.food_kind_id) bad('food_kind_id', 'Pick the food or drink');
+    if (!input.food_valid_hours) bad('food_valid_hours', 'How long it stays valid');
+    if (input.amount > 100) bad('amount', 'At most 100 per person');
+  } else if (input.food_kind_id || input.food_valid_hours) bad('food_kind_id', 'Only a food bonus has a food kind');
   if (input.target === 'list' && !input.driver_ids?.length) bad('driver_ids', 'Pick at least one person');
   if (input.target === 'top' && !input.top_n) bad('top_n', 'How many from the top');
   if (input.starts_at && input.ends_at && input.ends_at <= input.starts_at) bad('ends_at', 'The end is before the start');
   if (!repeat && input.ends_at) bad('ends_at', 'A one-time bonus has no end');
 }
 
-const SELECT = `SELECT b.*, cu.name AS created_by_name,
+const SELECT = `SELECT b.*, cu.name AS created_by_name, fk.name_ar AS food_kind_name,
     (SELECT count(*)::int FROM bonus_runs r WHERE r.bonus_id = b.id) AS runs,
     (SELECT COALESCE(sum(r.total), 0)::bigint FROM bonus_runs r WHERE r.bonus_id = b.id) AS paid_total,
     (SELECT row_to_json(x) FROM (SELECT r.created_at, r.recipients, r.total FROM bonus_runs r WHERE r.bonus_id = b.id ORDER BY r.due_at DESC LIMIT 1) x) AS last_run,
     CASE WHEN b.target = 'list' THEN (SELECT array_agg(u.name ORDER BY u.name) FROM users u WHERE u.id = ANY(b.driver_ids)) END AS driver_names
-  FROM bonuses b JOIN users cu ON cu.id = b.created_by`;
+  FROM bonuses b JOIN users cu ON cu.id = b.created_by LEFT JOIN food_kinds fk ON fk.id = b.food_kind_id`;
 
 export const listBonuses = (c: Db, status?: string) =>
   many(c, `${SELECT} WHERE ($1::text IS NULL OR b.status = $1) ORDER BY b.status = 'ended', b.created_at DESC LIMIT 200`, [status ?? null]);
@@ -112,18 +121,24 @@ export async function createBonus(c: Db, input: BonusInput, actor: AuditActor): 
   if (input.target === 'list') {
     const ok = await many(c, `SELECT u.id, p.member_type FROM users u JOIN driver_profiles p ON p.user_id = u.id WHERE u.id = ANY($1::uuid[])`, [input.driver_ids]);
     if (ok.length !== new Set(input.driver_ids).size) throw new DomainError('VALIDATION_FAILED', 'Unknown person in the list', { field: 'driver_ids' });
-    if (ok.some((r) => r.member_type === 'worker')) throw new DomainError('VALIDATION_FAILED', 'Place workers hold no points or cash', { field: 'driver_ids' });
+    if (input.asset !== 'FOOD' && ok.some((r) => r.member_type === 'worker')) throw new DomainError('VALIDATION_FAILED', 'Place workers hold no points or cash', { field: 'driver_ids' });
     if (input.asset === 'EGP' && ok.some((r) => COMPANIONS.has(r.member_type))) throw new DomainError('VALIDATION_FAILED', 'Companions have no cash balance', { field: 'driver_ids' });
   }
+  if (input.asset === 'FOOD' && !(await one(c, `SELECT 1 FROM food_kinds WHERE id = $1 AND active`, [input.food_kind_id]))) {
+    throw new DomainError('VALIDATION_FAILED', 'Unknown or stopped food kind', { field: 'food_kind_id' });
+  }
   const starts = input.starts_at ?? new Date();
+  const food = input.asset === 'FOOD';
   const b = await one(c,
-    `INSERT INTO bonuses (title, asset, amount, target, member_types, driver_ids, top_n, only_visited, every_n, every_unit, starts_at, ends_at, next_run_at, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$11,$13) RETURNING *`,
+    `INSERT INTO bonuses (title, asset, amount, target, member_types, driver_ids, top_n, only_visited, every_n, every_unit, starts_at, ends_at, next_run_at, created_by, food_kind_id, food_valid_hours)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$11,$13,$14,$15) RETURNING *`,
     [input.title.trim(), input.asset, input.amount, input.target, input.target === 'types' ? input.member_types : [], input.target === 'list' ? [...new Set(input.driver_ids)] : [],
-     input.target === 'top' ? input.top_n : null, !!input.only_visited, input.every_n ?? null, input.every_unit ?? null, starts, input.ends_at ?? null, actor.userId]);
+     input.target === 'top' ? input.top_n : null, !!input.only_visited, input.every_n ?? null, input.every_unit ?? null, starts, input.ends_at ?? null, actor.userId,
+     food ? input.food_kind_id : null, food ? input.food_valid_hours : null]);
   await audit(c, actor, 'bonus.create', 'bonus', b.id, {
     title: b.title, asset: b.asset, amount: Number(b.amount), target: b.target, member_types: b.member_types, driver_ids: b.driver_ids, top_n: b.top_n,
     only_visited: b.only_visited, every_n: b.every_n, every_unit: b.every_unit, starts_at: b.starts_at, ends_at: b.ends_at,
+    ...(food ? { food_kind_id: b.food_kind_id, food_valid_hours: b.food_valid_hours } : {}),
   });
   if (starts <= new Date()) await runBonus(c, b); // starts now: paid at once
   return bonusView(c, b.id);
@@ -140,7 +155,16 @@ async function runBonus(c: Db, b: any): Promise<void> {
     [b.id, due, p.from, p.to]);
   if (run) {
     const ids = await recipients(c, b, p.from, p.to);
-    for (const driverId of ids) {
+    if (b.asset === 'FOOD') {
+      // Food: a lot per person, valid for the bonus's time, received at the counter.
+      const kind = (await one(c, `SELECT name_ar FROM food_kinds WHERE id = $1`, [b.food_kind_id])).name_ar as string;
+      for (const driverId of ids) {
+        const lot = await giveFoodBonus(c, { userId: driverId, kindId: b.food_kind_id, qty: amount, hours: b.food_valid_hours, note: b.title, actorId: b.created_by });
+        await c.query(`INSERT INTO bonus_payouts (run_id, driver_id, amount, food_lot_id) VALUES ($1,$2,$3,$4)`, [run.id, driverId, amount, lot.lotId]);
+        await notifyUser(c, driverId, 'food', `مكافأة: ${b.title}`, `${kind} × ${amount}. تستلمها بمسح رمزك عند كاشير الطعام أو المشروبات`, { bonus_id: b.id, expires_at: lot.expiresAt });
+      }
+    }
+    for (const driverId of b.asset === 'FOOD' ? [] : ids) {
       const r = await post(c, {
         kind: 'ADJUSTMENT', idempotencyKey: `bonus:${run.id}:${driverId}`, actorId: b.created_by, sourceType: 'bonus', sourceId: b.id,
         occurredAt: new Date(), meta: { run_id: run.id, title: b.title },

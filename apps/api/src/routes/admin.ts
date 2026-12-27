@@ -862,9 +862,11 @@ adminRouter.patch('/reasons/:id', h(async (req, res) => {
 // ───────── Bonuses: to one person or a group, once or repeating (owner creates and stops them) ─────────
 const bonusSchema = z.object({
   title: z.string().trim().min(2).max(120),
-  asset: z.enum(['POINTS', 'EGP']),
-  amount: z.number().int().min(1).max(10_000_000), // per person: points, or piastres
+  asset: z.enum(['POINTS', 'EGP', 'FOOD']),
+  amount: z.number().int().min(1).max(10_000_000), // per person: points, piastres, or the number of a food kind
   target: z.enum(['drivers', 'types', 'list', 'top']),
+  food_kind_id: z.string().uuid().nullish(),
+  food_valid_hours: z.number().int().min(1).max(2160).nullish(),
   member_types: z.array(z.enum(MEMBER_TYPES)).max(10).optional(),
   driver_ids: z.array(z.string().uuid()).max(500).optional(),
   top_n: z.number().int().min(1).max(100).nullish(),

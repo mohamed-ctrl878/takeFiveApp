@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { tx } from '../src/db.js';
 import { runDueBonuses } from '../src/services/bonuses.js';
-import { api, bearer, makeAdmin, makeCompanion, makeDriver, makeNationality, makeRate, makeScanner, makeVehicleClass, owner, resetDb, uuid } from './helpers.js';
+import { api, bearer, makeAdmin, makeCompanion, makeDriver, makeItem, makeNationality, makeRate, makeScanner, makeVehicleClass, owner, resetDb, uuid } from './helpers.js';
 
 /** Drivers a (2 arrivals with a group), b (1), c (none, approved), p (pending); a security companion. */
 async function world() {
@@ -110,6 +110,46 @@ describe('bonuses from the administration', () => {
     expect(await due()).toBe(1);
     expect(await w.got(w.a)).toBe(4);
     expect((await owner.query(`SELECT status, next_run_at FROM bonuses WHERE id = $1`, [r.body.id])).rows[0]).toEqual({ status: 'ended', next_run_at: null });
+  });
+
+  it('food: N of a kind per person, valid for its own time, received at the counter like the meal', async () => {
+    const hot = (await api().post('/v1/admin/food/kinds').set(bearer(w.boss.token)).send({ code: 'HOT', name_ar: 'مشروب ساخن', extra_max: 0, sort: 1 }).expect(201)).body.id;
+    const tea = await makeItem(w.boss.token, 10, null, 'شاي');
+    await api().patch(`/v1/admin/catalog-items/${tea}`).set(bearer(w.boss.token)).send({ food_kind_id: hot }).expect(200);
+    const r = await w.create({ title: 'شاي الجمعة', asset: 'FOOD', amount: 2, food_kind_id: hot, food_valid_hours: 168, target: 'list', driver_ids: [w.c.id] });
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({ asset: 'FOOD', food_kind_name: 'مشروب ساخن', food_valid_hours: 168, runs: 1 });
+
+    const food = (await api().get('/v1/driver/food').set(bearer(w.c.token))).body.wallet;
+    const k = food.kinds.find((x: any) => x.id === hot);
+    expect(k.available).toBe(2);
+    const left = new Date(k.expires_at).getTime() - Date.now();
+    expect(left).toBeGreaterThan(167 * 3600_000);
+    const [n] = (await api().get('/v1/driver/notifications').set(bearer(w.c.token))).body;
+    expect(n).toMatchObject({ kind: 'food', title: 'مكافأة: شاي الجمعة' });
+    expect(n.body).toContain('مشروب ساخن × 2');
+    expect((await api().get('/v1/driver/food/history').set(bearer(w.c.token))).body[0]).toMatchObject({ qty: 2, reason: 'bonus' });
+    // No money moved: the ledger is untouched by a food bonus.
+    expect(await w.wallet(w.c)).toEqual({ points: 0, cash_minor: 0 });
+
+    // The kitchen sees it and gives it with the person's code.
+    {
+      const cook = await makeScanner(w.boss.token, 'المطبخ');
+      await api().patch(`/v1/admin/staff/${cook.id}`).set(bearer(w.boss.token)).send({ station: 'food' }).expect(200);
+      const qr = await w.c.qr();
+      const scan = await api().post('/v1/scanner/kitchen/scan').set(bearer(cook.token)).send({ qr }).expect(200);
+      expect(scan.body.wallet.kinds.find((x: any) => x.id === hot).available).toBe(2);
+      await api().post('/v1/scanner/kitchen/redeem').set(bearer(cook.token)).send({ client_event_id: uuid(), qr, lines: [{ item_id: tea, qty: 1 }] }).expect(201);
+      expect((await api().get('/v1/driver/food').set(bearer(w.c.token))).body.wallet.kinds.find((x: any) => x.id === hot).available).toBe(1);
+    }
+
+    // Place workers may get food (only food); a food bonus needs its kind and a sane count.
+    expect((await w.create({ title: 'عمال', asset: 'FOOD', amount: 1, food_kind_id: hot, food_valid_hours: 24, target: 'types', member_types: ['worker'] })).status).toBe(201);
+    expect((await w.create({ title: 'عمال', asset: 'POINTS', amount: 1, target: 'types', member_types: ['worker'] })).status).toBe(400);
+    expect((await w.create({ title: 'بلا صنف', asset: 'FOOD', amount: 1, food_valid_hours: 24, target: 'drivers' })).status).toBe(400);
+    expect((await w.create({ title: 'كثير', asset: 'FOOD', amount: 101, food_kind_id: hot, food_valid_hours: 24, target: 'drivers' })).status).toBe(400);
+    expect((await w.create({ title: 'نقاط بصنف', asset: 'POINTS', amount: 1, food_kind_id: hot, target: 'drivers' })).status).toBe(400);
+    await reconcile(w);
   });
 
   it('pause, resume and end; only the owner makes or stops them; the preview counts who would get it', async () => {

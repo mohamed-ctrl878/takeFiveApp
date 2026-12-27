@@ -263,7 +263,7 @@ export function DriverDetail() {
   );
 }
 
-const FOOD_REASON: Record<string, string> = { grant: 'وجبة زيارة', redeem: 'صُرف من المطبخ', extra: 'زيادة من المطبخ', expire: 'انتهى وقته', adjust: 'تعديل إداري' };
+const FOOD_REASON: Record<string, string> = { grant: 'وجبة زيارة', redeem: 'صُرف من المطبخ', extra: 'زيادة من المطبخ', expire: 'انتهى وقته', adjust: 'تعديل إداري', bonus: 'مكافأة' };
 
 /** The person's food wallet, its movements, and a correction (owner/admin, with a reason, audited). */
 function FoodWallet({ userId, name }: { userId: string; name: string }) {

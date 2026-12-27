@@ -42,7 +42,7 @@ export function History() {
   );
 }
 
-const FOOD_REASON: Record<string, string> = { grant: 'وجبة الزيارة', redeem: 'استلمت من المطبخ', extra: 'زيادة من المطبخ', expire: 'انتهى وقتها', adjust: 'تعديل من الإدارة' };
+const FOOD_REASON: Record<string, string> = { grant: 'وجبة الزيارة', redeem: 'استلمت من المطبخ', extra: 'زيادة من المطبخ', expire: 'انتهى وقتها', adjust: 'تعديل من الإدارة', bonus: 'مكافأة من الإدارة' };
 interface FoodEntry { id: number; qty: number; reason: string; kind: string; created_at: string; receipt_no: number | null }
 
 /** Food: what each visit gave and what was received from the kitchen. */

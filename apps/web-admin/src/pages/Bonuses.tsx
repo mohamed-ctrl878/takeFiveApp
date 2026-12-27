@@ -6,11 +6,14 @@ import {
 } from '@tf/web-common';
 import { api, isOwner, latinNumber } from '../lib';
 
-type Asset = 'POINTS' | 'EGP';
+type Asset = 'POINTS' | 'EGP' | 'FOOD';
 type Target = 'drivers' | 'types' | 'list' | 'top';
 type Unit = 'day' | 'week' | 'month';
 
-const TYPES = ['driver', 'security', 'photographer', 'trip_leader'] as const;
+const TYPES = ['driver', 'security', 'photographer', 'trip_leader', 'worker'] as const;
+/** Money and points as usual; food as «<kind> × n». */
+const amountOf = (n: number, asset: Asset, kind?: string | null) => (asset === 'FOOD' ? `${kind ?? 'طعام'} × ${fmtNum(n)}` : fmtAsset(n, asset));
+const validText = (h: number) => (h % 24 === 0 ? `${fmtNum(h / 24)} ${h / 24 === 1 ? 'يوم' : h / 24 <= 10 ? 'أيام' : 'يوماً'}` : `${fmtNum(h)} ساعة`);
 const UNIT_ONE: Record<Unit, string> = { day: 'يوم', week: 'أسبوع', month: 'شهر' };
 const UNIT_MANY: Record<Unit, string> = { day: 'أيام', week: 'أسابيع', month: 'شهور' };
 const STATE: Record<string, [string, string]> = { active: ['فعّالة', 's-active'], paused: ['متوقفة مؤقتاً', 's-pending'], ended: ['انتهت', ''] };
@@ -52,10 +55,10 @@ export function Bonuses() {
               <tr>
                 <td><b>{b.title}</b><div className="muted small">{b.created_by_name} · {fmtDateTime(b.created_at)}</div></td>
                 <td>{targetText(b)}</td>
-                <td className="num"><b>{fmtAsset(Number(b.amount), b.asset)}</b></td>
+                <td className="num"><b>{amountOf(Number(b.amount), b.asset, b.food_kind_name)}</b>{b.asset === 'FOOD' && <div className="muted small">صالحة {validText(b.food_valid_hours)}</div>}</td>
                 <td>{everyText(b.every_n, b.every_unit)}{b.only_visited && <div className="muted small">لمن وصل في الفترة فقط</div>}{b.ends_at && <div className="muted small">حتى {fmtDateTime(b.ends_at)}</div>}</td>
                 <td>{b.next_run_at ? fmtDateTime(b.next_run_at) : '—'}</td>
-                <td className="num">{fmtAsset(Number(b.paid_total), b.asset)}<div className="muted small">{fmtNum(b.runs)} مرة{b.last_run ? ` · آخرها لـ ${fmtNum(b.last_run.recipients)} شخص` : ''}</div></td>
+                <td className="num">{amountOf(Number(b.paid_total), b.asset, b.food_kind_name)}<div className="muted small">{fmtNum(b.runs)} مرة{b.last_run ? ` · آخرها لـ ${fmtNum(b.last_run.recipients)} شخص` : ''}</div></td>
                 <td><span className={`badge ${STATE[b.status]?.[1] ?? ''}`}>{STATE[b.status]?.[0] ?? b.status}</span></td>
                 <td><div className="row" style={{ flexWrap: 'nowrap' }}>
                   <button className="btn small ghost" onClick={() => setOpen(open === b.id ? null : b.id)}><History {...ic} />السجل</button>
@@ -65,7 +68,7 @@ export function Bonuses() {
                     onClick={async () => { await api.post(`/v1/admin/bonuses/${b.id}/end`); toast('تم إنهاء المكافأة'); await list.reload(); }}>إنهاء</ActionButton>}
                 </div></td>
               </tr>
-              {open === b.id && <tr><td colSpan={8}><Runs id={b.id} asset={b.asset} /></td></tr>}
+              {open === b.id && <tr><td colSpan={8}><Runs id={b.id} asset={b.asset} kind={b.food_kind_name} /></td></tr>}
             </Fragment>))}</tbody>
           </table></div>
         )}
@@ -74,14 +77,14 @@ export function Bonuses() {
   );
 }
 
-function Runs({ id, asset }: { id: string; asset: Asset }) {
+function Runs({ id, asset, kind }: { id: string; asset: Asset; kind?: string | null }) {
   const r = useLoad(() => api.get<any[]>(`/v1/admin/bonuses/${id}/runs`), [id]);
   if (r.loading && !r.data) return <Spinner />;
   if (!r.data?.length) return <p className="muted small" style={{ margin: 0 }}>لم تُصرف بعد.</p>;
   return (
     <ul className="list">{r.data.map((x) => (
       <li key={x.id}><div className="grow">
-        <div className="li-title">{fmtDateTime(x.created_at)} · {fmtNum(x.recipients)} شخص · {fmtAsset(Number(x.total), asset)}</div>
+        <div className="li-title">{fmtDateTime(x.created_at)} · {fmtNum(x.recipients)} شخص · {amountOf(Number(x.total), asset, kind)}</div>
         <div className="li-sub">{x.people.length ? x.people.map((p: any, i: number) => <span key={p.driver_id}>{i ? '، ' : ''}<Link to={`/drivers/${p.driver_id}`}>{p.name}</Link></span>) : 'لم يستحقها أحد في هذه المرة'}</div>
       </div></li>
     ))}</ul>
@@ -90,29 +93,36 @@ function Runs({ id, asset }: { id: string; asset: Asset }) {
 
 function BonusForm({ onSaved }: { onSaved: () => unknown }) {
   const blank = { title: '', asset: 'EGP' as Asset, amount: '', target: 'drivers' as Target, types: ['driver'] as string[], people: [] as { id: string; name: string }[],
-    top: '3', repeat: false, every: '1', unit: 'month' as Unit, starts: '', ends: '', onlyVisited: false };
+    top: '3', foodKind: '', valid: '7', validUnit: 'day' as 'hour' | 'day', repeat: false, every: '1', unit: 'month' as Unit, starts: '', ends: '', onlyVisited: false };
   const [f, setF] = useState(blank);
+  const kinds = useLoad(() => api.get<{ kinds: { id: string; name_ar: string; active: boolean }[] }>('/v1/admin/food'));
+  const foodKinds = (kinds.data?.kinds ?? []).filter((k) => k.active);
+  const kindName = foodKinds.find((k) => k.id === f.foodKind)?.name_ar;
+  const validHours = (Number(latinNumber(f.valid)) || 0) * (f.validUnit === 'day' ? 24 : 1);
   const [q, setQ] = useState('');
   const [found, setFound] = useState<any[] | null>(null);
   const [preview, setPreview] = useState<{ recipients: number; total: number; names: string[] } | null>(null);
   const [error, setError] = useState<unknown>();
   const set = (p: Partial<typeof f>) => { setF({ ...f, ...p }); setPreview(null); };
 
+  /** Money to drivers only; place workers get food only. */
+  const typeOn = (t: string) => (f.asset === 'EGP' ? t === 'driver' : t !== 'worker' || f.asset === 'FOOD');
   const n = latinNumber(f.amount);
   const amount = !/^\d+(\.\d{1,2})?$/.test(n) ? 0 : f.asset === 'EGP' ? toMinor(n) : n.includes('.') ? 0 : Number(n);
   const body = () => ({
     title: f.title.trim(), asset: f.asset, amount, target: f.target,
-    ...(f.target === 'types' ? { member_types: f.asset === 'EGP' ? f.types.filter((t) => t === 'driver') : f.types } : {}),
+    ...(f.asset === 'FOOD' ? { food_kind_id: f.foodKind, food_valid_hours: validHours } : {}),
+    ...(f.target === 'types' ? { member_types: f.types.filter((t) => typeOn(t)) } : {}),
     ...(f.target === 'list' ? { driver_ids: f.people.map((p) => p.id) } : {}),
     ...(f.target === 'top' ? { top_n: Number(latinNumber(f.top)) || 0 } : {}),
     ...(f.repeat ? { every_n: Number(latinNumber(f.every)) || 0, every_unit: f.unit, only_visited: f.onlyVisited, ends_at: toIso(f.ends) } : {}),
     starts_at: toIso(f.starts),
   });
-  const ready = f.title.trim().length >= 2 && amount > 0 && (f.target !== 'list' || f.people.length > 0) && (f.target !== 'types' || body().member_types!.length > 0);
+  const ready = f.title.trim().length >= 2 && amount > 0 && (f.asset !== 'FOOD' || (!!f.foodKind && validHours > 0)) && (f.target !== 'list' || f.people.length > 0) && (f.target !== 'types' || body().member_types!.length > 0);
 
   const search = async () => {
     if (!q.trim()) return;
-    setFound((await api.get<any[]>(`/v1/admin/drivers?status=approved&q=${encodeURIComponent(q.trim())}`)).filter((d) => d.member_type !== 'worker').slice(0, 10));
+    setFound((await api.get<any[]>(`/v1/admin/drivers?status=approved&q=${encodeURIComponent(q.trim())}`)).slice(0, 10));
   };
   const save = async () => {
     setError(undefined);
@@ -121,8 +131,8 @@ function BonusForm({ onSaved }: { onSaved: () => unknown }) {
       const now = !f.starts || new Date(f.starts) <= new Date();
       const ok = await askConfirm(`حفظ مكافأة «${f.title.trim()}»؟`, {
         confirmText: now ? 'حفظ وصرف الآن' : 'حفظ',
-        body: <div data-testid="bonus-confirm">{fmtAsset(amount, f.asset)} لكل شخص · {everyText(f.repeat ? Number(latinNumber(f.every)) : null, f.repeat ? f.unit : null)}<br />
-          {now ? `تُصرف الآن لـ ${fmtNum(p.recipients)} شخص بإجمالي ${fmtAsset(p.total, f.asset)}.` : `أول صرف: ${fmtDateTime(toIso(f.starts)!)}. لو صُرفت الآن لاستحقها ${fmtNum(p.recipients)} شخص.`}</div>,
+        body: <div data-testid="bonus-confirm">{amountOf(amount, f.asset, kindName)} لكل شخص{f.asset === 'FOOD' ? ` (صالحة ${validText(validHours)})` : ''} · {everyText(f.repeat ? Number(latinNumber(f.every)) : null, f.repeat ? f.unit : null)}<br />
+          {now ? `تُصرف الآن لـ ${fmtNum(p.recipients)} شخص بإجمالي ${amountOf(p.total, f.asset, kindName)}.` : `أول صرف: ${fmtDateTime(toIso(f.starts)!)}. لو صُرفت الآن لاستحقها ${fmtNum(p.recipients)} شخص.`}</div>,
       });
       if (!ok) return;
       const b = await api.post<any>('/v1/admin/bonuses', body());
@@ -141,8 +151,17 @@ function BonusForm({ onSaved }: { onSaved: () => unknown }) {
           <div className="seg" style={{ display: 'flex' }}>
             <button type="button" style={{ flex: 1 }} className={f.asset === 'EGP' ? 'on' : ''} onClick={() => set({ asset: 'EGP', amount: '' })}>مال</button>
             <button type="button" style={{ flex: 1 }} className={f.asset === 'POINTS' ? 'on' : ''} onClick={() => set({ asset: 'POINTS', amount: '' })}>نقاط</button>
+            <button type="button" style={{ flex: 1 }} className={f.asset === 'FOOD' ? 'on' : ''} onClick={() => set({ asset: 'FOOD', amount: '1' })}>طعام وشراب</button>
           </div></div>
-        <Field label={f.asset === 'EGP' ? 'المبلغ لكل شخص (ج.م)' : 'النقاط لكل شخص'}><input inputMode={f.asset === 'EGP' ? 'decimal' : 'numeric'} value={f.amount} onChange={(e) => set({ amount: e.target.value })} /></Field>
+        {f.asset === 'FOOD' && <Field label="الصنف"><select value={f.foodKind} onChange={(e) => set({ foodKind: e.target.value })}>
+          <option value="">اختر…</option>{foodKinds.map((k) => <option key={k.id} value={k.id}>{k.name_ar}</option>)}
+        </select></Field>}
+        {f.asset === 'FOOD' && <div className="field"><span className="field-label">صالحة لمدة</span>
+          <div className="row" style={{ flexWrap: 'nowrap' }}>
+            <input aria-label="مدة الصلاحية" inputMode="numeric" value={f.valid} onChange={(e) => set({ valid: e.target.value })} style={{ width: 90 }} />
+            <select aria-label="وحدة الصلاحية" value={f.validUnit} onChange={(e) => set({ validUnit: e.target.value as 'hour' | 'day' })}><option value="hour">ساعة</option><option value="day">يوم</option></select>
+          </div></div>}
+        <Field label={f.asset === 'EGP' ? 'المبلغ لكل شخص (ج.م)' : f.asset === 'FOOD' ? 'العدد لكل شخص' : 'النقاط لكل شخص'}><input inputMode={f.asset === 'EGP' ? 'decimal' : 'numeric'} value={f.amount} onChange={(e) => set({ amount: e.target.value })} /></Field>
         <Field label="لمن"><select value={f.target} onChange={(e) => set({ target: e.target.value as Target })}>
           <option value="drivers">كل السائقين</option><option value="types">حسب نوع الحساب</option><option value="list">أشخاص بأسمائهم</option><option value="top">أوائل ترتيب الوصول مع وفد</option>
         </select></Field>
@@ -151,11 +170,11 @@ function BonusForm({ onSaved }: { onSaved: () => unknown }) {
       {f.target === 'types' && (
         <div className="row" style={{ flexWrap: 'wrap', gap: 12 }}>
           {TYPES.map((t) => {
-            const off = f.asset === 'EGP' && t !== 'driver';
+            const off = !typeOn(t);
             return <label key={t} className="check"><input type="checkbox" disabled={off} checked={!off && f.types.includes(t)}
               onChange={(e) => set({ types: e.target.checked ? [...f.types, t] : f.types.filter((x) => x !== t) })} /> {typeName(t)}</label>;
           })}
-          {f.asset === 'EGP' && <span className="muted small">المرافقون لهم نقاط فقط، فالمال للسائقين.</span>}
+          <span className="muted small">{f.asset === 'EGP' ? 'المرافقون لهم نقاط فقط، فالمال للسائقين.' : f.asset === 'POINTS' ? 'العامل في المكان ليس له رصيد، يأخذ مكافآت الطعام فقط.' : ''}</span>
         </div>
       )}
       {f.target === 'list' && (
@@ -166,7 +185,7 @@ function BonusForm({ onSaved }: { onSaved: () => unknown }) {
           </form>
           {found && (found.length ? <ul className="list">{found.map((d) => (
             <li key={d.id}><div className="grow"><div className="li-title">{d.name}</div><div className="li-sub">{typeName(d.member_type)}{d.plate ? ` · ${d.plate}` : ''}</div></div>
-              <button className="btn small" disabled={f.people.some((p) => p.id === d.id) || (f.asset === 'EGP' && d.member_type !== 'driver')}
+              <button className="btn small" disabled={f.people.some((p) => p.id === d.id) || !typeOn(d.member_type)}
                 onClick={() => set({ people: [...f.people, { id: d.id, name: d.name }] })}>إضافة</button></li>
           ))}</ul> : <p className="muted small" style={{ margin: 0 }}>لا يوجد حساب مفعّل بهذا البحث.</p>)}
           {f.people.length > 0 && <div className="row" style={{ flexWrap: 'wrap', gap: 6 }} data-testid="bonus-people">
@@ -198,7 +217,7 @@ function BonusForm({ onSaved }: { onSaved: () => unknown }) {
       {f.repeat && <label className="check"><input type="checkbox" checked={f.onlyVisited} onChange={(e) => set({ onlyVisited: e.target.checked })} /> فقط لمن وصل الاستراحة في الفترة منذ آخر صرف</label>}
 
       <ErrorBox error={error} />
-      {preview && <Notice kind="info">لو صُرفت الآن: {fmtNum(preview.recipients)} شخص بإجمالي {fmtAsset(preview.total, f.asset)}{preview.names.length ? ` (${preview.names.join('، ')}${preview.recipients > preview.names.length ? '، …' : ''})` : ''}</Notice>}
+      {preview && <Notice kind="info">لو صُرفت الآن: {fmtNum(preview.recipients)} شخص بإجمالي {amountOf(preview.total, f.asset, kindName)}{preview.names.length ? ` (${preview.names.join('، ')}${preview.recipients > preview.names.length ? '، …' : ''})` : ''}</Notice>}
       <div className="row">
         <ActionButton className="btn ghost" disabled={!ready} onClick={async () => { setError(undefined); try { setPreview(await api.post('/v1/admin/bonuses/preview', body())); } catch (e) { setError(e); } }}><Eye {...ic} />معاينة من يستحقها</ActionButton>
         <ActionButton className="btn brand" disabled={!ready} onClick={save}><Gift {...ic} />حفظ المكافأة</ActionButton>

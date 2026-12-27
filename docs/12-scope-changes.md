@@ -404,3 +404,17 @@ The browser journey picks the photo first, checks that the fields fill in, and c
 - pause, resume and end, owner-only changes, the preview and the audit.
 
 The browser journey gives a one-time bonus to the test driver by name and checks the driver's notification.
+
+## Food and drink bonuses (migration 022)
+
+**Request:** bonuses can give food or drinks too, not only points or money.
+
+| Item | How it works |
+|---|---|
+| Admin | In «المكافآت», the type «طعام وشراب»: pick the food kind, how many per person (up to 100), and how long it stays valid (hours or days, up to 90 days). Everything else is as for other bonuses: who gets it, once or repeating, preview. |
+| Who | Like other bonuses. Place workers can get food bonuses (only food), so the account types include «عامل في المكان» for this type. |
+| Giving | Each person gets a food lot of that kind valid for the chosen time. The food and drinks counters see it with the visit meal and give it with the person's code. The lot with the nearest end is used first, so the visit meal goes before a longer bonus. What is not received by the end expires like the meal. No money moves (no ledger entry). |
+| Person | A notification «مكافأة: <title>» with «<kind> × n», the item in «وجبتك», and «مكافأة من الإدارة» in the meals history. When the administration hides the food from the app, the notification has no details. |
+| Records | `bonuses.food_kind_id` and `food_valid_hours`; `bonus_payouts.food_lot_id` instead of a ledger transaction; `food_entries.reason = 'bonus'`. |
+
+**Tests:** `apps/api/test/bonuses.test.ts` adds a food test: the lot and its validity, the notification and history, the kitchen giving it, place workers, and the checks. The browser journey gives a 3-day food bonus by name and sees it in the driver's meal card.

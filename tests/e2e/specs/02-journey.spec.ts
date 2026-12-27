@@ -692,6 +692,29 @@ test('owner gives a one-time bonus to the test driver by name; the driver is tol
   await driver.goto(URLS.driver + '/');
 });
 
+test('owner gives a food bonus valid for 3 days; it shows in the driver\'s meal card', async () => {
+  if (s.seed.role !== 'owner') return; // the form is the owner's only (checked above)
+  const TITLE = `وجبة E2E ${s.seed.run}`;
+  await admin.goto(URLS.admin + '/bonuses');
+  const form = admin.getByTestId('bonus-form');
+  await form.getByLabel('عنوان المكافأة (يظهر للسائق)').fill(TITLE);
+  await form.getByRole('button', { name: 'طعام وشراب' }).click();
+  await form.getByLabel('الصنف').selectOption({ label: s.food.kindName });
+  await form.getByLabel('مدة الصلاحية').fill('3');
+  await form.getByLabel('العدد لكل شخص').fill('1');
+  await form.getByLabel('لمن').selectOption('list');
+  await form.getByLabel('بحث بالاسم أو الهاتف أو اللوحة').fill(s.driver.name);
+  await form.getByRole('button', { name: 'بحث' }).click();
+  await form.locator('li', { hasText: s.driver.name }).getByRole('button', { name: 'إضافة' }).click();
+  await form.getByRole('button', { name: 'حفظ المكافأة' }).click();
+  await expect(admin.getByTestId('bonus-confirm')).toContainText(`${s.food.kindName} × ١`);
+  await expect(admin.getByTestId('bonus-confirm')).toContainText('صالحة ٣ أيام');
+  await confirmModal(admin, 'حفظ وصرف الآن');
+  await expect(admin.getByTestId('bonus-list').locator('tr', { hasText: TITLE })).toContainText('انتهت');
+  await driver.goto(URLS.driver + '/');
+  await expect(driver.locator('.card', { hasText: 'وجبتك' })).toContainText(s.food.kindName);
+});
+
 const ADMIN_PAGES = ['', 'bonuses', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
   'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
   'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits', 'identify-requests', 'notify', 'shift-analysis', 'shift-analysis?mode=period',
