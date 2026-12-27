@@ -664,7 +664,35 @@ test('admin hides the points from the driver app; the open app drops them at onc
   await expect(balances).toContainText('النقاط');
 });
 
-const ADMIN_PAGES = ['', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
+test('owner gives a one-time bonus to the test driver by name; the driver is told at once', async () => {
+  await admin.goto(URLS.admin + '/bonuses');
+  if (s.seed.role !== 'owner') {
+    await expect(admin.getByText('إضافة المكافآت وإيقافها للمالك فقط')).toBeVisible();
+    return;
+  }
+  const TITLE = `مكافأة E2E ${s.seed.run}`;
+  const form = admin.getByTestId('bonus-form');
+  await form.getByLabel('عنوان المكافأة (يظهر للسائق)').fill(TITLE);
+  await form.getByRole('button', { name: 'نقاط' }).click();
+  await form.getByLabel('النقاط لكل شخص').fill('3');
+  await form.getByLabel('لمن').selectOption('list');
+  await form.getByLabel('بحث بالاسم أو الهاتف أو اللوحة').fill(s.driver.name);
+  await form.getByRole('button', { name: 'بحث' }).click();
+  await form.locator('li', { hasText: s.driver.name }).getByRole('button', { name: 'إضافة' }).click();
+  await expect(form.getByTestId('bonus-people')).toContainText(s.driver.name);
+  await form.getByRole('button', { name: 'معاينة من يستحقها' }).click();
+  await expect(form.getByText(/لو صُرفت الآن: ١ شخص/)).toBeVisible();
+  await form.getByRole('button', { name: 'حفظ المكافأة' }).click();
+  await expect(admin.getByTestId('bonus-confirm')).toContainText('تُصرف الآن');
+  await confirmModal(admin, 'حفظ وصرف الآن');
+  const row = admin.getByTestId('bonus-list').locator('tr', { hasText: TITLE });
+  await expect(row).toContainText('انتهت');
+  await driver.goto(URLS.driver + '/notifications');
+  await expect(driver.getByText(`مكافأة: ${TITLE}`).first()).toBeVisible();
+  await driver.goto(URLS.driver + '/');
+});
+
+const ADMIN_PAGES = ['', 'bonuses', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
   'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
   'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits', 'identify-requests', 'notify', 'shift-analysis', 'shift-analysis?mode=period',
   'shift-analysis?station=gate'];

@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
   Activity as ActivityIcon, BarChart3, ClipboardCheck, Banknote, BellRing, UtensilsCrossed, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
-  ShieldAlert, Smartphone, Users, UserCog, ClipboardList, SlidersHorizontal, PhoneOff,
+  ShieldAlert, Smartphone, Users, UserCog, ClipboardList, SlidersHorizontal, PhoneOff, Gift,
 } from 'lucide-react';
 import { askConfirm, fmtNum, ic, InstallBanner, LiveDot, Logo, NotifyPanel, PageHead, useNotifySound, Notice, UiHost, useInterval, useLive, useLoad } from '@tf/web-common';
 import { api, currentUser, isOwner } from './lib';
@@ -11,6 +11,7 @@ import { Dashboard } from './pages/Dashboard';
 import { Drivers, DriverDetail } from './pages/Drivers';
 import { Alerts, DeviceApprovals, Flagged, FoodRequests, GrantRequests, IdentifyRequests, Withdrawals } from './pages/Queues';
 import { Audit } from './pages/Audit';
+import { Bonuses } from './pages/Bonuses';
 import { Activity } from './pages/Activity';
 import { Analytics } from './pages/Analytics';
 import { Catalog, Settings, Staff } from './pages/Config';
@@ -58,6 +59,7 @@ function Shell() {
         {link('/device-approvals', 'أجهزة السائقين', Smartphone, p.devices)}
         {link('/withdrawals', 'طلبات السحب', Banknote, p.withdrawals)}
         {link('/grant-requests', 'طلبات إضافة الرصيد وخصمه', HandCoins, p.grant_requests)}
+        {link('/bonuses', 'المكافآت', Gift)}
         {link('/food-requests', 'طلبات الطعام الإضافية', UtensilsCrossed, p.food_requests)}
         {link('/identify-requests', 'خدمة بدون هاتف', PhoneOff, p.identify_requests)}
         {link(p.staff_reports ? '/staff-reports?status=pending&period=all' : '/staff-reports', 'تقارير الكاشيرات', ClipboardList, p.staff_reports)}
@@ -95,6 +97,7 @@ function Shell() {
           <Route path="/device-approvals" element={<DeviceApprovals />} />
           <Route path="/withdrawals" element={<Withdrawals />} />
           <Route path="/grant-requests" element={<GrantRequests />} />
+          <Route path="/bonuses" element={<Bonuses />} />
           <Route path="/food-requests" element={<FoodRequests />} />
           <Route path="/identify-requests" element={<IdentifyRequests />} />
           <Route path="/staff-reports" element={<StaffReports />} />

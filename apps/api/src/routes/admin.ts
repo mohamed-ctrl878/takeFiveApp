@@ -16,6 +16,7 @@ import { config } from '../config.js';
 import { normalizePhone } from '../services/otp.js';
 import { snapshotRules } from '../services/reward-table.js';
 import { getRest } from '../services/settings.js';
+import { bonusRuns, createBonus, listBonuses, previewBonus, setBonusState } from '../services/bonuses.js';
 import { resolveFlagged } from '../services/sync.js';
 import { decideGrant, listGrantRequests } from '../services/grant-requests.js';
 import { driverFlow, driverRank, flowFilter, listOrders, listVisits, orderFilter, rankFilter, salesSummary, visitFilter, visitSummary } from '../services/reports.js';
@@ -857,6 +858,37 @@ adminRouter.patch('/reasons/:id', h(async (req, res) => {
     return r;
   }));
 }));
+
+// ───────── Bonuses: to one person or a group, once or repeating (owner creates and stops them) ─────────
+const bonusSchema = z.object({
+  title: z.string().trim().min(2).max(120),
+  asset: z.enum(['POINTS', 'EGP']),
+  amount: z.number().int().min(1).max(10_000_000), // per person: points, or piastres
+  target: z.enum(['drivers', 'types', 'list', 'top']),
+  member_types: z.array(z.enum(MEMBER_TYPES)).max(10).optional(),
+  driver_ids: z.array(z.string().uuid()).max(500).optional(),
+  top_n: z.number().int().min(1).max(100).nullish(),
+  only_visited: z.boolean().optional(),
+  every_n: z.number().int().min(1).max(365).nullish(),
+  every_unit: z.enum(['day', 'week', 'month']).nullish(),
+  starts_at: z.coerce.date().nullish(),
+  ends_at: z.coerce.date().nullish(),
+});
+adminRouter.get('/bonuses', h(async (req, res) => {
+  const q = z.object({ status: z.enum(['active', 'paused', 'ended']).optional() }).parse(req.query);
+  res.json(await withClient((c) => listBonuses(c, q.status)));
+}));
+adminRouter.post('/bonuses/preview', h(async (req, res) => { res.json(await withClient((c) => previewBonus(c, bonusSchema.parse(req.body)))); }));
+adminRouter.post('/bonuses', ownerOnly, h(async (req, res) => {
+  const b = bonusSchema.parse(req.body);
+  res.status(201).json(await tx((c) => createBonus(c, b, actorOf(req))));
+}));
+adminRouter.get('/bonuses/:id/runs', h(async (req, res) => { res.json(await withClient((c) => bonusRuns(c, uuidParam(req)))); }));
+for (const action of ['pause', 'resume', 'end'] as const) {
+  adminRouter.post(`/bonuses/:id/${action}`, ownerOnly, h(async (req, res) => {
+    res.json(await tx((c) => setBonusState(c, uuidParam(req), action, actorOf(req))));
+  }));
+}
 
 // ───────── Settings ─────────
 const settingsSchema = z.object({

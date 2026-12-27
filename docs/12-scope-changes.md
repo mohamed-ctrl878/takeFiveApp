@@ -377,3 +377,30 @@ The browser journey picks the photo first, checks that the fields fill in, and c
 | Records | Same table as manual additions (`grant_requests.direction = 'deduct'`), the same audit entries marked «خصم من الرصيد», and a ledger ADJUSTMENT from the driver to the adjustments account. The ledger refuses a deduction above the balance, also at a late approval (the request then stays pending). |
 
 **Tests:** `apps/api/test/gate-deduct.test.ts` (7 tests) covers a deduction within the limit, one above it approved later, the balance check at request and at approval, a repeated tap, the reasons, companions and a limit of 0, and the hidden-cash notification. The browser journey takes 5 EGP off at the gate and checks the driver's notification.
+
+## Bonuses from the administration (migration 021)
+
+**Request:** a place for bonuses, to a group or to one person, given once or repeating, with how often it repeats.
+
+| Item | How it works |
+|---|---|
+| Page | «المكافآت» in the admin menu. The owner adds, pauses, resumes and ends bonuses. Admins can see them and preview who would get one. |
+| What | A title (shown to the person), money or points, and the amount per person. |
+| To whom | All drivers; chosen account types (driver, security, photographer, trip leader); people chosen by name (one person or a list); or the top N of the ranking by arrivals with a group. Money goes to drivers only, because companions hold points only and place workers hold nothing. Only approved, active accounts are paid. |
+| When | Once (now, or at a chosen time), or every N days, weeks or months from a first time, with an optional end. A month later means the same day of the month, in the rest's timezone. |
+| Repeating options | «فقط لمن وصل الاستراحة في الفترة منذ آخر صرف» pays only people who came during the last cycle. For the top N, a repeating bonus ranks the last cycle; a one-time bonus ranks the month so far. |
+| Preview | «معاينة من يستحقها» shows how many people would get it now, the total, and the first names. The save dialog repeats it. |
+| Paying | A bonus that starts now is paid when it is saved. The worker pays the others when they fall due (checked every minute). Each payment is a ledger ADJUSTMENT per person, idempotent per run and person, so a retry never pays twice. If the worker was down over several due times, it pays once and moves on to the next future time. Resuming a paused bonus does not pay for the paused time. |
+| Person | A notification «مكافأة: <title>» with the amount (without it when the administration hides that balance). In «السجل» the entry reads «مكافأة من الإدارة». |
+| Records | `bonuses`, `bonus_runs` (each payment: when, the period, how many, the total) and `bonus_payouts` (who got what). «السجل» on each bonus lists the runs and the people. Creating, each run, pausing, resuming and ending are in the audit log. |
+
+**Tests:** `apps/api/test/bonuses.test.ts` (7 tests) covers:
+- one person once;
+- all drivers, and account types (no cash to companions);
+- the top of the ranking;
+- a repeating bonus over several due times, including missed ones;
+- only those who came;
+- a later start and an end;
+- pause, resume and end, owner-only changes, the preview and the audit.
+
+The browser journey gives a one-time bonus to the test driver by name and checks the driver's notification.
