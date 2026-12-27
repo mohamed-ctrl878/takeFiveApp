@@ -28,9 +28,13 @@ export function maskNotice<T extends Notice>(v: DriverView, n: T): T {
     const { amount: _amount, ...rest } = data;
     return { ...n, body: n.kind === 'grant' ? 'تمت إضافة رصيد إلى حسابك' : n.body, data: rest };
   }
+  if (n.kind === 'deduct' && typeof data.asset === 'string' && !assetShown(v, data.asset as Asset)) {
+    const { amount: _amount, ...rest } = data;
+    return { ...n, body: 'تم خصم جزء من رصيدك', data: rest };
+  }
   if (n.kind === 'food' && !v.food) return { ...n, body: '' };
   return n;
 }
 
 /** Kinds whose text can carry something the administration hides. */
-export const MASKED_KINDS = new Set(['grant', 'adjustment', 'food']);
+export const MASKED_KINDS = new Set(['grant', 'adjustment', 'deduct', 'food']);

@@ -57,7 +57,7 @@ function Shell() {
         {link('/cards', 'الكروت المطبوعة', CreditCard)}
         {link('/device-approvals', 'أجهزة السائقين', Smartphone, p.devices)}
         {link('/withdrawals', 'طلبات السحب', Banknote, p.withdrawals)}
-        {link('/grant-requests', 'طلبات إضافة الرصيد', HandCoins, p.grant_requests)}
+        {link('/grant-requests', 'طلبات إضافة الرصيد وخصمه', HandCoins, p.grant_requests)}
         {link('/food-requests', 'طلبات الطعام الإضافية', UtensilsCrossed, p.food_requests)}
         {link('/identify-requests', 'خدمة بدون هاتف', PhoneOff, p.identify_requests)}
         {link(p.staff_reports ? '/staff-reports?status=pending&period=all' : '/staff-reports', 'تقارير الكاشيرات', ClipboardList, p.staff_reports)}

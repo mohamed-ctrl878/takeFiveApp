@@ -397,6 +397,33 @@ test('gate asks the administration to add money by hand; the admin approves it',
   }
 });
 
+test('gate takes money off a balance within the daily limit at once; the driver is told why', async () => {
+  const D_REASON = `خصم E2E ${s.seed.run}`;
+  await admin.goto(URLS.admin + '/limits');
+  const reasons = admin.getByTestId('reasons-deduct');
+  await reasons.getByRole('textbox').fill(D_REASON);
+  await reasons.getByRole('button', { name: 'إضافة' }).click();
+  await expect(reasons).toContainText(D_REASON);
+  try {
+    await gate.goto(URLS.cashier + '/');
+    await showToCamera(gate, await freshQr());
+    await btn(gate, 'خصم من الرصيد').click();
+    await showToCamera(gate, null);
+    await gate.getByLabel('المبلغ (ج.م)').fill('5');
+    await gate.getByLabel('سبب الخصم (مطلوب)').selectOption(D_REASON);
+    await btn(gate, /^خصم \(/).click();
+    await expect(gate.getByTestId('deduct-confirm')).toContainText('يُخصم مباشرة');
+    await confirmModal(gate, 'خصم الآن');
+    await expect(gate.getByText(`تم خصم ${money(5)}`, { exact: false })).toBeVisible();
+    await driver.goto(URLS.driver + '/notifications');
+    await expect(driver.getByText(D_REASON).first()).toBeVisible();
+  } finally {
+    await driver.goto(URLS.driver + '/'); // the next steps read the QR from the home screen
+    await admin.goto(URLS.admin + '/limits');
+    await admin.getByTestId('reasons-deduct').locator('li', { hasText: D_REASON }).getByRole('button', { name: 'إيقاف' }).click();
+  }
+});
+
 test('gate pays money out at the counter from the driver\'s balance; the driver is told', async () => {
   await gate.goto(URLS.cashier + '/cash-out');
   await showToCamera(gate, await freshQr());
@@ -486,7 +513,7 @@ async function offlineSale(allowed: boolean) {
     await expect(balance).toBeVisible(); // the sale screen is ready: settings read from the device
     const cash = gate.getByRole('button', { name: 'نقدي' }); // absent when buying with points is switched off: cash only
     if (await cash.isVisible()) await cash.click();
-    await expect(balance).toContainText(money(140)); // 200 added − 60 paid out, from the device
+    await expect(balance).toContainText(money(135)); // 200 added − 5 taken off − 60 paid out, from the device
     await gate.locator('.item-row', { hasText: s.food.itemName }).getByRole('button', { name: 'زيادة' }).click();
     await btn(gate, 'تحصيل').click();
     if (allowed) {

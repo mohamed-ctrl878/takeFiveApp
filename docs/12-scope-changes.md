@@ -363,3 +363,17 @@ The browser journey picks the photo first, checks that the fields fill in, and c
 | Not hidden | The amount of a payment the driver confirms on their phone, and the driver's own withdrawal requests, because the driver acts on them. |
 
 **Tests:** `apps/api/test/driver-view.test.ts` (7 tests) covers each part hidden and shown, the ledger and the kitchen unchanged, a withdrawal while the cash is hidden, older notifications, owner-only changes and the audit. `realtime.test.ts` checks the masked socket update and the `view` message. The browser journey hides the points from an open driver app and shows them again.
+
+## Gate cashier takes money off a balance (migration 020)
+
+**Request:** the tip worker at the gate can reduce a driver's balance without asking the administration.
+
+| Item | How it works |
+|---|---|
+| Gate | After a scan, «خصم من الرصيد» (shown when the person has a balance). The cashier picks money or points, types the amount and picks a reason. A confirm dialog shows the balance now, what is left after, and whether it is taken off at once or sent to the administration. More than the balance cannot be sent. |
+| Daily limit | Settings › Limits: points and money one cashier may take off per day without approval (defaults 100 points and 100 EGP; 0 = every deduction asks). Within what is left of it the deduction is done at once. Above it, the request waits in «طلبات إضافة الرصيد وخصمه» and nothing is taken until an owner/admin approves. The addition limits are separate and not used by deductions. |
+| Reasons | Its own reason list «خصم من الرصيد يدوياً» in Limits, with «أخرى» on or off like the other lists. Starts with three reasons. |
+| Driver | A notification «خصم من رصيدك» with the amount and the reason (without the amount when the administration hides that balance). In «السجل» the entry reads «خصم من الرصيد». |
+| Records | Same table as manual additions (`grant_requests.direction = 'deduct'`), the same audit entries marked «خصم من الرصيد», and a ledger ADJUSTMENT from the driver to the adjustments account. The ledger refuses a deduction above the balance, also at a late approval (the request then stays pending). |
+
+**Tests:** `apps/api/test/gate-deduct.test.ts` (7 tests) covers a deduction within the limit, one above it approved later, the balance check at request and at approval, a repeated tap, the reasons, companions and a limit of 0, and the hidden-cash notification. The browser journey takes 5 EGP off at the gate and checks the driver's notification.

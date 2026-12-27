@@ -7,6 +7,7 @@ const CONTEXTS = [
   { key: 'reward_extra', title: 'زيادة على المكافأة عند البوابة', hint: 'يختار منها موظف الإكرامية عند إضافة نقاط أو مال فوق الجدول' },
   { key: 'food_extra', title: 'طعام زيادة عند المطبخ', hint: 'يختار منها كاشير الطعام والمشروبات عند صرف أكثر من الوجبة' },
   { key: 'grant', title: 'إضافة رصيد يدوياً', hint: 'يختار منها الكاشير عند طلب إضافة نقاط أو مال لسائق' },
+  { key: 'deduct', title: 'خصم من الرصيد يدوياً', hint: 'يختار منها موظف الإكرامية عند خصم نقاط أو مال من سائق' },
   { key: 'identify', title: 'خدمة سائق بدون هاتف', hint: 'يختار منها الكاشير عند طلب موافقتك لخدمة سائق بدون هاتف ولا رقم سري' },
 ] as const;
 type ContextKey = (typeof CONTEXTS)[number]['key'];
@@ -127,6 +128,10 @@ export function Limits() {
               <td><LimitInput disabled={!owner} value={s.grantNoApproval.points} label="نقاط الإضافة اليدوية بدون موافقة" onSave={(n) => setSettings({ grantNoApproval: { points: n } })} /></td></tr>
             <tr><td>إضافة رصيد يدوياً: مبلغ يُضاف مباشرة بدون موافقة (0 = كل طلب يحتاج موافقتك)</td>
               <td><LimitInput disabled={!owner} money value={s.grantNoApproval.cashMinor} label="مبلغ الإضافة اليدوية بدون موافقة" onSave={(n) => setSettings({ grantNoApproval: { cashMinor: n } })} /></td></tr>
+            <tr><td>خصم من الرصيد: نقاط يخصمها موظف الإكرامية في اليوم بدون موافقة (الأكثر يُرسل لك، 0 = كل خصم يحتاج موافقتك)</td>
+              <td><LimitInput disabled={!owner} value={s.gateDeductNoApproval.points} label="نقاط الخصم اليومية بدون موافقة" onSave={(n) => setSettings({ gateDeductNoApproval: { points: n } })} /></td></tr>
+            <tr><td>خصم من الرصيد: مبلغ يخصمه موظف الإكرامية في اليوم بدون موافقة (الأكثر يُرسل لك، 0 = كل خصم يحتاج موافقتك)</td>
+              <td><LimitInput disabled={!owner} money value={s.gateDeductNoApproval.cashMinor} label="مبلغ الخصم اليومي بدون موافقة" onSave={(n) => setSettings({ gateDeductNoApproval: { cashMinor: n } })} /></td></tr>
             <tr><td>خدمة سائق بدون هاتف بالرقم السري: مرات في اليوم لكل كاشير بدون موافقة</td>
               <td><LimitInput disabled={!owner} value={s.manualIdentify.dailyCap} label="مرات الخدمة بدون هاتف اليومية" onSave={(n) => setSettings({ manualIdentify: { dailyCap: n } })} /></td></tr>
             <tr><td>استهلاك خامات أكبر من الوصفات بهذه النسبة ٪ عند الجرد يصلك إشعاراً (0 = بدون إشعار)</td>

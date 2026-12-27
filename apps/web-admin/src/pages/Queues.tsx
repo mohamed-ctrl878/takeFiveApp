@@ -114,15 +114,16 @@ export function GrantRequests() {
   const [status, setStatus] = useState('pending');
   const list = useLoad(() => api.get(`/v1/admin/grant-requests${status !== 'all' ? `?status=${status}` : ''}`), [status]);
   useLive(api.live, ['grant_requests'], list.reload);
-  const approve = async (g: any) => { await api.post(`/v1/admin/grant-requests/${g.id}/approve`, {}); toast('تمت الموافقة وإضافة الرصيد'); await list.reload(); };
+  const approve = async (g: any) => { await api.post(`/v1/admin/grant-requests/${g.id}/approve`, {}); toast(g.direction === 'deduct' ? 'تمت الموافقة وخصم الرصيد' : 'تمت الموافقة وإضافة الرصيد'); await list.reload(); };
+  const what = (g: any) => (g.direction === 'deduct' ? `خصم ${fmtAsset(g.amount, g.asset)} من ${g.driver_name}` : `إضافة ${fmtAsset(g.amount, g.asset)} إلى ${g.driver_name}`);
   const reject = async (g: any) => {
-    const reason = await askText(`رفض إضافة ${fmtAsset(g.amount, g.asset)} إلى ${g.driver_name}`, { label: 'سبب الرفض', minLength: 2 });
+    const reason = await askText(`رفض ${what(g)}`, { label: 'سبب الرفض', minLength: 2 });
     if (!reason) return;
     await api.post(`/v1/admin/grant-requests/${g.id}/reject`, { reason }); toast('تم رفض الطلب'); await list.reload();
   };
   return (
     <div>
-      <PageHead title="طلبات إضافة الرصيد" sub="رصيد أو نقاط طلب موظف الإكرامية إضافتها يدوياً. لا يصل شيء للسائق قبل موافقتك" />
+      <PageHead title="طلبات إضافة الرصيد وخصمه" sub="رصيد أو نقاط طلب موظف الإكرامية إضافتها أو خصمها يدوياً. ما فوق الحد لا يتغير قبل موافقتك" />
       <div className="toolbar">
         <Field label="الحالة"><select value={status} onChange={(e) => setStatus(e.target.value)}>
           {['pending', 'approved', 'rejected', 'all'].map((s) => <option key={s} value={s}>{s === 'all' ? 'الكل' : statusText(s)}</option>)}
@@ -135,10 +136,10 @@ export function GrantRequests() {
           <tbody>{list.data.map((g: any) => (
             <tr key={g.id}>
               <td><b>{g.requested_by_name}</b>{g.device_name && <div className="muted small">{g.device_name}</div>}</td>
-              <td><Link to={`/drivers/${g.driver_id}`}>{g.driver_name}</Link></td><td className="num"><b>{fmtAsset(g.amount, g.asset)}</b></td><td>{g.source === 'reward_extra' && <span className="chip" style={{ marginInlineEnd: 6 }}>زيادة فوق الحد عند الوصول</span>}{g.reason}</td>
+              <td><Link to={`/drivers/${g.driver_id}`}>{g.driver_name}</Link></td><td className="num"><b style={g.direction === 'deduct' ? { color: 'var(--danger)' } : undefined}>{g.direction === 'deduct' ? '−' : ''}{fmtAsset(g.amount, g.asset)}</b></td><td>{g.direction === 'deduct' && <span className="chip red" style={{ marginInlineEnd: 6 }}>خصم</span>}{g.source === 'reward_extra' && <span className="chip" style={{ marginInlineEnd: 6 }}>زيادة فوق الحد عند الوصول</span>}{g.reason}</td>
               <td><Badge status={g.status} />{g.auto_approved ? <div className="muted small">مباشرة ضمن الحد</div> : g.decided_by_name && <div className="muted small">{g.decided_by_name}{g.reject_reason ? `: ${g.reject_reason}` : ''}</div>}</td><td>{fmtDateTime(g.created_at)}</td>
               <td>{g.status === 'pending' && <div className="row" style={{ flexWrap: 'nowrap' }}>
-                <ActionButton className="btn small" confirm={`إضافة ${fmtAsset(g.amount, g.asset)} إلى ${g.driver_name}؟`} confirmBody={`طلبها ${g.requested_by_name}. السبب: ${g.reason}`} onClick={() => approve(g)}>موافقة</ActionButton>
+                <ActionButton className="btn small" confirm={`${what(g)}؟`} confirmBody={`طلبها ${g.requested_by_name}. السبب: ${g.reason}`} onClick={() => approve(g)}>موافقة</ActionButton>
                 <ActionButton className="btn small danger" onClick={() => reject(g)}>رفض</ActionButton>
               </div>}</td>
             </tr>
