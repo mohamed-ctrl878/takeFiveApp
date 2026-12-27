@@ -608,6 +608,35 @@ test('admin turns InstaPay off; the driver\'s withdrawal form stops offering it;
   await expect(driver.getByRole('button', { name: 'إنستاباي' })).toBeVisible();
 });
 
+test('admin hides the points from the driver app; the open app drops them at once; shown again', async () => {
+  const sw = (name: string) => admin.getByTestId('driver-view').getByRole('switch', { name });
+  if (s.seed.role !== 'owner') {
+    await admin.goto(URLS.admin + '/settings');
+    await expect(sw('النقاط')).toBeDisabled();
+    return;
+  }
+  await driver.goto(URLS.driver + '/');
+  const balances = driver.getByTestId('balances');
+  await expect(balances).toContainText('النقاط');
+  const flip = async (label: string) => {
+    await admin.goto(URLS.admin + '/settings');
+    const row = admin.getByTestId('driver-view').locator('label', { hasText: 'النقاط' });
+    const saved = admin.waitForResponse((r) => r.url().includes('/v1/admin/settings') && r.request().method() === 'PATCH');
+    await row.click();
+    expect((await saved).ok()).toBe(true);
+    await expect(row).toContainText(label);
+  };
+  await flip('مخفي');
+  try {
+    // No reload: the open app is told over the socket.
+    await expect(balances).not.toContainText('النقاط');
+    await expect(balances).toContainText('الرصيد النقدي');
+  } finally {
+    await flip('يظهر');
+  }
+  await expect(balances).toContainText('النقاط');
+});
+
 const ADMIN_PAGES = ['', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
   'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
   'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits', 'identify-requests', 'notify', 'shift-analysis', 'shift-analysis?mode=period',

@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { one, pool } from './db.js';
 import { bus, type RealtimeEvent } from './services/notify.js';
 import { listenChanges, routeChange } from './services/live.js';
+import { driverView, maskBalance } from './services/driver-view.js';
 
 /**
  * Socket.io gateway. Each user joins `user:<id>`; staff also join `admins`, or `scanners` and their station
@@ -24,7 +25,7 @@ export function attachRealtime(server: HttpServer, opts: { databaseUrl?: string 
       if (!u || u.status === 'suspended') throw new Error('inactive');
       socket.data.userId = claims.sub;
       socket.data.rooms = [`user:${claims.sub}`,
-        ...(u.role === 'owner' || u.role === 'admin' ? ['admins'] : u.role === 'scanner' ? ['scanners', u.station ?? 'gate', ...(u.station === 'food' || u.station === 'drinks' ? ['kitchen'] : [])] : [])];
+        ...(u.role === 'owner' || u.role === 'admin' ? ['admins'] : u.role === 'driver' ? ['drivers'] : u.role === 'scanner' ? ['scanners', u.station ?? 'gate', ...(u.station === 'food' || u.station === 'drinks' ? ['kitchen'] : [])] : [])];
       next();
     } catch {
       next(new Error('UNAUTHENTICATED'));
@@ -32,7 +33,13 @@ export function attachRealtime(server: HttpServer, opts: { databaseUrl?: string 
   });
   io.on('connection', (socket) => { void socket.join(socket.data.rooms); });
 
-  const onEvent = (e: RealtimeEvent) => { io.to(`user:${e.userId}`).emit(e.event, e.data); };
+  const onEvent = (e: RealtimeEvent) => {
+    if (e.event !== 'wallet.updated') { io.to(`user:${e.userId}`).emit(e.event, e.data); return; }
+    // The new balance goes only as far as the administration lets the driver see it.
+    const d = e.data as { balance: { points: number; cash_minor: number } };
+    void driverView(pool).then((v) => ({ ...d, balance: maskBalance(v, d.balance) }), () => ({ ...d, balance: { points: null, cash_minor: null } }))
+      .then((data) => io.to(`user:${e.userId}`).emit(e.event, data));
+  };
   bus.on('realtime', onEvent);
   const stop = listenChanges((c) => {
     for (const s of routeChange(c)) io.to(s.room).emit('live', { topic: s.topic, ...(s.id ? { id: s.id } : {}), ...(s.op ? { op: s.op } : {}) });

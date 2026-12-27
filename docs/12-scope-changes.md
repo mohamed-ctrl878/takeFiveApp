@@ -345,3 +345,21 @@ A new admin page, «تحليل الورديات» (`/shift-analysis`), adds no t
 - the helpers that clean values and compare names.
 
 The browser journey picks the photo first, checks that the fields fill in, and checks the comparison on the admin page.
+
+## What the driver app shows (settings, no migration)
+
+**Request:** the administration chooses which of the driver's entitlements the driver app shows. This is about seeing only: rewards, meals and the ranking are given exactly as before.
+
+| Item | How it works |
+|---|---|
+| Administration | Settings › «ما يراه السائق في تطبيقه»: five switches, each saved at once and audited. Only the owner can change them. They apply to every account (drivers, companions, place workers). All five are on by default. |
+| النقاط | The points balance on the home screen. In «السجل» the points entries stay (what happened and when) without their amount. Notifications of a points grant say «تمت إضافة رصيد إلى حسابك» with no number. |
+| الرصيد النقدي | The same for the cash balance, on the home screen and on the withdrawal page. The withdrawal tab stays: the driver can still ask to withdraw, and the server still refuses more than the balance. Withdrawing at the gate counter is not affected. |
+| الطعام والشراب | The «وجبتك» or «حصتك اليوم» card and the meals history. The kitchen still sees and gives the meal. |
+| مركزه في الترتيب | The driver's own place and count this month. In the top list they are then neither marked nor named in full, so the place does not show there either. |
+| قائمة الترتيب | The top-ten list. With both ranking switches off the ranking card is gone. |
+| Enforced by the server | A hidden part is left out by the API, not only by the screen: `/v1/driver/wallet` returns `null` for a hidden balance, `/food` and `/food/history` return nothing, `/rank` leaves out the place or the list, and `/transactions` returns `amount: null` with `direction`. The instant balance update over the socket and the push notification are masked the same way. Older notifications are masked when they are read, and show again when the part is shown again. |
+| Live | Changing a switch tells every open driver app (`drivers` room, `view` topic), so the screen changes without a reload. |
+| Not hidden | The amount of a payment the driver confirms on their phone, and the driver's own withdrawal requests, because the driver acts on them. |
+
+**Tests:** `apps/api/test/driver-view.test.ts` (7 tests) covers each part hidden and shown, the ledger and the kitchen unchanged, a withdrawal while the cash is hidden, older notifications, owner-only changes and the audit. `realtime.test.ts` checks the masked socket update and the `view` message. The browser journey hides the points from an open driver app and shows them again.

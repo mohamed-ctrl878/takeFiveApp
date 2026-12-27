@@ -21,7 +21,7 @@ export function App() {
 function Authed() {
   const me = useLoad(() => api.get<Me>('/v1/driver/me'));
   // Approval, rejection, suspension or a phone decision moves this screen at once.
-  useLive(api.live, ['account'], me.reload);
+  useLive(api.live, ['account', 'view'], me.reload); // `view`: the administration changed what the app shows
   // Rewards and payments already show their own message; every notification chimes.
   useNotifySound(api, { toastFor: (k) => k !== 'reward' && k !== 'purchase' });
   const unread = useLoad(async () => (await api.get<{ read_at: string | null }[]>('/v1/driver/notifications')).filter((n) => !n.read_at).length);

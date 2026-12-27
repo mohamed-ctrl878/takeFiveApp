@@ -57,6 +57,22 @@ describe('realtime', () => {
     expect((await paid).status).toBe('paid');
   });
 
+  it('hides from the instant balance what the administration hides, and tells open driver apps when that changes', async () => {
+    await resetDb();
+    const admin = await makeAdmin();
+    const vc = await makeVehicleClass(admin.token, 50, 0);
+    const scanner = await makeScanner(admin.token);
+    const driver = await makeDriver(admin.token, vc);
+    const ds = await open(driver.token);
+    const view = new Promise<{ topic: string }>((resolve) => ds.on('live', (m: { topic: string }) => { if (m.topic === 'view') resolve(m); }));
+    await api().patch('/v1/admin/settings').set(bearer(admin.token)).send({ settings: { driverView: { points: false } } }).expect(200);
+    expect(await view).toMatchObject({ topic: 'view' });
+
+    const walletUpdate = next<{ balance: { points: number | null; cash_minor: number | null }; reason: string }>(ds, 'wallet.updated');
+    await api().post('/v1/scanner/rewards').set(bearer(scanner.token)).send({ client_event_id: uuid(), qr: await driver.qr(), outcome: 'POINTS', vehicle_class_id: vc });
+    expect(await walletUpdate).toEqual({ balance: { points: null, cash_minor: 0 }, reason: 'reward' });
+  });
+
   it('refuses connections without a valid token', async () => {
     await expect(open('garbage')).rejects.toThrow(/UNAUTHENTICATED/);
   });
@@ -145,7 +161,7 @@ describe('live updates for open screens', () => {
     expect(routeChange({ t: 'withdrawals', id: 'w', u: 'd1', st: 'pending' })).toEqual([
       { room: 'admins', topic: 'withdrawals', id: 'w' }, { room: 'gate', topic: 'withdrawals', id: 'w' }, { room: 'user:d1', topic: 'withdrawals', id: 'w' }]);
     expect(routeChange({ t: 'users', id: 'x', u: 'x', r: 'driver' }).map((s) => s.room)).toEqual(['admins', 'user:x']);
-    expect(routeChange({ t: 'rest_settings', id: '1' }).map((s) => `${s.room}:${s.topic}`)).toEqual(['admins:config', 'scanners:config']);
+    expect(routeChange({ t: 'rest_settings', id: '1' }).map((s) => `${s.room}:${s.topic}`)).toEqual(['admins:config', 'scanners:config', 'drivers:view']);
     expect(routeChange({ t: 'unknown_table' })).toEqual([]);
   });
 });

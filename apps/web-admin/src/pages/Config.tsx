@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  Banknote, CheckCircle2, ChefHat, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users, UtensilsCrossed,
+  Banknote, CheckCircle2, Eye, ChefHat, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users, UtensilsCrossed,
 } from 'lucide-react';
 import { ActionButton, askConfirm, askText, Badge, errorText, WITHDRAWAL_METHODS, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
 import { api, isOwner } from '../lib';
@@ -389,6 +389,7 @@ export function Settings() {
         {owner && <ActionButton onClick={save}>حفظ الإعدادات</ActionButton>}
       </div>
       {r.data && <PayoutMethods settings={r.data.settings} owner={owner} onSaved={r.reload} />}
+      {r.data && <DriverViewCard settings={r.data.settings} owner={owner} onSaved={r.reload} />}
       {owner && (
         <div className="card">
           <div className="card-head"><h2><ShieldCheck {...ic} />مطابقة السجل المحاسبي</h2></div>
@@ -433,6 +434,44 @@ function PayoutMethods({ settings, owner, onSaved }: { settings: any; owner: boo
           <span><span style={{ display: 'block' }}>{WITHDRAWAL_METHODS[k]}</span><span className="muted small" style={{ fontWeight: 400 }}>{PAYOUT_HINT[k]}</span></span>
           <span className="switch-state">{on[k] !== false ? 'مفعّلة' : 'متوقفة'}</span>
           <input type="checkbox" role="switch" aria-label={WITHDRAWAL_METHODS[k]} disabled={!owner || busy !== null} checked={on[k] !== false} onChange={(e) => void flip(k, e.target.checked)} />
+          <span className="knob" />
+        </label>
+      ))}
+    </div>
+  );
+}
+
+const VIEW_PARTS: [string, string, string][] = [
+  ['points', 'النقاط', 'رصيد النقاط في الصفحة الرئيسية، ومبالغها في السجل والإشعارات'],
+  ['cash', 'الرصيد النقدي', 'الرصيد النقدي في الصفحة الرئيسية وصفحة السحب، ومبالغه في السجل والإشعارات. يبقى السحب متاحاً'],
+  ['food', 'الطعام والشراب', 'بطاقة «وجبتك» أو «حصتك اليوم» وسجل الوجبات'],
+  ['rank', 'مركزه في الترتيب', 'مركز السائق وعدد مرات وصوله مع وفد هذا الشهر'],
+  ['rankList', 'قائمة الترتيب', 'قائمة العشرة الأوائل هذا الشهر'],
+];
+
+/** What the driver app shows. Seeing only: rewards, food and the ranking go on unchanged. Each change is saved at once. */
+function DriverViewCard({ settings, owner, onSaved }: { settings: any; owner: boolean; onSaved: () => unknown }) {
+  const [on, setOn] = useState<Record<string, boolean>>(settings.driverView ?? {});
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => setOn(settings.driverView ?? {}), [settings]);
+  const flip = async (k: string, label: string, v: boolean) => {
+    setBusy(k); setOn({ ...on, [k]: v });
+    try {
+      await api.patch('/v1/admin/settings', { settings: { driverView: { [k]: v } } });
+      toast(v ? `«${label}» يظهر للسائق الآن` : `تم إخفاء «${label}» عن السائق`);
+      await onSaved();
+    } catch (e) { setOn(settings.driverView ?? {}); toast(errorText(e), 'error'); } finally { setBusy(null); }
+  };
+  return (
+    <div className="card" data-testid="driver-view">
+      <div className="card-head"><h2><Eye {...ic} />ما يراه السائق في تطبيقه</h2></div>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        للرؤية فقط: الإخفاء لا يوقف المكافآت ولا الوجبات ولا الترتيب، ولا يمنع السحب أو الصرف عند الكاشير. يتغير التطبيق المفتوح فوراً.</p>
+      {VIEW_PARTS.map(([k, label, hint]) => (
+        <label key={k} className="switch">
+          <span><span style={{ display: 'block' }}>{label}</span><span className="muted small" style={{ fontWeight: 400 }}>{hint}</span></span>
+          <span className="switch-state">{on[k] !== false ? 'يظهر' : 'مخفي'}</span>
+          <input type="checkbox" role="switch" aria-label={label} disabled={!owner || busy !== null} checked={on[k] !== false} onChange={(e) => void flip(k, label, e.target.checked)} />
           <span className="knob" />
         </label>
       ))}

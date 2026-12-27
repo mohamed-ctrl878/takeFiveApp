@@ -9,11 +9,11 @@ const METHODS: Record<string, string> = { instapay: 'إنستاباي', wallet: 
 const METHOD_ICON: Record<string, typeof Zap> = { instapay: Zap, wallet: Smartphone, bank: Building2, cash: Banknote };
 
 export function Withdrawals({ me }: { me: Me }) {
-  const wallet = useLoad(() => api.get<{ points: number; cash_minor: number }>('/v1/driver/wallet'));
+  const wallet = useLoad(() => api.get<{ points: number | null; cash_minor: number | null }>('/v1/driver/wallet'));
   const list = useLoad(() => api.get<W[]>('/v1/driver/withdrawals'));
   const opts = useLoad(() => api.get<{ methods: string[]; min_withdrawal_minor: number }>('/v1/driver/withdrawal-options'));
   const methods = Object.keys(METHODS).filter((k) => !opts.data || opts.data.methods.includes(k));
-  useLive(api.live, ['wallet'], wallet.reload);
+  useLive(api.live, ['wallet', 'view'], wallet.reload);
   useLive(api.live, ['withdrawals'], list.reload);
   const [f, setF] = useState({ amount: '', method: '', destination: '' });
   // The chosen method must be one that is on (the first one by default, and again if the administration turns it off).
@@ -38,10 +38,10 @@ export function Withdrawals({ me }: { me: Me }) {
 
   return (
     <div className="stack">
-      <div className="hero"><div style={{ position: 'relative', zIndex: 1 }}>
+      {me.view.cash && <div className="hero"><div style={{ position: 'relative', zIndex: 1 }}>
         <div className="k">الرصيد النقدي المتاح للسحب</div>
-        <div className="v">{wallet.data ? fmtMoney(wallet.data.cash_minor) : '—'}</div>
-      </div></div>
+        <div className="v">{wallet.data?.cash_minor != null ? fmtMoney(wallet.data.cash_minor) : '—'}</div>
+      </div></div>}
       <div className="card">
         <div className="card-head"><h2><Wallet {...ic} />طلب سحب جديد</h2></div>
         <p className="muted small" style={{ marginTop: 0 }}>يُحجز المبلغ من رصيدك فوراً حتى تراجعه الإدارة وتحوّله لك.</p>

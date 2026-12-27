@@ -19,6 +19,7 @@ import { ensureWorkerDay, foodHistory, foodWallet } from '../services/food.js';
 import { pinState, setPin } from '../services/manual-id.js';
 import { myGroupRank } from '../services/reports.js';
 import { readLicensePhoto } from '../services/license-reads.js';
+import { assetShown, driverView, maskBalance, maskNotice } from '../services/driver-view.js';
 
 export const driverRouter = Router();
 const onboarding = requireAuth(['driver'], { allowPendingDriver: true });
@@ -99,7 +100,7 @@ driverRouter.get('/me', onboarding, h(async (req, res) => {
      WHERE u.id = $1`, [a.userId]);
   const devices = await many(pool, `SELECT id, kid, status, registered_at FROM driver_devices WHERE user_id = $1 ORDER BY registered_at DESC`, [a.userId]);
   const { name, settings } = await tx((c) => getRest(c));
-  res.json({ ...me, devices, rest_name: name, qr_window_sec: settings.qrWindowSec });
+  res.json({ ...me, devices, rest_name: name, qr_window_sec: settings.qrWindowSec, view: settings.driverView });
 }));
 
 /** Backup for the `qr.used` event: was the code on this phone's screen scanned? */
@@ -110,7 +111,7 @@ driverRouter.get('/qr/:nonce', active, h(async (req, res) => {
 
 driverRouter.get('/wallet', active, h(async (req, res) => {
   const c = await pool.connect();
-  try { res.json(await balances(c, auth(req).userId)); } finally { c.release(); }
+  try { res.json(maskBalance(await driverView(c), await balances(c, auth(req).userId))); } finally { c.release(); }
 }));
 
 /** «وجبتك»: what the last visit gives at the kitchen, and whether points can buy anything now. */
@@ -119,12 +120,14 @@ driverRouter.get('/food', active, h(async (req, res) => {
   res.json(await tx(async (c) => {
     await ensureWorkerDay(c, auth(req).userId);
     const { settings } = await getRest(c);
+    // Hidden by the administration: the food is still given at the counter, only not shown in the app.
+    if (!settings.driverView.food) return { wallet: { valid_until: null, kinds: [] }, points_spending: settings.pointsSpendingEnabled, hidden: true };
     return { wallet: await foodWallet(c, auth(req).userId), points_spending: settings.pointsSpendingEnabled };
   }));
 }));
 driverRouter.get('/food/history', active, h(async (req, res) => {
   const c = await pool.connect();
-  try { res.json(await foodHistory(c, auth(req).userId)); } finally { c.release(); }
+  try { res.json((await driverView(c)).food ? await foodHistory(c, auth(req).userId) : []); } finally { c.release(); }
 }));
 
 /** This month's ranking by arrivals with passengers. Drivers only: companions are not ranked. */
@@ -132,7 +135,11 @@ driverRouter.get('/rank', active, h(async (req, res) => {
   const a = auth(req);
   const t = await one(pool, `SELECT member_type FROM driver_profiles WHERE user_id = $1`, [a.userId]);
   if (isCompanion(t?.member_type ?? 'driver')) throw new DomainError('FORBIDDEN', 'Companions are not ranked');
-  res.json(await myGroupRank(a.userId));
+  const v = await driverView(pool);
+  const show = { me: v.rank, list: v.rankList };
+  if (!show.me && !show.list) { res.json({ month: null, drivers: 0, top: [], me: null, show }); return; }
+  const r = await myGroupRank(show.me ? a.userId : null);
+  res.json({ ...r, top: show.list ? r.top : [], show });
 }));
 
 /** The PIN the driver types at the cashier when they come without phone or card. Never returned, only whether it is set. */
@@ -167,7 +174,10 @@ driverRouter.get('/transactions', active, h(async (req, res) => {
      FROM ledger_entries e JOIN wallets w ON w.id = e.wallet_id JOIN ledger_transactions t ON t.id = e.txn_id
      WHERE w.user_id = $1 AND ($2::bigint IS NULL OR e.id < $2) ORDER BY e.id DESC LIMIT $3`,
     [auth(req).userId, q.cursor ?? null, q.limit]);
-  res.json({ items: rows, next_cursor: rows.length === q.limit ? rows[rows.length - 1].id : null });
+  // A hidden balance: the entry stays (what happened and when) without its amount.
+  const v = await driverView(pool);
+  const items = rows.map((r) => (assetShown(v, r.asset) ? r : { ...r, amount: null, direction: Number(r.amount) > 0 ? 'in' : 'out' }));
+  res.json({ items, next_cursor: rows.length === q.limit ? rows[rows.length - 1].id : null });
 }));
 
 driverRouter.get('/orders/pending', active, h(async (req, res) => {
@@ -241,7 +251,9 @@ driverRouter.post('/withdrawals/:id/cancel', active, h(async (req, res) => {
 }));
 
 driverRouter.get('/notifications', onboarding, h(async (req, res) => {
-  res.json(await many(pool, `SELECT id, kind, title, body, data, read_at, created_at FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50`, [auth(req).userId]));
+  const rows = await many(pool, `SELECT id, kind, title, body, data, read_at, created_at FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50`, [auth(req).userId]);
+  const v = await driverView(pool); // also hides what older notifications said before the administration hid it
+  res.json(rows.map((n) => maskNotice(v, n)));
 }));
 
 driverRouter.post('/notifications/read', onboarding, h(async (req, res) => {
