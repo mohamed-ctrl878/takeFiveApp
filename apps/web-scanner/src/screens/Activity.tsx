@@ -28,11 +28,11 @@ export function Activity() {
         )}
       </div>
       <div className="card">
-        <div className="card-head"><h2><HandCoins {...ic} />طلبات الإضافة اليدوية</h2></div>
+        <div className="card-head"><h2><HandCoins {...ic} />الإضافة والخصم اليدوي</h2></div>
         {!a.data?.grants?.length ? <Empty /> : (
           <ul className="list">{a.data.grants.map((g) => (
-            <li key={g.id}><div className="grow"><div className="li-title">{g.driver_name}</div><div className="li-sub">{fmtDateTime(g.created_at)} · {statusText(g.status)}{g.reject_reason ? `: ${g.reject_reason}` : ''}</div></div>
-              <span className="amount">{fmtAsset(g.amount, g.asset)}</span></li>
+            <li key={g.id}><div className="grow"><div className="li-title">{g.driver_name}{g.direction === 'deduct' ? ' · خصم' : ''}</div><div className="li-sub">{fmtDateTime(g.created_at)} · {statusText(g.status)}{g.auto_approved ? ' مباشرة' : ''}{g.reject_reason ? `: ${g.reject_reason}` : ''}</div></div>
+              <span className={`amount ${g.direction === 'deduct' ? 'neg' : ''}`}>{g.direction === 'deduct' ? '−' : ''}{fmtAsset(g.amount, g.asset)}</span></li>
           ))}</ul>
         )}
       </div>

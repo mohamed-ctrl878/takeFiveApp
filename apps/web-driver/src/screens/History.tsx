@@ -30,7 +30,7 @@ export function History() {
           {items.map((e) => { const inc = e.amount != null ? e.amount > 0 : e.direction === 'in'; return (
             <li key={e.id}>
               <span className={`li-ic ${inc ? 'pos' : 'neg'}`}>{inc ? <ArrowDownLeft {...ic} /> : <ArrowUpRight {...ic} />}</span>
-              <div className="grow"><div className="li-title">{e.source_type === 'admin_grant' || e.source_type === 'grant_request' ? 'منحة من الإدارة' : kindText(e.kind)}</div><div className="li-sub">{fmtDateTime(e.occurred_at)}</div></div>
+              <div className="grow"><div className="li-title">{e.source_type === 'grant_request' && !inc ? 'خصم من الرصيد' : e.source_type === 'bonus' ? 'مكافأة من الإدارة' : e.source_type === 'admin_grant' || e.source_type === 'grant_request' ? 'منحة من الإدارة' : kindText(e.kind)}</div><div className="li-sub">{fmtDateTime(e.occurred_at)}</div></div>
               {e.amount != null && <span className={`amount ${inc ? 'pos' : 'neg'}`}>{inc ? '+' : '−'}{fmtAsset(Math.abs(e.amount), e.asset)}</span>}
             </li>
           ); })}
@@ -42,7 +42,7 @@ export function History() {
   );
 }
 
-const FOOD_REASON: Record<string, string> = { grant: 'وجبة الزيارة', redeem: 'استلمت من المطبخ', extra: 'زيادة من المطبخ', expire: 'انتهى وقتها', adjust: 'تعديل من الإدارة' };
+const FOOD_REASON: Record<string, string> = { grant: 'وجبة الزيارة', redeem: 'استلمت من المطبخ', extra: 'زيادة من المطبخ', expire: 'انتهى وقتها', adjust: 'تعديل من الإدارة', bonus: 'مكافأة من الإدارة' };
 interface FoodEntry { id: number; qty: number; reason: string; kind: string; created_at: string; receipt_no: number | null }
 
 /** Food: what each visit gave and what was received from the kitchen. */

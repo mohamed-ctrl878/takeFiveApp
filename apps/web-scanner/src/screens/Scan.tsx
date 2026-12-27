@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Banknote, Car, CircleSlash, CloudOff, HandCoins, IdCard, Phone, ShoppingCart, User, X } from 'lucide-react';
+import { ArrowRight, Banknote, Car, CircleSlash, CloudOff, HandCoins, IdCard, MinusCircle, Phone, ShoppingCart, User, X } from 'lucide-react';
 import { ApiError, Camera, compressImage, ErrorBox, errorText, fmtAsset, fmtMoney, fmtPoints, fmtTime, ic, isCompanion, isWorker, MEMBER_TYPE_AR, Notice } from '@tf/web-common';
 import { reward, scan, type DriverCard, type Trip } from '../lib/actions';
 import { getSnapshot } from '../lib/db';
 import { api } from '../lib/session';
 import { CashOut } from './CashOut';
 import { NoPhone } from './NoPhone';
-import { ManualGrant } from './ManualGrant';
+import { ManualDeduct, ManualGrant } from './ManualGrant';
 import { Sell } from './Sell';
 import { TripReward } from './TripReward';
 
@@ -22,6 +22,7 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
   const [result, setResult] = useState<Result>(null);
   const [selling, setSelling] = useState(false);
   const [granting, setGranting] = useState(false);
+  const [deducting, setDeducting] = useState(false);
   const [cashing, setCashing] = useState(false);
   const [manual, setManual] = useState('');
   const [noPhone, setNoPhone] = useState(false);
@@ -72,6 +73,8 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
   if (card && (cashOut || cashing)) return <CashOut card={card} onDone={(text) => { setCashing(false); if (text || cashOut) setCard(null); if (text) setResult({ kind: 'ok', text }); }} />;
 
   if (noPhone && !card) return <NoPhone onCancel={() => setNoPhone(false)} onToken={(t) => { setNoPhone(false); void onCode(t); }} />;
+
+  if (deducting && card) return <ManualDeduct card={card} onDone={(text, done) => { setDeducting(false); if (text) { setCard(null); setResult({ kind: done ? 'ok' : 'queued', text }); } }} />;
 
   if (granting && card) return <ManualGrant card={card} onDone={(text) => { setGranting(false); if (text) { setCard(null); setResult({ kind: 'queued', text }); } }} />;
 
@@ -134,6 +137,8 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
           {!card.manual && <button className="btn secondary block" disabled={busy} onClick={() => setSelling(true)}><ShoppingCart {...ic} />بيع من الاستراحة</button>}
           {!card.offline && !companion && !card.manual && <button className="btn block" disabled={busy} onClick={() => setCashing(true)}><Banknote {...ic} />سحب مال</button>}
           {!card.offline && <button className="btn ghost block" disabled={busy} onClick={() => setGranting(true)}><HandCoins {...ic} />إضافة رصيد يدوياً (بموافقة الإدارة)</button>}
+          {!card.offline && card.deduct_left && (card.balance.points > 0 || (!companion && card.balance.cash_minor > 0)) &&
+            <button className="btn ghost block" disabled={busy} onClick={() => setDeducting(true)}><MinusCircle {...ic} />خصم من الرصيد</button>}
           </>}
           <button className="btn ghost block" disabled={busy} onClick={() => { setCard(null); setError(undefined); }}><X {...ic} />إنهاء</button>
         </div>

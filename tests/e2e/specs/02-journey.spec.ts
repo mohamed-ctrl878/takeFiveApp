@@ -397,6 +397,33 @@ test('gate asks the administration to add money by hand; the admin approves it',
   }
 });
 
+test('gate takes money off a balance within the daily limit at once; the driver is told why', async () => {
+  const D_REASON = `خصم E2E ${s.seed.run}`;
+  await admin.goto(URLS.admin + '/limits');
+  const reasons = admin.getByTestId('reasons-deduct');
+  await reasons.getByRole('textbox').fill(D_REASON);
+  await reasons.getByRole('button', { name: 'إضافة' }).click();
+  await expect(reasons).toContainText(D_REASON);
+  try {
+    await gate.goto(URLS.cashier + '/');
+    await showToCamera(gate, await freshQr());
+    await btn(gate, 'خصم من الرصيد').click();
+    await showToCamera(gate, null);
+    await gate.getByLabel('المبلغ (ج.م)').fill('5');
+    await gate.getByLabel('سبب الخصم (مطلوب)').selectOption(D_REASON);
+    await btn(gate, /^خصم \(/).click();
+    await expect(gate.getByTestId('deduct-confirm')).toContainText('يُخصم مباشرة');
+    await confirmModal(gate, 'خصم الآن');
+    await expect(gate.getByText(`تم خصم ${money(5)}`, { exact: false })).toBeVisible();
+    await driver.goto(URLS.driver + '/notifications');
+    await expect(driver.getByText(D_REASON).first()).toBeVisible();
+  } finally {
+    await driver.goto(URLS.driver + '/'); // the next steps read the QR from the home screen
+    await admin.goto(URLS.admin + '/limits');
+    await admin.getByTestId('reasons-deduct').locator('li', { hasText: D_REASON }).getByRole('button', { name: 'إيقاف' }).click();
+  }
+});
+
 test('gate pays money out at the counter from the driver\'s balance; the driver is told', async () => {
   await gate.goto(URLS.cashier + '/cash-out');
   await showToCamera(gate, await freshQr());
@@ -486,7 +513,7 @@ async function offlineSale(allowed: boolean) {
     await expect(balance).toBeVisible(); // the sale screen is ready: settings read from the device
     const cash = gate.getByRole('button', { name: 'نقدي' }); // absent when buying with points is switched off: cash only
     if (await cash.isVisible()) await cash.click();
-    await expect(balance).toContainText(money(140)); // 200 added − 60 paid out, from the device
+    await expect(balance).toContainText(money(135)); // 200 added − 5 taken off − 60 paid out, from the device
     await gate.locator('.item-row', { hasText: s.food.itemName }).getByRole('button', { name: 'زيادة' }).click();
     await btn(gate, 'تحصيل').click();
     if (allowed) {
@@ -637,7 +664,58 @@ test('admin hides the points from the driver app; the open app drops them at onc
   await expect(balances).toContainText('النقاط');
 });
 
-const ADMIN_PAGES = ['', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
+test('owner gives a one-time bonus to the test driver by name; the driver is told at once', async () => {
+  await admin.goto(URLS.admin + '/bonuses');
+  if (s.seed.role !== 'owner') {
+    await expect(admin.getByText('إضافة المكافآت وإيقافها للمالك فقط')).toBeVisible();
+    return;
+  }
+  const TITLE = `مكافأة E2E ${s.seed.run}`;
+  const form = admin.getByTestId('bonus-form');
+  await form.getByLabel('عنوان المكافأة (يظهر للسائق)').fill(TITLE);
+  await form.getByRole('button', { name: 'نقاط' }).click();
+  await form.getByLabel('النقاط لكل شخص').fill('3');
+  await form.getByLabel('لمن').selectOption('list');
+  await form.getByLabel('بحث بالاسم أو الهاتف أو اللوحة').fill(s.driver.name);
+  await form.getByRole('button', { name: 'بحث' }).click();
+  await form.locator('li', { hasText: s.driver.name }).getByRole('button', { name: 'إضافة' }).click();
+  await expect(form.getByTestId('bonus-people')).toContainText(s.driver.name);
+  await form.getByRole('button', { name: 'معاينة من يستحقها' }).click();
+  await expect(form.getByText(/لو صُرفت الآن: ١ شخص/)).toBeVisible();
+  await form.getByRole('button', { name: 'حفظ المكافأة' }).click();
+  await expect(admin.getByTestId('bonus-confirm')).toContainText('تُصرف الآن');
+  await confirmModal(admin, 'حفظ وصرف الآن');
+  const row = admin.getByTestId('bonus-list').locator('tr', { hasText: TITLE });
+  await expect(row).toContainText('انتهت');
+  await driver.goto(URLS.driver + '/notifications');
+  await expect(driver.getByText(`مكافأة: ${TITLE}`).first()).toBeVisible();
+  await driver.goto(URLS.driver + '/');
+});
+
+test('owner gives a food bonus valid for 3 days; it shows in the driver\'s meal card', async () => {
+  if (s.seed.role !== 'owner') return; // the form is the owner's only (checked above)
+  const TITLE = `وجبة E2E ${s.seed.run}`;
+  await admin.goto(URLS.admin + '/bonuses');
+  const form = admin.getByTestId('bonus-form');
+  await form.getByLabel('عنوان المكافأة (يظهر للسائق)').fill(TITLE);
+  await form.getByRole('button', { name: 'طعام وشراب' }).click();
+  await form.getByLabel('الصنف').selectOption({ label: s.food.kindName });
+  await form.getByLabel('مدة الصلاحية').fill('3');
+  await form.getByLabel('العدد لكل شخص').fill('1');
+  await form.getByLabel('لمن').selectOption('list');
+  await form.getByLabel('بحث بالاسم أو الهاتف أو اللوحة').fill(s.driver.name);
+  await form.getByRole('button', { name: 'بحث' }).click();
+  await form.locator('li', { hasText: s.driver.name }).getByRole('button', { name: 'إضافة' }).click();
+  await form.getByRole('button', { name: 'حفظ المكافأة' }).click();
+  await expect(admin.getByTestId('bonus-confirm')).toContainText(`${s.food.kindName} × ١`);
+  await expect(admin.getByTestId('bonus-confirm')).toContainText('صالحة ٣ أيام');
+  await confirmModal(admin, 'حفظ وصرف الآن');
+  await expect(admin.getByTestId('bonus-list').locator('tr', { hasText: TITLE })).toContainText('انتهت');
+  await driver.goto(URLS.driver + '/');
+  await expect(driver.locator('.card', { hasText: 'وجبتك' })).toContainText(s.food.kindName);
+});
+
+const ADMIN_PAGES = ['', 'bonuses', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
   'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
   'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits', 'identify-requests', 'notify', 'shift-analysis', 'shift-analysis?mode=period',
   'shift-analysis?station=gate'];

@@ -125,9 +125,9 @@ function rowsFor(e: Entry): Row[] {
     case 'withdrawal.counter': return [['الكاشير', actor], ['السائق', target], amount, method, reference, bankReference, device];
     case 'withdrawal.pii_read': return [['من اطّلع', actor], ['صاحب الطلب', target], amount, reference, e.actor_role === 'scanner' && device];
 
-    case 'grant_request.create': return [['الكاشير', b.cashier ?? '—'], ['إلى', target], amount, ['السبب', b.grant_reason ?? '—'], ['الحالة', 'بانتظار موافقة الإدارة'], device];
+    case 'grant_request.create': return [['الكاشير', b.cashier ?? '—'], ['إلى', target], d.direction === 'deduct' && ['النوع', 'خصم من الرصيد'], amount, ['السبب', b.grant_reason ?? '—'], ['الحالة', 'بانتظار موافقة الإدارة'], device];
     case 'grant_request.approve': case 'grant_request.reject':
-      return [[e.action.endsWith('approve') ? 'وافق' : 'رفض', actor], ['طلبها', cashier], ['إلى', target], amount, ['سبب الطلب', b.grant_reason ?? '—'], d.reason && ['سبب الرفض', d.reason], device];
+      return [[e.action.endsWith('approve') ? 'وافق' : 'رفض', actor], ['طلبها', cashier], ['إلى', target], d.direction === 'deduct' && ['النوع', 'خصم من الرصيد'], amount, ['سبب الطلب', b.grant_reason ?? '—'], d.reason && ['سبب الرفض', d.reason], device];
 
     case 'visit.record':
       return [['من', cashier], ['إلى', target], ['النتيجة', outcomeText(d.outcome)], ...trip, d.points > 0 && ['النقاط', fmtPoints(d.points)], d.cash_minor > 0 && ['النقدي', fmtMoney(d.cash_minor)],

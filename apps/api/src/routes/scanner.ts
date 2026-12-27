@@ -10,7 +10,7 @@ import { emitRealtime } from '../services/notify.js';
 import { driverCard, scanDriverQr, useDriverQr, useKitchenQr } from '../services/drivers.js';
 import { cancelOrder, createOnlineOrder, orderReceipt, orderView, sellByQr } from '../services/orders.js';
 import { grantReward } from '../services/rewards.js';
-import { gateExtraLeft, listGrantRequests, requestGrant } from '../services/grant-requests.js';
+import { gateDeductLeft, gateExtraLeft, listGrantRequests, requestGrant } from '../services/grant-requests.js';
 import { reasonChoices } from '../services/reasons.js';
 import { identificationStatus, identifyByPin, lookupByPhone, requestIdentify } from '../services/manual-id.js';
 import { counterWithdrawal } from '../services/withdrawals.js';
@@ -195,7 +195,7 @@ scannerRouter.post('/scan', h(async (req, res) => {
   const r = await tx(async (c) => {
     const p = await scanDriverQr(c, b.qr, auth(req).userId);
     // What this cashier may still give today above the table without approval (gate extra).
-    return { card: { ...(await driverCard(c, p.mid)), card_serial: p.cardSerial ?? null, manual: !!p.manualId, extra_left: await gateExtraLeft(c, auth(req).userId) }, used: p.realtime };
+    return { card: { ...(await driverCard(c, p.mid)), card_serial: p.cardSerial ?? null, manual: !!p.manualId, extra_left: await gateExtraLeft(c, auth(req).userId), deduct_left: await gateDeductLeft(c, auth(req).userId) }, used: p.realtime };
   });
   emitRealtime(r.used);
   res.json(r.card);
@@ -280,10 +280,14 @@ scannerRouter.get('/pending', h(async (_req, res) => {
   res.json(r);
 }));
 
-/** Manual addition: only a request, an owner/admin must approve it before the balance changes. */
+/**
+ * Manual addition: a request an owner/admin approves, except small ones within the limits.
+ * `direction: 'deduct'` takes the amount off instead, at once within the cashier's daily limit.
+ */
 scannerRouter.post('/grant-requests', h(async (req, res) => {
   const b = z.object({
     client_key: z.string().uuid(),
+    direction: z.enum(['add', 'deduct']).default('add'),
     driver_id: z.string().uuid(),
     asset: z.enum(['POINTS', 'EGP']),
     amount: z.number().int().min(1).max(10_000_000), // points, or piastres (100,000 EGP)
@@ -292,7 +296,7 @@ scannerRouter.post('/grant-requests', h(async (req, res) => {
   const a = auth(req);
   const r = await tx((c) => requestGrant(c, {
     clientKey: b.client_key, driverId: b.driver_id, scannerId: a.userId, deviceId: a.deviceId ?? null,
-    asset: b.asset, amount: b.amount, reason: b.reason, actor: actorOf(req),
+    asset: b.asset, amount: b.amount, reason: b.reason, actor: actorOf(req), direction: b.direction,
   }));
   emitRealtime(r.realtime);
   res.status(r.replayed ? 200 : 201).json(r.request);

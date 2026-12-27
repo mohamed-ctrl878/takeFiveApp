@@ -35,6 +35,8 @@ export interface DriverCard {
   offline: boolean;
   /** Online scans: what this cashier may still give today above the table without approval. */
   extra_left?: { points: number; cash_minor: number };
+  /** Online gate scans: what the cashier may still take off balances today without approval. */
+  deduct_left?: { points: number; cash_minor: number };
   /** Set when a printed card was scanned, not the phone. */
   card_serial?: number | null;
   /** Driver without phone or card, identified by their PIN or the administration's approval (online only). */
