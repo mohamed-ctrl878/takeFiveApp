@@ -3,7 +3,9 @@ import { fmtNum, ic, useLive, useLoad } from '@tf/web-common';
 import { api } from '../lib';
 
 interface Rank {
-  month: string;
+  month: string | null;
+  /** What the administration lets the app show: the driver's own place, the top list. */
+  show: { me: boolean; list: boolean };
   drivers: number;
   top: { place: number; name: string; count: number; me: boolean }[];
   me: { place: number; count: number } | null;
@@ -16,8 +18,9 @@ const monthAr = (m: string) => new Intl.DateTimeFormat('ar-EG', { month: 'long',
 export function GroupRank() {
   const r = useLoad(() => api.get<Rank>('/v1/driver/rank'));
   useLive(api.live, ['wallet'], r.reload, { delay: 800 }); // a reward changes the ranking
+  useLive(api.live, ['view'], r.reload);
   const d = r.data;
-  if (!d) return null;
+  if (!d?.month || (!d.show.me && !d.show.list)) return null;
   const inTop = d.top.some((x) => x.me);
   return (
     <div className="card stack" style={{ gap: 8 }} data-testid="group-rank">
@@ -25,7 +28,7 @@ export function GroupRank() {
         <b className="row" style={{ gap: 6 }}><Trophy {...ic} color="var(--red)" />ترتيب الوصول مع وفد</b>
         <span className="muted small">{monthAr(d.month)}</span>
       </div>
-      {d.me ? (
+      {!d.show.me ? null : d.me ? (
         <div className="row" style={{ gap: 6 }}>
           <span>مركزك:</span><b style={{ fontSize: '1.3rem' }} className="nums">{fmtNum(d.me.place)}</b>
           <span className="muted small">من {fmtNum(d.drivers)} سائق · وصلت مع وفد {fmtNum(d.me.count)} مرة هذا الشهر</span>
@@ -43,7 +46,7 @@ export function GroupRank() {
           ))}
         </ol>
       )}
-      {d.me && !inTop && <div className="muted small">أنت خارج العشرة الأوائل، استمر!</div>}
+      {d.show.me && d.me && !inTop && <div className="muted small">أنت خارج العشرة الأوائل، استمر!</div>}
     </div>
   );
 }

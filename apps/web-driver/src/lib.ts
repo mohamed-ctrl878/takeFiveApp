@@ -69,5 +69,7 @@ export interface Me {
   /** Life of a QR nobody scanned, in seconds. */
   qr_window_sec: number;
   devices: { id: string; kid: string; status: 'pending' | 'active' | 'revoked' }[];
+  /** What the administration lets the app show (seeing only; nothing is withheld from the driver). */
+  view: { points: boolean; cash: boolean; food: boolean; rank: boolean; rankList: boolean };
 }
 

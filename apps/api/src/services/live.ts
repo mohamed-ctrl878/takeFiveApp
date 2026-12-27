@@ -6,7 +6,7 @@ import { config } from '../config.js';
  * (migration 010); here each becomes a `live` socket event `{ topic, id }` for the rooms that show it.
  * Screens then reload what they display, so the message carries no data of its own.
  *
- * Rooms: `user:<id>`, `admins` (owner and admins), `scanners` (all cashiers), `gate`, `food` and `drinks` (by station),
+ * Rooms: `user:<id>`, `admins` (owner and admins), `drivers` (every driver's app), `scanners` (all cashiers), `gate`, `food` and `drinks` (by station),
  * and `kitchen` (food and drinks together).
  */
 export interface Change { t: string; op?: string | null; id?: string | null; u?: string | null; s?: string | null; st?: string | null; r?: string | null }
@@ -41,6 +41,7 @@ export function routeChange(c: Change): LiveSend[] {
       break;
     case 'scanner_devices': to('admins', 'staff'); to('scanners', 'session'); break;
     case 'staff_device_bindings': to('admins', 'staff'); user(c.u, 'session'); break;
+    case 'rest_settings': to('admins', 'config'); to('scanners', 'config'); to('drivers', 'view'); break; // `view`: what the driver app may show
     default:
       if (CONFIG.has(c.t)) { to('admins', 'config'); to('scanners', 'config'); }
   }

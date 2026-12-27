@@ -13,7 +13,7 @@ interface Order {
 }
 
 export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
-  const wallet = useLoad(() => api.get<{ points: number; cash_minor: number }>('/v1/driver/wallet'));
+  const wallet = useLoad(() => api.get<{ points: number | null; cash_minor: number | null }>('/v1/driver/wallet'));
   const food = useLoad(() => api.get<Food>('/v1/driver/food'));
   const canvas = useRef<HTMLCanvasElement>(null);
   const [left, setLeft] = useState(me.qr_window_sec);
@@ -60,8 +60,8 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
     try { if ((await api.get<{ used: boolean }>(`/v1/driver/qr/${n}`)).used && shown.current?.nonce === n) scanned(); } catch { /* offline */ }
   }, 5000);
 
-  useLive(api.live, ['wallet'], wallet.reload);
-  useLive(api.live, ['food', 'config'], food.reload);
+  useLive(api.live, ['wallet', 'view'], wallet.reload);
+  useLive(api.live, ['food', 'config', 'view'], food.reload);
   useRealtime(api.live, {
     'wallet.updated': (d) => { wallet.setData(d.balance); if (d.reason === 'reward') flash('تمت إضافة مكافأة 🎉'); },
     'qr.used': (d: { n: string }) => { if (d.n === shown.current?.nonce) scanned(); },
@@ -72,16 +72,20 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
   const companion = isCompanion(me.member_type);
   const worker = isWorker(me.member_type);
   const flash = (t: string) => { toast(t); void wallet.reload(); };
+  // The administration decides which parts the app shows; hidden ones are still given as before.
+  const v = me.view;
+  const showPoints = !worker && v.points;
+  const showCash = !worker && !companion && v.cash;
 
   return (
     <div className="stack">
-      {!worker && <div className="hero">
-        <div className={companion ? undefined : 'hero-grid'} style={companion ? { position: 'relative', zIndex: 1 } : undefined}>
-          <div><div className="k">النقاط</div><div className="v">{wallet.data ? fmtPoints(wallet.data.points) : '—'}</div></div>
-          {!companion && <div><div className="k">الرصيد النقدي</div><div className="v">{wallet.data ? fmtMoney(wallet.data.cash_minor) : '—'}</div></div>}
+      {(showPoints || showCash) && <div className="hero" data-testid="balances">
+        <div className={showPoints && showCash ? 'hero-grid' : undefined} style={showPoints && showCash ? undefined : { position: 'relative', zIndex: 1 }}>
+          {showPoints && <div><div className="k">النقاط</div><div className="v">{wallet.data?.points != null ? fmtPoints(wallet.data.points) : '—'}</div></div>}
+          {showCash && <div><div className="k">الرصيد النقدي</div><div className="v">{wallet.data?.cash_minor != null ? fmtMoney(wallet.data.cash_minor) : '—'}</div></div>}
         </div>
       </div>}
-      {food.data && <FoodCard food={food.data} worker={worker} />}
+      {v.food && food.data && !food.data.hidden && <FoodCard food={food.data} worker={worker} />}
       <div className="qr-box">
         <div className="qr-frame"><canvas ref={canvas} aria-label="رمز QR الخاص بك" /></div>
         <div className="qr-timer" aria-hidden><div style={{ width: `${(left / life) * 100}%` }} /></div>
@@ -92,7 +96,7 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
         <p className="muted small center" style={{ margin: '.4rem 0 0' }}>لا ترسل صورة الرمز لأحد: من يحملها يستطيع استخدام {worker ? 'حصتك' : 'نقاطك'}.</p>
         <ErrorBox error={qrError} />
       </div>
-      {!companion && <GroupRank />}
+      {!companion && (v.rank || v.rankList) && <GroupRank />}
       <div className="card tight row">
         <span className="li-ic" style={{ width: 38, height: 38, borderRadius: 11, display: 'grid', placeItems: 'center', background: 'var(--navy-soft)', color: 'var(--navy)' }}>{companion ? <IdCard {...ic} /> : <Car {...ic} />}</span>
         <div className="grow"><b>{me.name}</b><div className="muted small">{companion ? MEMBER_TYPE_AR[me.member_type!] : <span className="ltr">{me.plate}</span>}</div></div>
@@ -106,6 +110,8 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
 
 interface Food {
   points_spending: boolean;
+  /** The administration hides the food from the app. */
+  hidden?: boolean;
   wallet: { valid_until: string | null; kinds: { id: string; name_ar: string; available: number }[] };
 }
 

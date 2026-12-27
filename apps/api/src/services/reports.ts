@@ -221,7 +221,8 @@ const RANK_TOP = 10;
  * What a driver sees on the home screen: this month's ranking by arrivals with passengers (rewarded, drivers only),
  * the top ten with short names, and the driver's own place even outside the top ten. Equal counts share a place.
  */
-export async function myGroupRank(driverId: string) {
+/** `driverId` null: the list only, with nobody marked as the asker (their own place is hidden). */
+export async function myGroupRank(driverId: string | null) {
   const tz = await timezone();
   const rows = await many<{ driver_id: string; name: string; count: number; place: number }>(pool,
     `WITH m AS (SELECT date_trunc('month', now() AT TIME ZONE $1) AS start),

@@ -49,7 +49,14 @@ export interface RestSettings {
   recipeVariancePct: number;
   /** Place workers: the hour (rest's time, 0-23) a new work day starts and the daily food allowance renews. */
   workerDayStartHour: number;
+  /** What the driver app shows. Seeing only: rewards, food and the ranking go on as before when a part is hidden. */
+  driverView: DriverView;
 }
+
+/** The parts of the driver app the administration can hide. */
+export const DRIVER_VIEW_PARTS = ['points', 'cash', 'food', 'rank', 'rankList'] as const;
+export type DriverViewPart = (typeof DRIVER_VIEW_PARTS)[number];
+export type DriverView = Record<DriverViewPart, boolean>;
 
 /** The places where a cashier gives a reason, each with its own list. */
 export const REASON_CONTEXTS = ['food_extra', 'reward_extra', 'grant', 'identify'] as const;
@@ -95,6 +102,7 @@ export const DEFAULT_SETTINGS: RestSettings = {
   manualIdentify: { enabled: true, dailyCap: 10 },
   recipeVariancePct: 10,
   workerDayStartHour: 6,
+  driverView: { points: true, cash: true, food: true, rank: true, rankList: true },
 };
 
 export function mergeSettings(partial: unknown): RestSettings {
@@ -108,5 +116,6 @@ export function mergeSettings(partial: unknown): RestSettings {
     gateDailyExtraCap: { ...DEFAULT_SETTINGS.gateDailyExtraCap, ...(p.gateDailyExtraCap ?? {}) },
     grantNoApproval: { ...DEFAULT_SETTINGS.grantNoApproval, ...(p.grantNoApproval ?? {}) },
     manualIdentify: { ...DEFAULT_SETTINGS.manualIdentify, ...(p.manualIdentify ?? {}) },
+    driverView: { ...DEFAULT_SETTINGS.driverView, ...(p.driverView ?? {}) },
   };
 }
