@@ -6,7 +6,7 @@ import { audit, type AuditActor } from './audit.js';
 import { notifyUser } from './notify.js';
 import { normalizePhone } from './otp.js';
 import { assertReason } from './reasons.js';
-import { getRest } from './settings.js';
+import { getRest, restFor } from './settings.js';
 
 /**
  * A driver or companion without phone and without the printed card (migration 015).
@@ -82,15 +82,15 @@ async function wrongPin(c: Db, userId: string): Promise<{ left: number; lockedUn
 
 // ───────── At the cashier ─────────
 
-async function assertEnabled(c: Db) {
-  const { settings } = await getRest(c);
+async function assertEnabled(c: Db, scannerId?: string) {
+  const { settings } = await restFor(c, scannerId);
   if (!settings.manualIdentify.enabled) throw new DomainError('MANUAL_ID_OFF', 'Manual identification is turned off');
   return settings.manualIdentify;
 }
 
 /** One person by the full phone number. Showing the license photo is audited. */
 export async function lookupByPhone(c: Db, a: { phone: string; actor: AuditActor }) {
-  await assertEnabled(c);
+  await assertEnabled(c, a.actor.userId);
   const phone = normalizePhone(a.phone);
   const p = await one(c,
     `SELECT u.id AS driver_id, u.name, u.status, p.verification_status, p.member_type, p.plate, p.license_image_key, p.id_image_key,
@@ -138,7 +138,7 @@ async function newIdentification(c: Db, a: {
 
 /** The driver typed their PIN on the cashier's device. Returns the token the cashier uses in place of a scanned code. */
 export async function identifyByPin(c: Db, a: { driverId: string; pin: string; scannerId: string; deviceId: string | null; actor: AuditActor }) {
-  const cfg = await assertEnabled(c);
+  const cfg = await assertEnabled(c, a.scannerId);
   const d = await activeDriver(c, a.driverId);
   if (!d.pin_hash) throw new DomainError('PIN_NOT_SET', 'This account has no PIN');
   if (d.pin_locked_until && new Date(d.pin_locked_until) > new Date()) throw new DomainError('PIN_LOCKED', 'PIN is locked', { until: d.pin_locked_until });
@@ -166,7 +166,7 @@ export async function identifyByPin(c: Db, a: { driverId: string; pin: string; s
 export async function requestIdentify(c: Db, a: {
   clientKey: string; token: string; driverId: string; reason: string; scannerId: string; deviceId: string | null; actor: AuditActor;
 }) {
-  await assertEnabled(c);
+  await assertEnabled(c, a.scannerId);
   if (!TOKEN_RE.test(a.token)) throw new DomainError('VALIDATION_FAILED', 'Invalid token', { field: 'token' });
   const ex = await one(c, `SELECT id, status, expires_at, scanner_id, token_hash FROM manual_identifications WHERE client_key = $1`, [a.clientKey]);
   if (ex) {

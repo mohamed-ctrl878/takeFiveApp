@@ -298,7 +298,7 @@ export async function consumeNonce(c: Db, p: QrPayload, purpose: 'REWARD' | 'PUR
 /** Driver card shown to the scanner after a scan (FR-5). */
 /** What the cashier sees after a scan. `at`: the cashier's branch (the balance and the wait are that branch's). */
 export async function driverCard(c: Db, driverId: string, at: string | null) {
-  const { settings } = await getRest(c);
+  const { settings } = await getRest(c, at);
   const d = await one(c,
     `SELECT u.id, u.name, u.phone, p.member_type, p.plate, vc.reward_points
      FROM users u JOIN driver_profiles p ON p.user_id = u.id

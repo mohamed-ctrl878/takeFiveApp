@@ -4,6 +4,7 @@ import {
   Banknote, CheckCircle2, Eye, ChefHat, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users, UtensilsCrossed,
 } from 'lucide-react';
 import { ActionButton, askConfirm, askText, Badge, errorText, WITHDRAWAL_METHODS, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
+import { BranchPick, whereText } from '../BranchPick';
 import { api, isOwner, myBranch, type Branch } from '../lib';
 
 const pounds = (minor: number | null | undefined) => (minor == null ? '' : String(minor / 100));
@@ -132,7 +133,7 @@ export function Catalog() {
   useLive(api.live, ['config'], () => Promise.all([list.reload(), food.reload()]));
   const kinds = food.data?.kinds ?? [];
   const kindName = (id: string | null) => kinds.find((k) => k.id === id)?.name_ar;
-  const empty = { id: '', name_ar: '', category: 'مشروبات', price_points: '', price_cash: '', active: true, food_kind_id: '' };
+  const empty = { id: '', name_ar: '', category: 'مشروبات', price_points: '', price_cash: '', active: true, food_kind_id: '', branch_ids: [] as string[] };
   const [f, setF] = useState(empty);
   const [recipeOf, setRecipeOf] = useState<any>(null);
   const [error, setError] = useState<unknown>();
@@ -141,6 +142,7 @@ export function Catalog() {
     const body = {
       name_ar: f.name_ar, category: f.category, active: f.active, food_kind_id: f.food_kind_id || null,
       price_points: f.price_points ? Number(f.price_points) : null, price_cash_minor: f.price_cash ? toMinor(f.price_cash) : null,
+      branch_ids: f.branch_ids,
     };
     try {
       if (f.id) await api.patch(`/v1/admin/catalog-items/${f.id}`, body); else await api.post('/v1/admin/catalog-items', body);
@@ -166,6 +168,7 @@ export function Catalog() {
           <ActionButton disabled={!f.name_ar || (!f.price_points && !f.price_cash && !f.food_kind_id)} onClick={save}>{f.id ? 'حفظ' : 'إضافة'}</ActionButton>
           {f.id && <button className="btn ghost" onClick={() => setF(empty)}>إلغاء</button>}
         </div>
+        <BranchPick value={f.branch_ids} onChange={(branch_ids) => setF({ ...f, branch_ids })} label="يُباع في" hint="بدون اختيار = كل الفروع. الكاشير يرى أصناف فرعه فقط." />
         <ErrorBox error={error} />
       </div>
       {recipeOf && <Recipe key={recipeOf.id} item={recipeOf} station={kinds.find((k) => k.id === recipeOf.food_kind_id)?.station ?? null} onClose={() => { setRecipeOf(null); void list.reload(); }} />}
@@ -174,10 +177,10 @@ export function Catalog() {
           <thead><tr><th>الصنف</th><th>القسم</th><th>من الوجبة</th><th className="num">نقاط</th><th className="num">نقدي</th><th>الوصفة</th><th>الحالة</th><th /></tr></thead>
           <tbody>{list.data.map((i: any) => (
             <tr key={i.id} className={i.active ? undefined : 'off'}>
-              <td>{i.name_ar}</td><td>{i.category}</td><td>{kindName(i.food_kind_id) ?? '—'}</td><td className="num">{i.price_points ?? '—'}</td><td className="num">{i.price_cash_minor ? fmtMoney(i.price_cash_minor) : '—'}</td>
+              <td>{i.name_ar}{i.branch_names?.length > 0 && <div className="muted small">في: {whereText(i.branch_names)}</div>}</td><td>{i.category}</td><td>{kindName(i.food_kind_id) ?? '—'}</td><td className="num">{i.price_points ?? '—'}</td><td className="num">{i.price_cash_minor ? fmtMoney(i.price_cash_minor) : '—'}</td>
               <td>{i.recipe_count ? `${i.recipe_count} ${i.recipe_count === 1 ? 'خامة' : 'خامات'}` : <span className="muted small">بلا وصفة</span>}</td>
               <td><span className={`badge ${i.active ? 's-active' : 's-suspended'}`}>{!i.active ? 'موقوف' : i.price_points == null && i.price_cash_minor == null ? 'اختيار وجبة فقط' : 'متاح'}</span></td>
-              <td><button className="btn small ghost" onClick={() => { setF({ id: i.id, name_ar: i.name_ar, category: i.category, price_points: i.price_points ? String(i.price_points) : '', price_cash: pounds(i.price_cash_minor), active: i.active, food_kind_id: i.food_kind_id ?? '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil {...ic} />تعديل</button>
+              <td><button className="btn small ghost" onClick={() => { setF({ id: i.id, name_ar: i.name_ar, category: i.category, price_points: i.price_points ? String(i.price_points) : '', price_cash: pounds(i.price_cash_minor), active: i.active, food_kind_id: i.food_kind_id ?? '', branch_ids: i.branch_ids ?? [] }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil {...ic} />تعديل</button>
                 <button className="btn small ghost" data-testid={`recipe-${i.name_ar}`} onClick={() => { setRecipeOf(i); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><ChefHat {...ic} />الوصفة</button></td>
             </tr>
           ))}</tbody>

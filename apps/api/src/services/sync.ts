@@ -8,7 +8,7 @@ import { notifyUser, type RealtimeEvent } from './notify.js';
 import { postOfflinePurchase } from './orders.js';
 import { grantReward } from './rewards.js';
 import { rewardOptions, tripRate } from './reward-table.js';
-import { getRest } from './settings.js';
+import { getRest, restFor } from './settings.js';
 
 export interface SyncEvent {
   client_event_id: string;
@@ -35,9 +35,9 @@ export type EventResult =
 
 /** Delta bundle for the offline scanner (doc 06 §3). */
 export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
-  const { name, timezone, settings } = await getRest(c);
-  // The tablet's branch: shown on the cashier's screen and receipts.
+  // The tablet's branch: shown on the cashier's screen and receipts; its own settings go on top of the shared ones.
   const branch = await one(c, `SELECT b.id, b.name_ar AS name FROM scanner_devices d JOIN branches b ON b.id = d.branch_id WHERE d.id = $1`, [deviceId]);
+  const { name, timezone, settings } = await getRest(c, branch?.id ?? null);
   const now = new Date();
   const offlineValidUntil = new Date(now.getTime() + settings.offline.maxOfflineHours * 3600_000);
   await c.query(`UPDATE scanner_devices SET last_sync_at = $2, offline_valid_until = $3 WHERE id = $1`, [deviceId, now, offlineValidUntil]);
@@ -56,8 +56,10 @@ export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
   const vcs = await many(c, `SELECT id, code, name_ar, name_en, reward_points, active, member_type FROM vehicle_classes ORDER BY code`);
   const options = await rewardOptions(c);
   const rv = await one(c, `SELECT max(version) AS v FROM rules_versions`);
-  const catalog = await many(c, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor, active FROM catalog_items
-    WHERE price_points IS NOT NULL OR price_cash_minor IS NOT NULL ORDER BY category, name_ar`); // meal options are not sold
+  // Meal options are not sold; an item not sold in this tablet's branch goes as stopped, so the tablet drops it.
+  const catalog = await many(c, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor,
+      active AND (branch_ids = '{}' OR $1::uuid = ANY(branch_ids)) AS active FROM catalog_items
+    WHERE price_points IS NOT NULL OR price_cash_minor IS NOT NULL ORDER BY category, name_ar`, [branch?.id ?? null]);
   const recent = await many(c,
     `SELECT driver_id, max(occurred_at) AS last_reward_at FROM visits
      WHERE txn_id IS NOT NULL AND occurred_at > now() - make_interval(mins => $1) AND branch_id = $2 GROUP BY driver_id`, [settings.cooldownMinutes, branch?.id ?? null]);
@@ -103,7 +105,7 @@ const remap: Partial<Record<ErrorCode, string>> = {
 export async function processEvents(
   c: Db, ctx: { userId: string; deviceId: string; deviceRevokedAt?: Date | null; station?: 'gate' | 'food' | 'drinks'; actor: AuditActor }, events: SyncEvent[],
 ): Promise<{ results: EventResult[]; realtime: RealtimeEvent[] }> {
-  const { settings } = await getRest(c);
+  const { settings } = await restFor(c, ctx.userId);
   const dev = await one(c, `SELECT last_sync_at, created_at FROM scanner_devices WHERE id = $1`, [ctx.deviceId]);
   const windowStart = new Date(dev.last_sync_at ?? dev.created_at);
   const now = new Date();

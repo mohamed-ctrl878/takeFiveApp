@@ -4,15 +4,17 @@ import { many, one, type Db } from '../db.js';
 import { balances, post } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
-import { getRest } from './settings.js';
+import { getRest, restFor } from './settings.js';
 import { branchOf } from './branches.js';
 
-export async function loadCatalog(c: Db, itemIds?: string[]): Promise<Map<string, CatalogItemPrice>> {
+/** Prices of items. With `at`: an item not sold in that branch counts as unavailable. */
+export async function loadCatalog(c: Db, itemIds?: string[], at?: string | null): Promise<Map<string, CatalogItemPrice>> {
   const rows = itemIds
-    ? await many(c, `SELECT * FROM catalog_items WHERE id = ANY($1::uuid[])`, [itemIds.filter((x) => /^[0-9a-f-]{36}$/i.test(x))])
-    : await many(c, `SELECT * FROM catalog_items`);
+    ? await many(c, `SELECT *, branch_ids::text[] AS branch_ids FROM catalog_items WHERE id = ANY($1::uuid[])`, [itemIds.filter((x) => /^[0-9a-f-]{36}$/i.test(x))])
+    : await many(c, `SELECT *, branch_ids::text[] AS branch_ids FROM catalog_items`);
+  const soldHere = (r: { branch_ids: string[] }) => !at || !r.branch_ids.length || r.branch_ids.includes(at);
   return new Map(rows.map((r) => [r.id, {
-    id: r.id, nameAr: r.name_ar, pricePoints: r.price_points, priceCashMinor: r.price_cash_minor, active: r.active,
+    id: r.id, nameAr: r.name_ar, pricePoints: r.price_points, priceCashMinor: r.price_cash_minor, active: r.active && soldHere(r),
   }]));
 }
 
@@ -60,9 +62,10 @@ export async function createOnlineOrder(c: Db, a: {
   if (ex) return { order: await orderView(c, ex.id), realtime: [], replayed: true };
   await assertPointsSpending(c, a.payAsset);
   const { settings } = await getRest(c);
-  const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId)), a.payAsset);
+  const here = await branchOf(c, a.scannerId);
+  const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId), here), a.payAsset);
   // Only what can be used in the cashier's branch.
-  const bal = await balances(c, a.driverId, await branchOf(c, a.scannerId));
+  const bal = await balances(c, a.driverId, here);
   const available = a.payAsset === 'POINTS' ? bal.points : bal.cash_minor;
   if (available < priced.total) throw new DomainError('INSUFFICIENT_FUNDS', 'Balance too low', { available, total: priced.total });
   const expiresAt = new Date(Date.now() + settings.orderConfirmTimeoutSec * 1000);
@@ -154,8 +157,9 @@ export async function postOfflinePurchase(c: Db, a: {
   const ex = await one(c, `SELECT id FROM orders WHERE client_event_id = $1`, [a.clientEventId]);
   if (ex) return { order: await orderView(c, ex.id), replayed: true, realtime: [] as RealtimeEvent[] };
   if (!a.skipChecks) await assertPointsSpending(c, a.payAsset);
-  const { settings } = await getRest(c);
-  const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId)), a.payAsset);
+  const { settings } = await restFor(c, a.scannerId);
+  // Sold offline from the tablet's own list; a sale the administration accepts later is not checked again.
+  const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId), a.skipChecks ? null : await branchOf(c, a.scannerId)), a.payAsset);
   if (!a.skipChecks) {
     if (a.payAsset === 'EGP' && !settings.offline.cashPurchasesEnabled) {
       throw new DomainError('CAP_EXCEEDED', 'Offline cash purchases are disabled');
@@ -221,9 +225,9 @@ export async function sellByQr(c: Db, a: {
     return { receipt: await orderReceipt(c, ex.id, a.scannerId), realtime: [] as RealtimeEvent[], replayed: true };
   }
   await assertPointsSpending(c, 'POINTS');
-  const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId)), 'POINTS');
-  if (priced.total !== a.expectedTotal) throw new DomainError('PRICE_CHANGED', 'Prices changed', { total: priced.total });
   const at = await branchOf(c, a.scannerId);
+  const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId), at), 'POINTS');
+  if (priced.total !== a.expectedTotal) throw new DomainError('PRICE_CHANGED', 'Prices changed', { total: priced.total });
   const { points } = await balances(c, a.driverId, at);
   if (points < priced.total) throw new DomainError('INSUFFICIENT_FUNDS', 'Balance too low', { points, total: priced.total });
   const now = new Date();

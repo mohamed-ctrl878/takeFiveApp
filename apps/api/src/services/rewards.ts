@@ -6,7 +6,7 @@ import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
 import { allowanceFor, foodText, grantFood, type FoodGrant } from './food.js';
 import { tripRate } from './reward-table.js';
-import { getRest } from './settings.js';
+import { getRest, restFor } from './settings.js';
 import { gateExtraLeft, requestGrant } from './grant-requests.js';
 import { assertReason } from './reasons.js';
 import { branchOf } from './branches.js';
@@ -73,7 +73,7 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
   const dup = await existingVisit(c, input.clientEventId);
   if (dup) return dup;
 
-  const { settings, timezone } = await getRest(c);
+  const { settings, timezone } = await restFor(c, input.scannerId); // the cashier's branch may set its own wait and limits
   const prof = await one(c,
     `SELECT member_type, vehicle_class_id FROM driver_profiles WHERE user_id = $1`, [input.driverId]);
   if (!prof) throw new DomainError('DRIVER_NOT_ACTIVE', 'Driver has no verified profile');
