@@ -25,9 +25,9 @@ const shift = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`
 const PRESETS: [string, string][] = [['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'آخر ٧ أيام'], ['month', 'هذا الشهر'], ['last_month', 'الشهر الماضي'], ['all', 'الكل'], ['custom', 'فترة محددة']];
 
 /** The period as API bounds: local date, or date and time ("2026-12-15T18:00"). */
-export function periodOf(p: P): { from?: string; to?: string } {
+export function periodOf(p: P, def = 'week'): { from?: string; to?: string } {
   const today = cairoDay(new Date());
-  switch (p.get('period', 'week')) {
+  switch (p.get('period', def)) {
     case 'today': return { from: today, to: today };
     case 'yesterday': return { from: shift(today, -1), to: shift(today, -1) };
     case 'week': return { from: shift(today, -6), to: today };
@@ -47,12 +47,12 @@ export function periodOf(p: P): { from?: string; to?: string } {
 
 export const query = (o: Record<string, string | undefined>) => new URLSearchParams(Object.entries(o).filter((e): e is [string, string] => !!e[1])).toString();
 
-export function PeriodBar({ p }: { p: P }) {
-  const period = p.get('period', 'week');
+export function PeriodBar({ p, def = 'week' }: { p: P; def?: string }) {
+  const period = p.get('period', def);
   return (
     <div className="card stack" style={{ gap: '.7rem' }}>
       <div className="seg" style={{ flexWrap: 'wrap' }}>
-        {PRESETS.map(([k, label]) => <button key={k} className={period === k ? 'on' : ''} onClick={() => p.set({ period: k === 'week' ? undefined : k })}>{label}</button>)}
+        {PRESETS.map(([k, label]) => <button key={k} className={period === k ? 'on' : ''} onClick={() => p.set({ period: k === def ? undefined : k })}>{label}</button>)}
       </div>
       {period === 'custom' && (
         <div className="toolbar" style={{ margin: 0 }}>

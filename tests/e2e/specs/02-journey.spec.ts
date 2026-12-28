@@ -169,6 +169,22 @@ test('kitchen cashier scans the driver and hands out the meal', async ({ browser
   await expect.poll(() => kitchen.evaluate(() => (window as any).__prints)).toBeGreaterThan(0);
 });
 
+test('admin sees what left the kitchen today: the item, who got it and who gave it', async () => {
+  await admin.goto(URLS.admin + '/consumption');
+  await expect(admin.getByTestId('consumption-items')).toContainText(s.food.itemName);
+  const line = admin.getByTestId('consumption-lines').locator('tr', { hasText: s.food.itemName }).first();
+  await expect(line).toContainText(s.driver.name);
+  await expect(line).toContainText('من الوجبة');
+  await expect(admin.getByTestId('consumption-cashiers')).toContainText(s.kitchen.name);
+  // The other counter's filter hides it; «الكل» brings it back.
+  const filters = admin.getByTestId('consumption-filters');
+  const food = await admin.getByTestId('consumption-items').locator('tr', { hasText: s.food.itemName }).first().innerText();
+  await filters.getByRole('button', { name: food.includes('الطعام') ? 'المشروبات' : 'الطعام', exact: true }).click();
+  await expect(admin.getByTestId('consumption-lines').locator('tr', { hasText: s.food.itemName })).toHaveCount(0);
+  await filters.getByRole('button', { name: 'الكل', exact: true }).click();
+  await expect(admin.getByTestId('consumption-items')).toContainText(s.food.itemName);
+});
+
 test('driver\'s meal is used up, live', async () => {
   await expect.poll(async () => (await driver.locator('.card', { hasText: 'وجبتك' }).allInnerTexts()).join(' ').includes(s.food.kindName), { timeout: 15_000 }).toBe(false);
 });
@@ -716,7 +732,7 @@ test('owner gives a food bonus valid for 3 days; it shows in the driver\'s meal 
 });
 
 const ADMIN_PAGES = ['', 'bonuses', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
-  'activity', 'analytics', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
+  'activity', 'analytics', 'consumption', 'consumption?station=drinks', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
   'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits', 'identify-requests', 'notify', 'shift-analysis', 'shift-analysis?mode=period',
   'shift-analysis?station=gate'];
 

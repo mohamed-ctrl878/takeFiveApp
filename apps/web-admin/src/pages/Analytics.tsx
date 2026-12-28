@@ -8,8 +8,8 @@ import { Kpi, PeriodBar, periodOf, query, useParams } from './Activity';
  * Driver flow: arrivals over time, split into «with passengers» and «alone», for all drivers, one, or a group.
  * Two series, colors validated for color-blind readers; every number is also in the tables below the charts.
  */
-const WITH = '#257de0'; // series 1: arrived with passengers
-const ALONE = '#f47230'; // series 2: arrived alone (empty)
+export const WITH = '#257de0'; // series 1: arrived with passengers
+export const ALONE = '#f47230'; // series 2: arrived alone (empty)
 const GRID = '#e4e7f1';
 const TEXT2 = '#646b8a';
 
@@ -30,11 +30,11 @@ const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) 
 const fmtPct = (n: number) => `${n.toLocaleString(AR, { maximumFractionDigits: 1 })}٪`;
 const WEEKDAYS = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
 const WEEKDAYS_SHORT = ['سبت', 'أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة'];
-const hourText = (h: number) => `${((h + 11) % 12 + 1).toLocaleString(AR)} ${h < 12 ? 'ص' : 'م'}`;
+export const hourText = (h: number) => `${((h + 11) % 12 + 1).toLocaleString(AR)} ${h < 12 ? 'ص' : 'م'}`;
 const BUCKET_AR = { hour: 'كل ساعة', day: 'كل يوم', week: 'كل أسبوع', month: 'كل شهر' } as const;
 
 /** Label of a time column, in the rest's local time ("2026-12-16T14:00"). */
-function bucketLabel(t: string, b: Flow['bucket'], long = false) {
+export function bucketLabel(t: string, b: Flow['bucket'], long = false) {
   const [d, time] = t.split('T');
   const [y, m, day] = d!.split('-').map(Number);
   const date = new Date(Date.UTC(y!, m! - 1, day!));
@@ -46,7 +46,7 @@ function bucketLabel(t: string, b: Flow['bucket'], long = false) {
 }
 
 /** About four clean steps (1, 2, 5 × 10ⁿ, whole numbers) from zero to just above the largest column. */
-function countScale(v: number) {
+export function countScale(v: number) {
   if (v <= 0) return { max: 1, ticks: [0, 1] };
   const raw = v / 4, p = 10 ** Math.floor(Math.log10(raw));
   const step = Math.max(1, [1, 2, 5, 10].find((x) => x * p >= raw)! * p);
@@ -54,7 +54,7 @@ function countScale(v: number) {
   return { max, ticks: Array.from({ length: max / step + 1 }, (_, i) => i * step) };
 }
 
-function useWidth<T extends HTMLElement>() {
+export function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null);
   const [w, setW] = useState(600);
   useEffect(() => {

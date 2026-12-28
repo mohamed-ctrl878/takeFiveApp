@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
-  Activity as ActivityIcon, BarChart3, ClipboardCheck, Banknote, BellRing, UtensilsCrossed, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
+  Activity as ActivityIcon, BarChart3, ChefHat, ClipboardCheck, Banknote, BellRing, UtensilsCrossed, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
   ShieldAlert, Smartphone, Users, UserCog, ClipboardList, SlidersHorizontal, PhoneOff, Gift,
 } from 'lucide-react';
 import { askConfirm, fmtNum, ic, InstallBanner, LiveDot, Logo, NotifyPanel, PageHead, useNotifySound, Notice, UiHost, useInterval, useLive, useLoad } from '@tf/web-common';
@@ -14,6 +14,7 @@ import { Audit } from './pages/Audit';
 import { Bonuses } from './pages/Bonuses';
 import { Activity } from './pages/Activity';
 import { Analytics } from './pages/Analytics';
+import { Consumption } from './pages/Consumption';
 import { Catalog, Settings, Staff } from './pages/Config';
 import { Cards } from './pages/Cards';
 import { Vehicles } from './pages/Vehicles';
@@ -69,6 +70,7 @@ function Shell() {
         {link('/activity', 'الزيارات والمبيعات', ActivityIcon)}
         {link('/shift-analysis', 'تحليل الورديات', ClipboardCheck)}
         {link('/analytics', 'تحليل حركة السائقين', BarChart3)}
+        {link('/consumption', 'استهلاك المطبخ والكافيه', ChefHat)}
         {link('/audit', 'سجل التدقيق', ScrollText)}
         <div className="group">الإعداد</div>
         {link('/catalog', 'الأصناف والأسعار', Package)}
@@ -105,6 +107,7 @@ function Shell() {
           <Route path="/alerts" element={<Alerts />} />
           <Route path="/activity" element={<Activity />} />
           <Route path="/analytics" element={<Analytics />} />
+          <Route path="/consumption" element={<Consumption />} />
           <Route path="/catalog" element={<Catalog />} />
           <Route path="/vehicle-classes" element={<Vehicles />} />
           <Route path="/limits" element={<Limits />} />
