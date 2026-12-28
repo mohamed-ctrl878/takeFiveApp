@@ -135,7 +135,7 @@ export function GrantRequests() {
           <thead><tr><th>موظف الإكرامية</th><th>إلى</th><th className="num">المقدار</th><th>السبب</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
           <tbody>{list.data.map((g: any) => (
             <tr key={g.id}>
-              <td><b>{g.requested_by_name}</b>{g.device_name && <div className="muted small">{g.device_name}</div>}</td>
+              <td><b>{g.requested_by_name}</b>{g.device_name && <div className="muted small">{g.device_name}</div>}<BranchOf name={g.branch_name} /></td>
               <td><Link to={`/drivers/${g.driver_id}`}>{g.driver_name}</Link></td><td className="num"><b style={g.direction === 'deduct' ? { color: 'var(--danger)' } : undefined}>{g.direction === 'deduct' ? '−' : ''}{fmtAsset(g.amount, g.asset)}</b></td><td>{g.direction === 'deduct' && <span className="chip red" style={{ marginInlineEnd: 6 }}>خصم</span>}{g.source === 'reward_extra' && <span className="chip" style={{ marginInlineEnd: 6 }}>زيادة فوق الحد عند الوصول</span>}{g.reason}</td>
               <td><Badge status={g.status} />{g.auto_approved ? <div className="muted small">مباشرة ضمن الحد</div> : g.decided_by_name && <div className="muted small">{g.decided_by_name}{g.reject_reason ? `: ${g.reject_reason}` : ''}</div>}</td><td>{fmtDateTime(g.created_at)}</td>
               <td>{g.status === 'pending' && <div className="row" style={{ flexWrap: 'nowrap' }}>
@@ -175,7 +175,7 @@ export function FoodRequests() {
           <thead><tr><th>الكاشير</th><th>إلى</th><th>المطلوب</th><th>الباقي من وجبته</th><th>السبب</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
           <tbody>{list.data.map((g: any) => (
             <tr key={g.id}>
-              <td><b>{g.cashier_name}</b></td>
+              <td><b>{g.cashier_name}</b><BranchOf name={g.branch_name} /></td>
               <td><Link to={`/drivers/${g.driver_id}`}>{g.driver_name}</Link></td>
               <td><b>{g.lines_text}</b></td>
               <td className="small">{g.balance_text || 'لا شيء'}</td>
@@ -225,7 +225,7 @@ export function IdentifyRequests() {
           <thead><tr><th>الكاشير</th><th>السائق</th><th>الطريقة</th><th>السبب</th><th>الحالة</th><th>التاريخ</th><th /></tr></thead>
           <tbody>{list.data.map((g: any) => (
             <tr key={g.id}>
-              <td><b>{g.cashier_name}</b></td>
+              <td><b>{g.cashier_name}</b><BranchOf name={g.branch_name} /></td>
               <td><Link to={`/drivers/${g.driver_id}`}>{g.driver_name}</Link><div className="muted small ltr">{g.driver_phone}</div></td>
               <td>{g.method === 'pin' ? 'بالرقم السري' : 'بموافقة الإدارة'}</td>
               <td>{g.reason ?? '—'}</td>
@@ -269,7 +269,7 @@ export function Flagged() {
             <span className="badge s-flagged">{reasonText(f.reason_code)}</span>
           </div>
           <p className="muted small">
-            السائق: {f.driver_name ?? 'غير معروف'} · الموظف: {f.scanner_name} · الجهاز: {f.device_name} · وقت العملية: {fmtDateTime(f.occurred_at)}
+            السائق: {f.driver_name ?? 'غير معروف'} · الموظف: {f.scanner_name}{f.branch_name ? ` (${f.branch_name})` : ''} · الجهاز: {f.device_name} · وقت العملية: {fmtDateTime(f.occurred_at)}
             {f.reason_detail ? <><br />التفاصيل: <span className="ltr">{f.reason_detail}</span></> : null}
           </p>
           {f.status === 'open' ? (
@@ -342,4 +342,15 @@ function fmtDetail(k: string, v: unknown): string {
 }
 function AlertDetails({ d }: { d: Record<string, any> }) {
   return <>{Object.entries(d ?? {}).filter(([k]) => !k.endsWith('_id') && k !== 'by').map(([k, v]) => <div key={k}><span className="muted">{DETAIL_AR[k] ?? k}:</span> <b>{k === 'amount' && d.asset === 'EGP' ? fmtMoney(v) : fmtDetail(k, v)}</b></div>)}</>;
+}
+
+/** The branch a request came from, shown once there is more than one branch. */
+let manyBranches: Promise<boolean> | null = null;
+function BranchOf({ name }: { name?: string | null }) {
+  // One request for the whole page (and a minute after), not one per row.
+  const many = useLoad(() => (manyBranches ??= api.get<unknown[]>('/v1/admin/branches').then((b) => {
+    setTimeout(() => { manyBranches = null; }, 60_000);
+    return b.length > 1;
+  })));
+  return many.data && name ? <div className="muted small">{name}</div> : null;
 }

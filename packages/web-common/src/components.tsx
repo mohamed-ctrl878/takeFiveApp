@@ -62,6 +62,8 @@ interface DialogReq {
   inputLabel?: string;
   inputType?: string;
   minLength?: number;
+  /** The text the box starts with (editing a saved value). */
+  initial?: string;
   resolve: (v: any) => void;
 }
 interface Toast { id: number; kind: 'ok' | 'error' | 'info'; text: string }
@@ -81,9 +83,9 @@ export function askConfirm(title: string, opts: { body?: ReactNode; confirmText?
 }
 
 /** In-app text input; resolves the value or null when cancelled. */
-export function askText(title: string, opts: { label?: string; type?: string; minLength?: number; confirmText?: string; body?: ReactNode } = {}): Promise<string | null> {
+export function askText(title: string, opts: { label?: string; type?: string; minLength?: number; confirmText?: string; body?: ReactNode; value?: string } = {}): Promise<string | null> {
   return new Promise((resolve) => {
-    dialog = { kind: 'prompt', title, body: opts.body, inputLabel: opts.label, inputType: opts.type ?? 'text', minLength: opts.minLength ?? 1, confirmText: opts.confirmText ?? 'حفظ', resolve };
+    dialog = { kind: 'prompt', title, body: opts.body, inputLabel: opts.label, inputType: opts.type ?? 'text', minLength: opts.minLength ?? 1, confirmText: opts.confirmText ?? 'حفظ', initial: opts.value, resolve };
     emit();
   });
 }
@@ -133,7 +135,7 @@ export function UiHost() {
 }
 
 function DialogView({ d }: { d: DialogReq }) {
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(d.initial ?? '');
   const close = (v: unknown) => { dialog = null; emit(); d.resolve(v); };
   const cancel = () => close(d.kind === 'confirm' ? false : null);
   useEffect(() => {

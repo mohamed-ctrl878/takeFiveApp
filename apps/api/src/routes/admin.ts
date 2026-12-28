@@ -29,6 +29,7 @@ import { cashFilter, cashMovements, cashSummary, decideReport, listReports, repo
 import { analysisFilter, listShifts, shiftAnalysis, shiftsFilter } from '../services/shift-analysis.js';
 import { timezone } from '../services/reports.js';
 import { consumption, consumptionFilter } from '../services/consumption.js';
+import { allBranches, assertInScope, branchFor, listBranch, listBranches, scopeOf } from '../services/branches.js';
 
 /** Cashier stations. 'kitchen' is the old single kitchen counter: older screens may still send it, it means food. */
 const STATION = z.enum(['gate', 'food', 'drinks', 'kitchen']).transform((s) => (s === 'kitchen' ? 'food' : s));
@@ -167,7 +168,7 @@ const vcSchema = z.object({
 adminRouter.get('/vehicle-classes', h(async (_req, res) => {
   res.json(await many(pool, `SELECT id, code, name_ar, name_en, reward_points, extra_points_max, active, member_type FROM vehicle_classes ORDER BY member_type = 'driver' DESC, code`));
 }));
-adminRouter.post('/vehicle-classes', h(async (req, res) => {
+adminRouter.post('/vehicle-classes', allBranches, h(async (req, res) => {
   const b = vcSchema.parse(req.body);
   const row = await tx(async (c) => {
     const r = await one(c,
@@ -180,7 +181,7 @@ adminRouter.post('/vehicle-classes', h(async (req, res) => {
   });
   res.status(201).json(row);
 }));
-adminRouter.patch('/vehicle-classes/:id', h(async (req, res) => {
+adminRouter.patch('/vehicle-classes/:id', allBranches, h(async (req, res) => {
   const b = vcSchema.partial().parse(req.body);
   const id = uuidParam(req);
   const row = await tx(async (c) => {
@@ -209,7 +210,7 @@ const natSchema = z.object({ name_ar: z.string().trim().min(2).max(60), active: 
 adminRouter.get('/nationalities', h(async (_req, res) => {
   res.json(await many(pool, `SELECT id, name_ar, active FROM nationalities ORDER BY name_ar`));
 }));
-adminRouter.post('/nationalities', h(async (req, res) => {
+adminRouter.post('/nationalities', allBranches, h(async (req, res) => {
   const b = natSchema.parse(req.body);
   res.status(201).json(await tx(async (c) => {
     const r = await one(c, `INSERT INTO nationalities (name_ar, active) VALUES ($1,$2) RETURNING id, name_ar, active`, [b.name_ar, b.active]);
@@ -217,7 +218,7 @@ adminRouter.post('/nationalities', h(async (req, res) => {
     return r;
   }));
 }));
-adminRouter.patch('/nationalities/:id', h(async (req, res) => {
+adminRouter.patch('/nationalities/:id', allBranches, h(async (req, res) => {
   const b = natSchema.partial().parse(req.body);
   const id = uuidParam(req);
   res.json(await tx(async (c) => {
@@ -238,7 +239,7 @@ adminRouter.get('/vehicle-rates', h(async (_req, res) => {
      FROM vehicle_nationality_rates r JOIN vehicle_classes vc ON vc.id = r.vehicle_class_id JOIN nationalities n ON n.id = r.nationality_id
      ORDER BY vc.name_ar, n.name_ar`));
 }));
-adminRouter.post('/vehicle-rates', h(async (req, res) => {
+adminRouter.post('/vehicle-rates', allBranches, h(async (req, res) => {
   const b = z.object({ vehicle_class_id: z.string().uuid(), nationality_id: z.string().uuid(), cash_minor: cashMinor, active: z.boolean().default(true) }).parse(req.body);
   res.status(201).json(await tx(async (c) => {
     const vc = await one(c, `SELECT 1 FROM vehicle_classes WHERE id = $1 AND member_type = 'driver'`, [b.vehicle_class_id]);
@@ -253,7 +254,7 @@ adminRouter.post('/vehicle-rates', h(async (req, res) => {
   }));
 }));
 /** The pair itself is fixed; only its amount and whether it is offered can change. */
-adminRouter.patch('/vehicle-rates/:id', h(async (req, res) => {
+adminRouter.patch('/vehicle-rates/:id', allBranches, h(async (req, res) => {
   const b = z.object({
     cash_minor: cashMinor.optional(), active: z.boolean().optional(),
     /** Extra cash a gate cashier may add on this trip without approval. */
@@ -289,11 +290,11 @@ adminRouter.get('/catalog-items', h(async (_req, res) => {
 }));
 // Standard recipe of an item: what one unit takes from the counter's materials (grams by weight, pieces by number).
 adminRouter.get('/catalog-items/:id/recipe', h(async (req, res) => { res.json(await withClient((c) => getRecipe(c, uuidParam(req)))); }));
-adminRouter.put('/catalog-items/:id/recipe', h(async (req, res) => {
+adminRouter.put('/catalog-items/:id/recipe', allBranches, h(async (req, res) => {
   const b = recipeInput.parse(req.body);
   res.json(await tx((c) => setRecipe(c, uuidParam(req), b, actorOf(req))));
 }));
-adminRouter.post('/catalog-items', h(async (req, res) => {
+adminRouter.post('/catalog-items', allBranches, h(async (req, res) => {
   const b = itemSchema.parse(req.body);
   if (b.price_points == null && b.price_cash_minor == null && !b.food_kind_id) throw new DomainError('VALIDATION_FAILED', 'A price is required, unless the item is a meal option');
   const row = await tx(async (c) => {
@@ -306,7 +307,7 @@ adminRouter.post('/catalog-items', h(async (req, res) => {
   });
   res.status(201).json(row);
 }));
-adminRouter.patch('/catalog-items/:id', h(async (req, res) => {
+adminRouter.patch('/catalog-items/:id', allBranches, h(async (req, res) => {
   const b = itemSchema.partial().parse(req.body);
   const id = uuidParam(req);
   const row = await tx(async (c) => {
@@ -340,7 +341,7 @@ const foodKindSchema = z.object({
   station: z.enum(['food', 'drinks']).default('food'),
   active: z.boolean().default(true),
 });
-adminRouter.post('/food/kinds', h(async (req, res) => {
+adminRouter.post('/food/kinds', allBranches, h(async (req, res) => {
   const b = foodKindSchema.parse(req.body);
   const row = await tx(async (c) => {
     if (await one(c, `SELECT 1 FROM food_kinds WHERE code = $1`, [b.code])) throw new DomainError('DUPLICATE', 'Code already used', { field: 'code' });
@@ -351,7 +352,7 @@ adminRouter.post('/food/kinds', h(async (req, res) => {
   });
   res.status(201).json(row);
 }));
-adminRouter.patch('/food/kinds/:id', h(async (req, res) => {
+adminRouter.patch('/food/kinds/:id', allBranches, h(async (req, res) => {
   const b = foodKindSchema.partial().parse(req.body);
   const id = uuidParam(req);
   const row = await tx(async (c) => {
@@ -368,7 +369,7 @@ adminRouter.patch('/food/kinds/:id', h(async (req, res) => {
   res.json(row);
 }));
 /** The whole meal of one vehicle or companion type; qty 0 removes a kind. */
-adminRouter.put('/vehicle-classes/:id/food', h(async (req, res) => {
+adminRouter.put('/vehicle-classes/:id/food', allBranches, h(async (req, res) => {
   const b = z.object({ items: z.array(z.object({ food_kind_id: z.string().uuid(), qty: z.number().int().min(0).max(20) })).max(30) }).parse(req.body);
   const id = uuidParam(req);
   const rows = await tx(async (c) => {
@@ -388,10 +389,10 @@ adminRouter.put('/vehicle-classes/:id/food', h(async (req, res) => {
   res.json(rows);
 }));
 adminRouter.get('/food-requests', h(async (req, res) => {
-  const q = z.object({ status: z.enum(['pending', 'approved', 'rejected', 'expired']).optional() }).parse(req.query);
+  const q = z.object({ status: z.enum(['pending', 'approved', 'rejected', 'expired']).optional(), branch_id: z.string().uuid().optional() }).parse(req.query);
   // An old pending request is shown as ended even before the worker marks it.
   res.json(await many(pool,
-    `SELECT r.id, r.driver_id, r.scanner_id, r.reason, r.created_at, r.decided_at, r.reject_reason, r.order_id,
+    `SELECT r.id, r.driver_id, r.scanner_id, r.reason, r.created_at, r.branch_id, (SELECT name_ar FROM branches WHERE id = r.branch_id) AS branch_name, r.decided_at, r.reject_reason, r.order_id,
        CASE WHEN r.status = 'pending' AND r.expires_at <= now() THEN 'expired' ELSE r.status END AS status,
        d.name AS driver_name, s.name AS cashier_name, x.name AS decided_by_name,
        (SELECT string_agg(COALESCE(i.name_ar, '—') || ' × ' || (l->>'qty'), '، ') FROM jsonb_array_elements(r.lines) l
@@ -402,27 +403,28 @@ adminRouter.get('/food-requests', h(async (req, res) => {
          JOIN food_kinds k ON k.id = t.kind_id) AS balance_text
      FROM food_extra_requests r JOIN users d ON d.id = r.driver_id JOIN users s ON s.id = r.scanner_id LEFT JOIN users x ON x.id = r.decided_by
      WHERE ($1::text IS NULL OR (CASE WHEN r.status = 'pending' AND r.expires_at <= now() THEN 'expired' ELSE r.status END) = $1)
-     ORDER BY r.created_at DESC LIMIT 200`, [q.status ?? null]));
+       AND ($2::uuid IS NULL OR r.branch_id = $2)
+     ORDER BY r.created_at DESC LIMIT 200`, [q.status ?? null, listBranch(req, q.branch_id)]));
 }));
 for (const action of ['approve', 'reject'] as const) {
   adminRouter.post(`/food-requests/:id/${action}`, h(async (req, res) => {
     const b = z.object({ reason: z.string().trim().max(300).optional() }).parse(req.body ?? {});
     if (action === 'reject' && !(b.reason && b.reason.length >= 2)) throw new DomainError('VALIDATION_FAILED', 'A reason is required', { field: 'reason' });
-    res.json(await tx((c) => decideExtra(c, { id: uuidParam(req), approve: action === 'approve', reason: b.reason, actor: actorOf(req) })));
+    res.json(await tx(async (c) => { await assertInScope(c, req, 'food_extra_requests', uuidParam(req)); return decideExtra(c, { id: uuidParam(req), approve: action === 'approve', reason: b.reason, actor: actorOf(req) }); }));
   }));
 }
 // ───────── Drivers without phone or card: identification requests (forgotten PIN), and clearing a PIN ─────────
 adminRouter.get('/identify-requests', h(async (req, res) => {
-  const q = z.object({ status: z.enum(['pending', 'active', 'ended', 'rejected', 'expired']).optional(), method: z.enum(['pin', 'approval']).optional() }).parse(req.query);
+  const q = z.object({ status: z.enum(['pending', 'active', 'ended', 'rejected', 'expired']).optional(), method: z.enum(['pin', 'approval']).optional(), branch_id: z.string().uuid().optional() }).parse(req.query);
   res.json(await many(pool,
-    `${IDENTIFY_SELECT} WHERE ($1::text IS NULL OR ${IDENTIFY_STATUS} = $1) AND ($2::text IS NULL OR m.method = $2) ORDER BY m.created_at DESC LIMIT 200`,
-    [q.status ?? null, q.method ?? null]));
+    `${IDENTIFY_SELECT} WHERE ($1::text IS NULL OR ${IDENTIFY_STATUS} = $1) AND ($2::text IS NULL OR m.method = $2) AND ($3::uuid IS NULL OR m.branch_id = $3) ORDER BY m.created_at DESC LIMIT 200`,
+    [q.status ?? null, q.method ?? null, listBranch(req, q.branch_id)]));
 }));
 for (const action of ['approve', 'reject'] as const) {
   adminRouter.post(`/identify-requests/:id/${action}`, h(async (req, res) => {
     const b = z.object({ reason: z.string().trim().max(300).optional() }).parse(req.body ?? {});
     if (action === 'reject' && !(b.reason && b.reason.length >= 2)) throw new DomainError('VALIDATION_FAILED', 'A reason is required', { field: 'reason' });
-    res.json(await tx((c) => decideIdentify(c, { id: uuidParam(req), approve: action === 'approve', reason: b.reason, actor: actorOf(req) })));
+    res.json(await tx(async (c) => { await assertInScope(c, req, 'manual_identifications', uuidParam(req)); return decideIdentify(c, { id: uuidParam(req), approve: action === 'approve', reason: b.reason, actor: actorOf(req) }); }));
   }));
 }
 /** A driver without a smartphone types their PIN at the administration, in person. */
@@ -439,7 +441,7 @@ adminRouter.get('/drivers/:id/food', h(async (req, res) => {
   const c = await pool.connect();
   try { res.json({ wallet: await foodWallet(c, uuidParam(req)), history: await foodHistory(c, uuidParam(req), 30) }); } finally { c.release(); }
 }));
-adminRouter.post('/drivers/:id/food-adjust', h(async (req, res) => {
+adminRouter.post('/drivers/:id/food-adjust', allBranches, h(async (req, res) => {
   const b = z.object({ food_kind_id: z.string().uuid(), qty: z.number().int().min(-20).max(20).refine((x) => x !== 0), reason: z.string().trim().min(3).max(300) }).parse(req.body);
   const id = uuidParam(req);
   await tx(async (c) => {
@@ -463,7 +465,7 @@ adminRouter.get('/stock-materials', h(async (_req, res) => {
   res.json(await many(pool,
     `SELECT m.*, k.name_ar AS food_kind FROM stock_materials m LEFT JOIN food_kinds k ON k.id = m.food_kind_id ORDER BY m.station, m.sort, m.name_ar`));
 }));
-adminRouter.post('/stock-materials', h(async (req, res) => {
+adminRouter.post('/stock-materials', allBranches, h(async (req, res) => {
   const b = materialSchema.parse(req.body);
   const row = await tx(async (c) => {
     if (await one(c, `SELECT 1 FROM stock_materials WHERE station = $1 AND name_ar = $2`, [b.station, b.name_ar])) throw new DomainError('DUPLICATE', 'Name already used at this counter', { field: 'name_ar' });
@@ -476,7 +478,7 @@ adminRouter.post('/stock-materials', h(async (req, res) => {
   res.status(201).json(row);
 }));
 /** The counter and the measure stay: past reports were written in them. Make a new material instead. */
-adminRouter.patch('/stock-materials/:id', h(async (req, res) => {
+adminRouter.patch('/stock-materials/:id', allBranches, h(async (req, res) => {
   const b = materialSchema.omit({ station: true, measure: true }).partial().parse(req.body);
   const id = uuidParam(req);
   const row = await tx(async (c) => {
@@ -497,6 +499,7 @@ adminRouter.patch('/stock-materials/:id', h(async (req, res) => {
 }));
 adminRouter.get('/staff-reports', h(async (req, res) => {
   const f = reportFilter.parse(req.query);
+  f.branch_id = listBranch(req, f.branch_id) ?? undefined;
   const c = await pool.connect();
   try { res.json(await listReports(c, f, await timezone())); } finally { c.release(); }
 }));
@@ -527,17 +530,71 @@ for (const action of ['approve', 'reject'] as const) {
   adminRouter.post(`/staff-reports/:id/${action}`, h(async (req, res) => {
     const b = z.object({ note: z.string().trim().max(300).optional() }).parse(req.body ?? {});
     if (action === 'reject' && !(b.note && b.note.length >= 2)) throw new DomainError('VALIDATION_FAILED', 'A reason is required', { field: 'note' });
-    res.json(await tx((c) => decideReport(c, { id: uuidParam(req), approve: action === 'approve', note: b.note, actor: actorOf(req) })));
+    res.json(await tx(async (c) => { await assertInScope(c, req, 'staff_reports', uuidParam(req)); return decideReport(c, { id: uuidParam(req), approve: action === 'approve', note: b.note, actor: actorOf(req) }); }));
   }));
 }
 
 // ───────── Staff and scanner devices (FR-4) ─────────
-adminRouter.get('/staff', h(async (_req, res) => {
+/** Who is signed in, with their branch (null = all branches). Read again when the owner ties or unties them. */
+adminRouter.get('/me', h(async (req, res) => {
+  res.json(await one(pool,
+    `SELECT u.id, u.name, u.role, u.branch_id, b.name_ar AS branch_name FROM users u LEFT JOIN branches b ON b.id = u.branch_id WHERE u.id = $1`, [auth(req).userId]));
+}));
+
+// ───────── Branches: the owner adds and names them; everyone in the administration reads them ─────────
+adminRouter.get('/branches', h(async (_req, res) => { res.json(await withClient((c) => listBranches(c))); }));
+const branchBody = z.object({
+  name_ar: z.string().trim().min(2).max(80),
+  address: z.string().trim().max(200).nullish(),
+  phone: z.string().trim().max(30).nullish(),
+  sort: z.number().int().min(0).max(1000).optional(),
+  active: z.boolean().optional(),
+});
+adminRouter.post('/branches', ownerOnly, h(async (req, res) => {
+  const b = branchBody.parse(req.body);
+  const row = await tx(async (c) => {
+    if (await one(c, `SELECT 1 FROM branches WHERE name_ar = $1`, [b.name_ar])) throw new DomainError('DUPLICATE', 'A branch with this name exists', { field: 'name_ar' });
+    const r = await one(c, `INSERT INTO branches (name_ar, address, phone, sort) VALUES ($1,$2,$3,$4) RETURNING *`, [b.name_ar, b.address ?? null, b.phone ?? null, b.sort ?? 0]);
+    await audit(c, actorOf(req), 'branch.create', 'branch', r.id, { name_ar: b.name_ar });
+    return r;
+  });
+  res.status(201).json(row);
+}));
+adminRouter.patch('/branches/:id', ownerOnly, h(async (req, res) => {
+  const b = branchBody.partial().parse(req.body);
+  const id = uuidParam(req);
+  const row = await tx(async (c) => {
+    const cur = await one(c, `SELECT * FROM branches WHERE id = $1 FOR UPDATE`, [id]);
+    if (!cur) throw new DomainError('NOT_FOUND');
+    if (b.name_ar && b.name_ar !== cur.name_ar && await one(c, `SELECT 1 FROM branches WHERE name_ar = $1`, [b.name_ar])) {
+      throw new DomainError('DUPLICATE', 'A branch with this name exists', { field: 'name_ar' });
+    }
+    if (b.active === false && cur.active && !(await one(c, `SELECT 1 FROM branches WHERE active AND id <> $1`, [id]))) {
+      throw new DomainError('INVALID_STATE', 'At least one branch stays open');
+    }
+    const r = await one(c,
+      `UPDATE branches SET name_ar = COALESCE($2, name_ar), address = CASE WHEN $6 THEN $3 ELSE address END, phone = CASE WHEN $7 THEN $4 ELSE phone END,
+         sort = COALESCE($5, sort), active = COALESCE($8, active) WHERE id = $1 RETURNING *`,
+      [id, b.name_ar ?? null, b.address ?? null, b.phone ?? null, b.sort ?? null, b.address !== undefined, b.phone !== undefined, b.active ?? null]);
+    // A stopped branch: its cashiers' sessions end (every request also checks the branch).
+    if (b.active === false && cur.active) {
+      await c.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE revoked_at IS NULL AND user_id IN (SELECT id FROM users WHERE branch_id = $1)`, [id]);
+    }
+    await audit(c, actorOf(req), 'branch.update', 'branch', id, b);
+    return r;
+  });
+  res.json(row);
+}));
+
+adminRouter.get('/staff', h(async (req, res) => {
+  // A branch manager sees the people of their own branch (and themselves).
   res.json(await many(pool,
-    `SELECT u.id, u.name, u.phone, u.email, u.role, u.station, u.status, u.totp_enabled, u.created_at,
+    `SELECT u.id, u.name, u.phone, u.email, u.role, u.station, u.status, u.totp_enabled, u.created_at, u.branch_id, br.name_ar AS branch_name,
        COALESCE(json_agg(json_build_object('id', d.id, 'name', d.name)) FILTER (WHERE d.id IS NOT NULL), '[]') AS devices
-     FROM users u LEFT JOIN staff_device_bindings b ON b.user_id = u.id LEFT JOIN scanner_devices d ON d.id = b.device_id
-     WHERE u.role IN ('owner','admin','scanner') GROUP BY u.id ORDER BY u.role, u.name`));
+     FROM users u LEFT JOIN branches br ON br.id = u.branch_id
+       LEFT JOIN staff_device_bindings b ON b.user_id = u.id LEFT JOIN scanner_devices d ON d.id = b.device_id
+     WHERE u.role IN ('owner','admin','scanner') AND ($1::uuid IS NULL OR u.branch_id = $1 OR u.id = $2)
+     GROUP BY u.id, br.name_ar ORDER BY u.role, u.name`, [scopeOf(req), auth(req).userId]));
 }));
 adminRouter.post('/staff', h(async (req, res) => {
   const b = z.object({
@@ -547,16 +604,19 @@ adminRouter.post('/staff', h(async (req, res) => {
     phone: z.string().optional(),
     email: z.string().email().optional(),
     password: z.string().min(8).max(200),
+    /** Cashiers: their branch (a branch manager's own by default). Admins: a branch for a branch manager, none for all. */
+    branch_id: z.string().uuid().nullish(),
   }).parse(req.body);
   if (b.role === 'admin' && auth(req).role !== 'owner') throw new DomainError('FORBIDDEN', 'Only the owner can create admins');
   if (!b.phone && !b.email) throw new DomainError('VALIDATION_FAILED', 'Phone or email required');
   const row = await tx(async (c) => {
+    const branch = b.role === 'scanner' ? await branchFor(c, req, b.branch_id) : b.branch_id ? await branchFor(c, req, b.branch_id) : null;
     const r = await one(c,
-      `INSERT INTO users (role, name, phone, email, password_hash, station) VALUES ($1,$2,$3,$4,$5,$6)
-       RETURNING id, role, station, name, phone, email, status`,
-      [b.role, b.name, b.phone ? normalizePhone(b.phone) : null, b.email?.toLowerCase() ?? null, await hashPassword(b.password), b.role === 'scanner' ? b.station : 'gate']);
+      `INSERT INTO users (role, name, phone, email, password_hash, station, branch_id) VALUES ($1,$2,$3,$4,$5,$6,$7)
+       RETURNING id, role, station, name, phone, email, status, branch_id`,
+      [b.role, b.name, b.phone ? normalizePhone(b.phone) : null, b.email?.toLowerCase() ?? null, await hashPassword(b.password), b.role === 'scanner' ? b.station : 'gate', branch]);
     await c.query(`INSERT INTO user_status_events (user_id, status, by_user_id) VALUES ($1,'active',$2)`, [r.id, auth(req).userId]);
-    await audit(c, actorOf(req), 'staff.create', 'user', r.id, { role: b.role, name: b.name, ...(b.role === 'scanner' ? { station: b.station } : {}) });
+    await audit(c, actorOf(req), 'staff.create', 'user', r.id, { role: b.role, name: b.name, branch_id: branch, ...(b.role === 'scanner' ? { station: b.station } : {}) });
     return r;
   });
   res.status(201).json(row);
@@ -567,18 +627,29 @@ adminRouter.patch('/staff/:id', h(async (req, res) => {
     password: z.string().min(8).max(200).optional(),
     name: z.string().trim().min(2).optional(),
     station: STATION.optional(),
+    /** Moves a cashier (or ties / unties an admin, owner only). null unties an admin. */
+    branch_id: z.string().uuid().nullish(),
   }).parse(req.body);
   const id = uuidParam(req);
   const row = await tx(async (c) => {
-    const u = await one(c, `SELECT id, role FROM users WHERE id = $1 AND role IN ('owner','admin','scanner') FOR UPDATE`, [id]);
+    const u = await one(c, `SELECT id, role, branch_id FROM users WHERE id = $1 AND role IN ('owner','admin','scanner') FOR UPDATE`, [id]);
     if (!u) throw new DomainError('NOT_FOUND');
     if (u.role === 'owner' || (u.role === 'admin' && auth(req).role !== 'owner')) throw new DomainError('FORBIDDEN');
+    if (scopeOf(req) && u.branch_id !== scopeOf(req)) throw new DomainError('OTHER_BRANCH', 'Not your branch');
     if (b.station && u.role !== 'scanner') throw new DomainError('VALIDATION_FAILED', 'Only cashiers have a station');
+    if (b.branch_id === null && u.role === 'scanner') throw new DomainError('VALIDATION_FAILED', 'A cashier works in a branch', { field: 'branch_id' });
+    if (b.branch_id !== undefined && (b.branch_id ?? null) !== u.branch_id) {
+      const to = b.branch_id ? await branchFor(c, req, b.branch_id) : null;
+      await c.query(`UPDATE users SET branch_id = $2 WHERE id = $1`, [id, to]);
+      // The tablets of the old branch stop taking this cashier (each tablet stands in one branch).
+      await c.query(`DELETE FROM staff_device_bindings b USING scanner_devices d WHERE b.device_id = d.id AND b.user_id = $1 AND d.branch_id IS DISTINCT FROM $2`, [id, to]);
+      await c.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [id]);
+    }
     const r = await one(c,
       `UPDATE users SET station = COALESCE($5, station), status = COALESCE($2, status), name = COALESCE($3, name), password_hash = COALESCE($4, password_hash),
          failed_logins = CASE WHEN $4 IS NULL THEN failed_logins ELSE 0 END,
          locked_until = CASE WHEN $4 IS NULL THEN locked_until ELSE NULL END
-       WHERE id = $1 RETURNING id, name, role, station, status`,
+       WHERE id = $1 RETURNING id, name, role, station, status, branch_id`,
       [id, b.status ?? null, b.name ?? null, b.password ? await hashPassword(b.password) : null, b.station ?? null]);
     if (b.status) {
       await c.query(`INSERT INTO user_status_events (user_id, status, by_user_id) VALUES ($1,$2,$3)`, [id, b.status, auth(req).userId]);
@@ -589,36 +660,42 @@ adminRouter.patch('/staff/:id', h(async (req, res) => {
     if (b.status === 'suspended' || b.password) {
       await c.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [id]);
     }
-    await audit(c, actorOf(req), 'staff.update', 'user', id, { status: b.status, name: b.name, station: b.station, password_reset: !!b.password });
+    await audit(c, actorOf(req), 'staff.update', 'user', id, { status: b.status, name: b.name, station: b.station, branch_id: b.branch_id, password_reset: !!b.password });
     return r;
   });
   res.json(row);
 }));
 
-adminRouter.get('/scanner-devices', h(async (_req, res) => {
+adminRouter.get('/scanner-devices', h(async (req, res) => {
   res.json(await many(pool,
-    `SELECT d.id, d.name, d.status, d.last_seen_at, d.last_sync_at, d.offline_valid_until, d.revoked_at, d.created_at,
+    `SELECT d.id, d.name, d.status, d.last_seen_at, d.last_sync_at, d.offline_valid_until, d.revoked_at, d.created_at, d.branch_id, br.name_ar AS branch_name,
        COALESCE(json_agg(json_build_object('id', u.id, 'name', u.name)) FILTER (WHERE u.id IS NOT NULL), '[]') AS staff
-     FROM scanner_devices d LEFT JOIN staff_device_bindings b ON b.device_id = d.id LEFT JOIN users u ON u.id = b.user_id
-     GROUP BY d.id ORDER BY d.created_at DESC`));
+     FROM scanner_devices d JOIN branches br ON br.id = d.branch_id
+       LEFT JOIN staff_device_bindings b ON b.device_id = d.id LEFT JOIN users u ON u.id = b.user_id
+     WHERE ($1::uuid IS NULL OR d.branch_id = $1)
+     GROUP BY d.id, br.name_ar ORDER BY d.created_at DESC`, [scopeOf(req)]));
 }));
 
 async function bindStaff(c: Db, deviceId: string, staffIds: string[]) {
   for (const s of staffIds) {
-    const ok = await one(c, `SELECT 1 FROM users WHERE id = $1 AND role = 'scanner'`, [s]);
+    const ok = await one(c, `SELECT u.branch_id = d.branch_id AS same FROM users u, scanner_devices d WHERE u.id = $1 AND u.role = 'scanner' AND d.id = $2`, [s, deviceId]);
     if (!ok) throw new DomainError('VALIDATION_FAILED', 'Only scanner staff can be bound', { staff_id: s });
+    if (!ok.same) throw new DomainError('OTHER_BRANCH', 'This cashier works in another branch', { staff_id: s });
     await c.query(`INSERT INTO staff_device_bindings (user_id, device_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [s, deviceId]);
   }
 }
 
 /** Returns the device secret once; it is entered on the scanner device at setup. */
 adminRouter.post('/scanner-devices', h(async (req, res) => {
-  const b = z.object({ name: z.string().trim().min(1).max(60), staff_ids: z.array(z.string().uuid()).default([]) }).parse(req.body);
+  const b = z.object({ name: z.string().trim().min(1).max(60), staff_ids: z.array(z.string().uuid()).default([]), branch_id: z.string().uuid().optional() }).parse(req.body);
   const secret = randomToken(24);
   const row = await tx(async (c) => {
+    // The tablet's branch: the one chosen, else the branch of its first cashier, else the admin's own (or the main one).
+    const first = b.staff_ids[0] ? await one(c, `SELECT branch_id FROM users WHERE id = $1`, [b.staff_ids[0]]) : null;
+    const branch = await branchFor(c, req, b.branch_id ?? (scopeOf(req) ? null : first?.branch_id) ?? null);
     const d = await one(c,
-      `INSERT INTO scanner_devices (name, secret_hash, created_by) VALUES ($1,$2,$3) RETURNING id, name, status, created_at`,
-      [b.name, sha256(secret), auth(req).userId]);
+      `INSERT INTO scanner_devices (name, secret_hash, created_by, branch_id) VALUES ($1,$2,$3,$4) RETURNING id, name, status, created_at, branch_id`,
+      [b.name, sha256(secret), auth(req).userId, branch]);
     await bindStaff(c, d.id, b.staff_ids);
     await audit(c, actorOf(req), 'scanner_device.create', 'scanner_device', d.id, { name: b.name, staff_ids: b.staff_ids });
     return d;
@@ -629,8 +706,7 @@ adminRouter.put('/scanner-devices/:id/staff', h(async (req, res) => {
   const b = z.object({ staff_ids: z.array(z.string().uuid()) }).parse(req.body);
   const id = uuidParam(req);
   await tx(async (c) => {
-    const d = await one(c, `SELECT 1 FROM scanner_devices WHERE id = $1`, [id]);
-    if (!d) throw new DomainError('NOT_FOUND');
+    await assertInScope(c, req, 'scanner_devices', id);
     await c.query(`DELETE FROM staff_device_bindings WHERE device_id = $1`, [id]);
     await bindStaff(c, id, b.staff_ids);
     await audit(c, actorOf(req), 'scanner_device.bind', 'scanner_device', id, { staff_ids: b.staff_ids });
@@ -640,6 +716,7 @@ adminRouter.put('/scanner-devices/:id/staff', h(async (req, res) => {
 adminRouter.post('/scanner-devices/:id/revoke', h(async (req, res) => {
   const id = uuidParam(req);
   await tx(async (c) => {
+    await assertInScope(c, req, 'scanner_devices', id);
     const r = await c.query(`UPDATE scanner_devices SET status = 'revoked', revoked_at = now() WHERE id = $1 AND status = 'active'`, [id]);
     if (!r.rowCount) throw new DomainError('NOT_FOUND', 'Device not found or already revoked');
     await audit(c, actorOf(req), 'scanner_device.revoke', 'scanner_device', id);
@@ -652,13 +729,13 @@ adminRouter.use('/withdrawals', withdrawalRoutes);
 
 // ───────── Additions asked for by cashiers ─────────
 adminRouter.get('/grant-requests', h(async (req, res) => {
-  const q = z.object({ status: z.enum(['pending', 'approved', 'rejected']).optional() }).parse(req.query);
-  res.json(await withClient((c) => listGrantRequests(c, { status: q.status, limit: 200 })));
+  const q = z.object({ status: z.enum(['pending', 'approved', 'rejected']).optional(), branch_id: z.string().uuid().optional() }).parse(req.query);
+  res.json(await withClient((c) => listGrantRequests(c, { status: q.status, branchId: listBranch(req, q.branch_id), limit: 200 })));
 }));
 for (const action of ['approve', 'reject'] as const) {
   adminRouter.post(`/grant-requests/:id/${action}`, h(async (req, res) => {
     const b = z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {});
-    const r = await tx((c) => decideGrant(c, { id: uuidParam(req), approve: action === 'approve', reason: b.reason, actor: actorOf(req) }));
+    const r = await tx(async (c) => { await assertInScope(c, req, 'grant_requests', uuidParam(req)); return decideGrant(c, { id: uuidParam(req), approve: action === 'approve', reason: b.reason, actor: actorOf(req) }); });
     emitRealtime(r.realtime);
     res.json(r.request);
   }));
@@ -666,22 +743,23 @@ for (const action of ['approve', 'reject'] as const) {
 
 // ───────── Flagged events (doc 06 §7) ─────────
 adminRouter.get('/flagged-events', h(async (req, res) => {
-  const q = z.object({ status: z.enum(['open', 'approved', 'rejected', 'written_off']).default('open') }).parse(req.query);
+  const q = z.object({ status: z.enum(['open', 'approved', 'rejected', 'written_off']).default('open'), branch_id: z.string().uuid().optional() }).parse(req.query);
   res.json(await many(pool,
     `SELECT f.id, f.client_event_id, f.type, f.reason_code, f.reason_detail, f.occurred_at, f.status, f.resolution_note,
        f.resolved_at, f.created_at, f.payload->'payload' AS payload, s.name AS scanner_name, d.name AS device_name,
-       dr.name AS driver_name, f.driver_id, vc.name_ar AS vehicle, n.name_ar AS nationality
+       dr.name AS driver_name, f.driver_id, f.branch_id, (SELECT name_ar FROM branches WHERE id = f.branch_id) AS branch_name, vc.name_ar AS vehicle, n.name_ar AS nationality
      FROM flagged_events f LEFT JOIN users s ON s.id = f.scanner_id LEFT JOIN scanner_devices d ON d.id = f.device_id
      LEFT JOIN users dr ON dr.id = f.driver_id
      LEFT JOIN vehicle_classes vc ON vc.id::text = f.payload->'payload'->>'vehicle_class_id' AND vc.member_type = 'driver'
-     LEFT JOIN nationalities n ON n.id::text = f.payload->'payload'->>'nationality_id' WHERE f.status = $1 ORDER BY f.created_at DESC LIMIT 200`, [q.status]));
+     LEFT JOIN nationalities n ON n.id::text = f.payload->'payload'->>'nationality_id'
+     WHERE f.status = $1 AND ($2::uuid IS NULL OR f.branch_id = $2) ORDER BY f.created_at DESC LIMIT 200`, [q.status, listBranch(req, q.branch_id)]));
 }));
 adminRouter.post('/flagged-events/:id/resolve', h(async (req, res) => {
   const b = z.object({
     action: z.enum(['approve', 'reject', 'write_off']),
     note: z.string().trim().max(500).optional(),
   }).parse(req.body);
-  const r = await tx((c) => resolveFlagged(c, { id: uuidParam(req), action: b.action, note: b.note, actor: actorOf(req) }));
+  const r = await tx(async (c) => { await assertInScope(c, req, 'flagged_events', uuidParam(req)); return resolveFlagged(c, { id: uuidParam(req), action: b.action, note: b.note, actor: actorOf(req) }); });
   emitRealtime(r.realtime);
   const { realtime: _r, ...body } = r;
   res.json(body);
@@ -723,14 +801,14 @@ adminRouter.get('/reports/summary', h(async (req, res) => {
               (SELECT count(*) FROM driver_devices d JOIN driver_profiles p ON p.user_id = d.user_id
                 WHERE d.status = 'pending' AND p.verification_status = 'approved')::int AS devices,
               (SELECT count(*) FROM withdrawals WHERE status IN ('pending','approved'))::int AS withdrawals,
-              (SELECT count(*) FROM grant_requests WHERE status = 'pending')::int AS grant_requests,
-              (SELECT count(*) FROM food_extra_requests WHERE status = 'pending' AND expires_at > now())::int AS food_requests,
-              (SELECT count(*) FROM manual_identifications WHERE status = 'pending' AND created_at > now() - interval '120 minutes')::int AS identify_requests,
+              (SELECT count(*) FROM grant_requests WHERE status = 'pending' AND ($1::uuid IS NULL OR branch_id = $1))::int AS grant_requests,
+              (SELECT count(*) FROM food_extra_requests WHERE status = 'pending' AND expires_at > now() AND ($1::uuid IS NULL OR branch_id = $1))::int AS food_requests,
+              (SELECT count(*) FROM manual_identifications WHERE status = 'pending' AND created_at > now() - interval '120 minutes' AND ($1::uuid IS NULL OR branch_id = $1))::int AS identify_requests,
               -- What a cashier left waits for the next cashier first, not for the administration.
-              (SELECT count(*) FROM staff_reports r WHERE r.status = 'pending'
+              (SELECT count(*) FROM staff_reports r WHERE r.status = 'pending' AND ($1::uuid IS NULL OR r.branch_id = $1)
                 AND NOT (r.kind = 'stock_count' AND NOT EXISTS (SELECT 1 FROM staff_reports g WHERE g.handover_id = r.id)))::int AS staff_reports,
-              (SELECT count(*) FROM flagged_events WHERE status = 'open')::int AS flagged,
-              (SELECT count(*) FROM anomaly_alerts WHERE status = 'open')::int AS alerts`);
+              (SELECT count(*) FROM flagged_events WHERE status = 'open' AND ($1::uuid IS NULL OR branch_id = $1))::int AS flagged,
+              (SELECT count(*) FROM anomaly_alerts WHERE status = 'open')::int AS alerts`, [scopeOf(req)]);
     const liabilities = await one(c,
       `SELECT COALESCE(SUM(balance) FILTER (WHERE code='POINTS'),0)::bigint AS points_outstanding,
               COALESCE(SUM(balance) FILTER (WHERE code='EGP'),0)::bigint AS cash_outstanding_minor
@@ -744,11 +822,11 @@ adminRouter.get('/reports/summary', h(async (req, res) => {
   res.json(out);
 }));
 
-adminRouter.get('/visits', h(async (req, res) => { res.json(await listVisits(visitFilter.parse(req.query))); }));
-adminRouter.get('/orders', h(async (req, res) => { res.json(await listOrders(orderFilter.parse(req.query))); }));
+adminRouter.get('/visits', h(async (req, res) => { const f = visitFilter.parse(req.query); res.json(await listVisits({ ...f, branch_id: listBranch(req, f.branch_id) ?? undefined })); }));
+adminRouter.get('/orders', h(async (req, res) => { const f = orderFilter.parse(req.query); res.json(await listOrders({ ...f, branch_id: listBranch(req, f.branch_id) ?? undefined })); }));
 /** Counts for the visits and sales page: same filters as the lists, without their row limit. */
-adminRouter.get('/reports/visits', h(async (req, res) => { res.json(await visitSummary(visitFilter.parse(req.query))); }));
-adminRouter.get('/reports/sales', h(async (req, res) => { res.json(await salesSummary(orderFilter.parse(req.query))); }));
+adminRouter.get('/reports/visits', h(async (req, res) => { const f = visitFilter.parse(req.query); res.json(await visitSummary({ ...f, branch_id: listBranch(req, f.branch_id) ?? undefined })); }));
+adminRouter.get('/reports/sales', h(async (req, res) => { const f = orderFilter.parse(req.query); res.json(await salesSummary({ ...f, branch_id: listBranch(req, f.branch_id) ?? undefined })); }));
 adminRouter.get('/reports/flow', h(async (req, res) => { res.json(await driverFlow(flowFilter.parse(req.query))); }));
 /** What left the kitchen and the cafe: finished items, who got them, who gave them, when. */
 adminRouter.get('/reports/consumption', h(async (req, res) => { res.json(await consumption(consumptionFilter.parse(req.query))); }));
@@ -760,7 +838,7 @@ adminRouter.get('/reports/driver-rank', h(async (req, res) => { res.json(await d
  * The audit row holds the giver (actor), the recipient (entity), the asset and the amount. Cash grants also raise an
  * alert, because admins can approve withdrawals too.
  */
-adminRouter.post('/drivers/:id/grants', h(async (req, res) => {
+adminRouter.post('/drivers/:id/grants', allBranches, h(async (req, res) => {
   const id = uuidParam(req);
   const b = z.object({
     asset: z.enum(['POINTS', 'EGP']),
@@ -798,7 +876,7 @@ adminRouter.post('/drivers/:id/grants', h(async (req, res) => {
 }));
 
 // ───────── Manual adjustment (owner only, T8) ─────────
-adminRouter.post('/adjustments', ownerOnly, h(async (req, res) => {
+adminRouter.post('/adjustments', allBranches, ownerOnly, h(async (req, res) => {
   const b = z.object({
     driver_id: z.string().uuid(),
     asset: z.enum(['POINTS', 'EGP']),
@@ -838,7 +916,7 @@ const reasonLabel = z.string().trim().min(2).max(120);
 adminRouter.get('/reasons', h(async (_req, res) => {
   res.json(await many(pool, `SELECT id, context, label_ar, sort, active FROM reason_options ORDER BY context, sort, label_ar`));
 }));
-adminRouter.post('/reasons', h(async (req, res) => {
+adminRouter.post('/reasons', allBranches, h(async (req, res) => {
   const b = z.object({ context: z.enum(REASON_CONTEXTS), label_ar: reasonLabel, sort: z.number().int().min(0).max(1000).optional() }).parse(req.body);
   res.status(201).json(await tx(async (c) => {
     const sort = b.sort ?? (await one(c, `SELECT COALESCE(max(sort), 0) + 1 AS n FROM reason_options WHERE context = $1`, [b.context])).n;
@@ -848,7 +926,7 @@ adminRouter.post('/reasons', h(async (req, res) => {
   }));
 }));
 /** Rename, reorder or stop a reason. Old requests keep their own text. */
-adminRouter.patch('/reasons/:id', h(async (req, res) => {
+adminRouter.patch('/reasons/:id', allBranches, h(async (req, res) => {
   const b = z.object({ label_ar: reasonLabel.optional(), sort: z.number().int().min(0).max(1000).optional(), active: z.boolean().optional() }).strict().parse(req.body);
   const id = uuidParam(req);
   res.json(await tx(async (c) => {
@@ -931,7 +1009,7 @@ const settingsSchema = z.object({
 }).partial();
 
 adminRouter.get('/settings', h(async (_req, res) => { res.json(await withClient((c) => getRest(c))); }));
-adminRouter.patch('/settings', ownerOnly, h(async (req, res) => {
+adminRouter.patch('/settings', allBranches, ownerOnly, h(async (req, res) => {
   const b = z.object({ name: z.string().trim().min(1).max(100).optional(), settings: settingsSchema.optional() }).parse(req.body);
   const out = await tx(async (c) => {
     const before = await getRest(c);

@@ -19,6 +19,7 @@ export const visitFilter = z.object({
   kind: z.enum(['with_passengers', 'alone', 'none']).optional(),
   member_type: z.enum([...MEMBER_TYPES, 'companion']).optional(),
   source: z.enum(['online', 'offline', 'admin']).optional(),
+  branch_id: id,
   q: search,
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
@@ -34,6 +35,7 @@ export const orderFilter = z.object({
   food: z.enum(['extra', 'meal']).optional(),
   /** kitchen = food and drinks together (the old single counter). */
   station: z.enum(['gate', 'food', 'drinks', 'kitchen']).optional(),
+  branch_id: id,
   q: search,
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
@@ -81,6 +83,7 @@ function visitWhere(f: VisitFilter, tz: string) {
   w.period('v.occurred_at', tz, f);
   if (f.driver_id) w.add(`v.driver_id = ${w.p(f.driver_id)}`);
   if (f.scanner_id) w.add(`v.scanner_id = ${w.p(f.scanner_id)}`);
+  if (f.branch_id) w.add(`v.branch_id = ${w.p(f.branch_id)}`);
   if (f.vehicle_class_id) w.add(`v.vehicle_class_id = ${w.p(f.vehicle_class_id)}`);
   if (f.nationality_id) w.add(`v.nationality_id = ${w.p(f.nationality_id)}`);
   if (f.kind) w.add(KIND_SQL[f.kind]);
@@ -98,7 +101,7 @@ export async function listVisits(f: VisitFilter) {
   const w = visitWhere(f, await timezone());
   return many(pool,
     `SELECT v.id, v.occurred_at, v.outcome, v.has_passengers, v.points, v.cash_minor, v.source, v.evidence_key IS NOT NULL AS has_evidence, v.manual_id IS NOT NULL AS manual,
-       v.driver_id, d.name AS driver_name, dp.member_type, dp.plate, s.name AS scanner_name, sd.name AS device_name,
+       v.driver_id, d.name AS driver_name, dp.member_type, dp.plate, s.name AS scanner_name, sd.name AS device_name, v.branch_id, (SELECT name_ar FROM branches WHERE id = v.branch_id) AS branch_name,
        vc.name_ar AS vehicle, n.name_ar AS nationality
      ${VISIT_FROM} ${w.sql} ORDER BY v.occurred_at DESC LIMIT ${w.p(f.limit)}`, w.params);
 }
@@ -127,6 +130,7 @@ function orderWhere(f: OrderFilter, tz: string) {
   const w = new Where();
   w.period('o.occurred_at', tz, f);
   if (f.scanner_id) w.add(`o.scanner_id = ${w.p(f.scanner_id)}`);
+  if (f.branch_id) w.add(`o.branch_id = ${w.p(f.branch_id)}`);
   if (f.status) w.add(`o.status = ${w.p(f.status)}`);
   if (f.pay_asset) w.add(`o.pay_asset = ${w.p(f.pay_asset)}`);
   if (f.station === 'kitchen') w.add(`s.station IN ('food','drinks')`);
@@ -146,7 +150,7 @@ export async function listOrders(f: OrderFilter) {
   const w = orderWhere(f, await timezone());
   return many(pool,
     `SELECT o.id, o.created_at, o.occurred_at, o.status, o.pay_asset, o.total, o.source, o.receipt_no, o.driver_id, o.manual_id IS NOT NULL AS manual,
-       d.name AS driver_name, s.name AS scanner_name, s.station,
+       d.name AS driver_name, s.name AS scanner_name, s.station, o.branch_id, (SELECT name_ar FROM branches WHERE id = o.branch_id) AS branch_name,
        (SELECT string_agg(i.name_snapshot || ' × ' || i.qty, '، ' ORDER BY i.name_snapshot) FROM order_items i WHERE i.order_id = o.id) AS items,
        (SELECT COALESCE(sum(i.extra_qty), 0)::int FROM order_items i WHERE i.order_id = o.id) AS extra_units
      ${ORDER_FROM} ${w.sql} ORDER BY o.occurred_at DESC LIMIT ${w.p(f.limit)}`, w.params);

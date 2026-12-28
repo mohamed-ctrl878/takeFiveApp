@@ -9,6 +9,8 @@ export interface AuthContext {
   scope: Scope;
   /** Cashiers only: 'gate' scans arrivals and pays; 'food' and 'drinks' are the two kitchen counters. */
   station?: 'gate' | 'food' | 'drinks';
+  /** Cashiers: the branch they work in. Admins: their branch when tied to one (a branch manager); null = all branches. */
+  branchId?: string | null;
   deviceId?: string;
   /** true when the scanner device has been revoked (only sync uploads are allowed then) */
   deviceRevoked?: boolean;
@@ -40,11 +42,14 @@ export function requireAuth(roles: Role[], opts: Opts = {}): RequestHandler {
       const claims = await verifyAccessToken(header.slice(7));
       if ((opts.scope ?? 'full') !== claims.scope) throw new DomainError('FORBIDDEN', claims.scope === 'mfa_setup' ? 'MFA setup required' : 'Wrong token scope');
       if (!roles.includes(claims.role)) throw new DomainError('FORBIDDEN', 'Role not allowed');
-      const u = await one(pool, `SELECT id, role, status, name, station FROM users WHERE id = $1`, [claims.sub]);
+      const u = await one(pool,
+        `SELECT u.id, u.role, u.status, u.name, u.station, u.branch_id, b.active AS branch_active
+         FROM users u LEFT JOIN branches b ON b.id = u.branch_id WHERE u.id = $1`, [claims.sub]);
       if (!u || u.role !== claims.role) throw new DomainError('UNAUTHENTICATED');
       const okStatus = u.status === 'active' || (opts.allowPendingDriver && u.status === 'pending');
       if (!okStatus) throw new DomainError('FORBIDDEN', `Account is ${u.status}`);
-      const ctx: AuthContext = { userId: u.id, role: u.role, scope: claims.scope, name: u.name };
+      if (u.branch_id && u.branch_active === false) throw new DomainError('BRANCH_INACTIVE', 'This branch is stopped');
+      const ctx: AuthContext = { userId: u.id, role: u.role, scope: claims.scope, name: u.name, branchId: u.branch_id ?? null };
       if (claims.role === 'scanner') {
         ctx.station = u.station;
         if (!claims.did) throw new DomainError('UNAUTHENTICATED', 'Scanner session without device');

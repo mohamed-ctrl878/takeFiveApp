@@ -10,6 +10,7 @@ function Paper({ r, copy }: { r: R; copy?: boolean }) {
     <div className="receipt" dir="rtl">
       <img src="/logo.webp" alt="" />
       <div className="r-c r-b">{r.rest_name}</div>
+      {r.branch_name && <div className="r-c">{r.branch_name}</div>}
       <div className="r-c">{r.receipt_no ? <>إيصال رقم <b>{r.receipt_no}</b></> : <>بدون إنترنت · <b className="ltr">{r.offline_code}</b></>}</div>
       {copy && <div className="r-c r-b">*** نسخة ***</div>}
       <hr />

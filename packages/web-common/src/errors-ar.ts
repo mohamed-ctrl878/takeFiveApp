@@ -9,6 +9,8 @@ const AR: Record<string, string> = {
   VALIDATION_FAILED: 'البيانات المدخلة غير صحيحة',
   UNAUTHENTICATED: 'انتهت الجلسة، سجّل الدخول مرة أخرى',
   FORBIDDEN: 'غير مسموح بهذا الإجراء',
+  BRANCH_INACTIVE: 'هذا الفرع موقوف. راجع الإدارة',
+  OTHER_BRANCH: 'هذا يخص فرعاً آخر',
   NOT_FOUND: 'غير موجود',
   QR_MALFORMED: 'رمز QR غير صالح',
   QR_WRONG_ISSUER: 'هذا الرمز ليس من تطبيق هذه الاستراحة',

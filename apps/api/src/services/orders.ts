@@ -190,14 +190,15 @@ const itemsText = (lines: { name_snapshot: string; qty: number }[]) => lines.map
 /** What is printed. `scannerId` limits it to the cashier's own sales. */
 export async function orderReceipt(c: Db, orderId: string, scannerId: string) {
   const o = await one(c,
-    `SELECT o.id, o.receipt_no, o.status, o.pay_asset, o.total, o.source, o.occurred_at, o.driver_id, d.name AS driver_name, s.name AS cashier_name
+    `SELECT o.id, o.receipt_no, o.status, o.pay_asset, o.total, o.source, o.occurred_at, o.driver_id, d.name AS driver_name, s.name AS cashier_name,
+       (SELECT name_ar FROM branches WHERE id = o.branch_id) AS branch_name
      FROM orders o JOIN users d ON d.id = o.driver_id JOIN users s ON s.id = o.scanner_id WHERE o.id = $1 AND o.scanner_id = $2`, [orderId, scannerId]);
   if (!o) throw new DomainError('NOT_FOUND', 'Order not found');
   if (o.status !== 'paid') throw new DomainError('INVALID_STATE', 'Only paid orders have a receipt');
   const items = await many(c, `SELECT name_snapshot, qty, unit_price, line_total, extra_qty FROM order_items WHERE order_id = $1 ORDER BY name_snapshot`, [orderId]);
   const { name } = await getRest(c);
   return {
-    order_id: o.id as string, receipt_no: o.receipt_no as number, rest_name: name, at: o.occurred_at as string, cashier_name: o.cashier_name as string,
+    order_id: o.id as string, receipt_no: o.receipt_no as number, rest_name: name, branch_name: o.branch_name as string, at: o.occurred_at as string, cashier_name: o.cashier_name as string,
     driver_id: o.driver_id as string, driver_name: o.driver_name as string, pay_asset: o.pay_asset as Asset | 'FOOD', total: o.total as number,
     items: items as { name_snapshot: string; qty: number; unit_price: number; line_total: number; extra_qty: number }[],
   };
