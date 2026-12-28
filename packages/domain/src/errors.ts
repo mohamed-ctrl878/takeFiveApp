@@ -14,6 +14,8 @@ export type ErrorCode =
   | 'UNSUPPORTED_MEDIA'
   | 'UNAUTHENTICATED'
   | 'FORBIDDEN'
+  | 'BRANCH_INACTIVE'
+  | 'OTHER_BRANCH'
   | 'NOT_FOUND'
   | 'QR_MALFORMED'
   | 'QR_WRONG_ISSUER'

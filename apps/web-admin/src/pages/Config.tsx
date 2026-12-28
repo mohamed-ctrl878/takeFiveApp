@@ -4,7 +4,7 @@ import {
   Banknote, CheckCircle2, Eye, ChefHat, CircleUserRound, KeyRound, MonitorSmartphone, Package, Pencil, Plus, ShieldCheck, UserPlus, Users, UtensilsCrossed,
 } from 'lucide-react';
 import { ActionButton, askConfirm, askText, Badge, errorText, WITHDRAWAL_METHODS, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
-import { api, isOwner } from '../lib';
+import { api, isOwner, myBranch, type Branch } from '../lib';
 
 const pounds = (minor: number | null | undefined) => (minor == null ? '' : String(minor / 100));
 
@@ -194,12 +194,22 @@ export const ROLE_AR: Record<string, string> = { owner: 'المالك', admin: '
 export function Staff() {
   const staff = useLoad(() => api.get('/v1/admin/staff'));
   const devices = useLoad(() => api.get('/v1/admin/scanner-devices'));
-  useLive(api.live, ['staff'], () => Promise.all([staff.reload(), devices.reload()]));
-  const [s, setS] = useState({ name: '', role: 'scanner', station: 'gate', phone: '', email: '', password: '' });
-  const [d, setD] = useState({ name: '', staff_ids: [] as string[] });
+  const branchList = useLoad(() => api.get<Branch[]>('/v1/admin/branches'));
+  useLive(api.live, ['staff', 'branches'], () => Promise.all([staff.reload(), devices.reload(), branchList.reload()]));
+  // A branch manager works in their own branch only; the owner and untied admins pick one.
+  const mine = myBranch();
+  const open = (branchList.data ?? []).filter((b) => b.active);
+  const defaultBranch = mine ?? open.find((b) => b.main)?.id ?? open[0]?.id ?? '';
+  const pickBranch = !mine && (branchList.data?.length ?? 0) > 1;
+  const blankStaff = { name: '', role: 'scanner', station: 'gate', phone: '', email: '', password: '', branch_id: '' };
+  const [s, setS] = useState(blankStaff);
+  const [d, setD] = useState({ name: '', staff_ids: [] as string[], branch_id: '' });
   const [created, setCreated] = useState<{ id: string; device_secret: string; name: string } | null>(null);
   const [error, setError] = useState<unknown>();
-  const scanners = (staff.data ?? []).filter((u: any) => u.role === 'scanner');
+  const staffBranch = s.branch_id || (s.role === 'admin' ? '' : defaultBranch);
+  const deviceBranch = d.branch_id || defaultBranch;
+  const scanners = (staff.data ?? []).filter((u: any) => u.role === 'scanner' && u.status === 'active' && (!deviceBranch || u.branch_id === deviceBranch));
+  const branchName = (id?: string | null) => (branchList.data ?? []).find((b) => b.id === id)?.name_ar;
 
   return (
     <div className="stack">
@@ -211,14 +221,23 @@ export function Staff() {
           <Field label="الدور"><select value={s.role === 'admin' ? 'admin' : s.station} onChange={(e) => setS({ ...s, ...(e.target.value === 'admin' ? { role: 'admin', station: 'gate' } : { role: 'scanner', station: e.target.value }) })}>
             <option value="gate">موظف الإكرامية (مسح ومكافآت وسحوبات)</option><option value="food">كاشير الطعام (يصرف الساندويتش وما شابه)</option><option value="drinks">كاشير المشروبات (يصرف المياه والمشروبات)</option>{isOwner() && <option value="admin">مدير (لوحة الإدارة)</option>}
           </select></Field>
+          {pickBranch && (s.role === 'scanner' ? (
+            <Field label="الفرع"><select value={staffBranch} onChange={(e) => setS({ ...s, branch_id: e.target.value })}>
+              {open.map((b) => <option key={b.id} value={b.id}>{b.name_ar}</option>)}
+            </select></Field>
+          ) : (
+            <Field label="الفرع" hint="مدير لفرع واحد يرى فرعه فقط"><select value={s.branch_id} onChange={(e) => setS({ ...s, branch_id: e.target.value })}>
+              <option value="">كل الفروع</option>{open.map((b) => <option key={b.id} value={b.id}>مدير {b.name_ar}</option>)}
+            </select></Field>
+          ))}
           <Field label="الهاتف"><input type="tel" value={s.phone} onChange={(e) => setS({ ...s, phone: e.target.value })} /></Field>
           {s.role === 'admin' && <Field label="البريد الإلكتروني"><input type="email" value={s.email} onChange={(e) => setS({ ...s, email: e.target.value })} /></Field>}
           <Field label="كلمة المرور" hint="8 أحرف على الأقل"><input type="password" value={s.password} onChange={(e) => setS({ ...s, password: e.target.value })} /></Field>
           <ActionButton disabled={!s.name || s.password.length < 8 || (!s.phone && !s.email)} done="تمت إضافة الموظف" onClick={async () => {
             setError(undefined);
             try {
-              await api.post('/v1/admin/staff', { name: s.name, role: s.role, ...(s.role === 'scanner' ? { station: s.station } : {}), password: s.password, ...(s.phone ? { phone: s.phone } : {}), ...(s.email ? { email: s.email } : {}) });
-              setS({ name: '', role: 'scanner', station: 'gate', phone: '', email: '', password: '' }); await staff.reload();
+              await api.post('/v1/admin/staff', { name: s.name, role: s.role, ...(s.role === 'scanner' ? { station: s.station } : {}), password: s.password, ...(s.phone ? { phone: s.phone } : {}), ...(s.email ? { email: s.email } : {}), ...(staffBranch ? { branch_id: staffBranch } : {}) });
+              setS(blankStaff); await staff.reload();
             } catch (e) { setError(e); throw e; }
           }}><Plus {...ic} />إضافة الموظف</ActionButton>
         </div>
@@ -227,16 +246,19 @@ export function Staff() {
           {created ? <Pairing created={created} onDone={() => setCreated(null)} /> : (
             <>
               <Field label="اسم الجهاز"><input value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} placeholder="مثال: كاشير المطعم" /></Field>
+              {pickBranch && <Field label="فرع الجهاز" hint="يدخل عليه كاشيرات هذا الفرع فقط"><select value={deviceBranch} onChange={(e) => setD({ ...d, branch_id: e.target.value, staff_ids: [] })}>
+                {open.map((b) => <option key={b.id} value={b.id}>{b.name_ar}</option>)}
+              </select></Field>}
               <div className="field">
                 <span className="field-label">الموظفون المسموح لهم</span>
-                {!scanners.length ? <span className="muted small">أضف موظف كاشير أولاً</span> : scanners.map((u: any) => (
+                {!scanners.length ? <span className="muted small">{pickBranch ? 'لا يوجد كاشير في هذا الفرع بعد' : 'أضف موظف كاشير أولاً'}</span> : scanners.map((u: any) => (
                   <label key={u.id} className="check"><input type="checkbox" checked={d.staff_ids.includes(u.id)}
                     onChange={(e) => setD({ ...d, staff_ids: e.target.checked ? [...d.staff_ids, u.id] : d.staff_ids.filter((x) => x !== u.id) })} /> {u.name}</label>
                 ))}
               </div>
               <ActionButton disabled={!d.name} onClick={async () => {
                 setError(undefined);
-                try { const r = await api.post('/v1/admin/scanner-devices', d); setCreated(r); setD({ name: '', staff_ids: [] }); await devices.reload(); await staff.reload(); } catch (e) { setError(e); throw e; }
+                try { const r = await api.post('/v1/admin/scanner-devices', { name: d.name, staff_ids: d.staff_ids, ...(deviceBranch ? { branch_id: deviceBranch } : {}) }); setCreated(r); setD({ name: '', staff_ids: [], branch_id: '' }); await devices.reload(); await staff.reload(); } catch (e) { setError(e); throw e; }
               }}><Plus {...ic} />إنشاء الجهاز ورمز الربط</ActionButton>
             </>
           )}
@@ -247,11 +269,12 @@ export function Staff() {
         <div className="card-head"><h2><Users {...ic} />الموظفون</h2></div>
         {staff.loading && !staff.data ? <Spinner /> : (
           <div className="table-wrap"><table>
-            <thead><tr><th>الاسم</th><th>الدور</th><th>الدخول</th><th>الأجهزة</th><th>الحالة</th><th /></tr></thead>
+            <thead><tr><th>الاسم</th><th>الدور</th><th>الفرع</th><th>الدخول</th><th>الأجهزة</th><th>الحالة</th><th /></tr></thead>
             <tbody>{staff.data?.map((u: any) => (
               <tr key={u.id}>
                 <td><div className="row" style={{ flexWrap: 'nowrap' }}><CircleUserRound {...ic} color="var(--muted)" /><b>{u.name}</b></div></td>
                 <td><span className={`chip ${u.role === 'owner' ? 'red' : ''}`}>{u.role === 'scanner' ? STATION_AR[u.station] : ROLE_AR[u.role]}</span></td>
+                <td>{u.branch_name ?? (u.role === 'scanner' ? '—' : 'كل الفروع')}</td>
                 <td className="ltr">{u.email ?? u.phone}</td><td>{u.devices.map((x: any) => x.name).join('، ') || '—'}</td><td><Badge status={u.status} /></td>
                 <td>{u.role !== 'owner' && (u.role === 'scanner' || isOwner()) && <div className="row" style={{ flexWrap: 'nowrap' }}>
                   <ActionButton className={`btn small ${u.status === 'active' ? 'danger' : 'secondary'}`}
@@ -265,6 +288,14 @@ export function Staff() {
                     try { await api.patch(`/v1/admin/staff/${u.id}`, { station: to }); toast(`أصبح ${u.name} «${STATION_AR[to]}»`); } catch (err) { toast(errorText(err), 'error'); }
                     await staff.reload();
                   }}>{['gate', 'food', 'drinks'].map((s) => <option key={s} value={s}>{STATION_AR[s]}</option>)}</select>}
+                  {pickBranch && (u.role === 'scanner' || (u.role === 'admin' && isOwner())) && <select value={u.branch_id ?? ''} aria-label={`فرع ${u.name}`} onChange={async (e) => {
+                    const to = e.target.value || null;
+                    const where = to ? branchName(to) : 'كل الفروع';
+                    const body = u.role === 'scanner' ? 'تُفك أجهزة فرعه القديم عنه ويحتاج جهازاً في الفرع الجديد. ما سجله من قبل يبقى لفرعه القديم.' : to ? 'يرى ويقرر في هذا الفرع فقط.' : 'يرى كل الفروع.';
+                    if (!(await askConfirm(`نقل ${u.name} إلى «${where}»؟`, { body }))) return;
+                    try { await api.patch(`/v1/admin/staff/${u.id}`, { branch_id: to }); toast(`أصبح ${u.name} في «${where}»`); } catch (err) { toast(errorText(err), 'error'); }
+                    await staff.reload(); await devices.reload();
+                  }}>{u.role === 'admin' && <option value="">كل الفروع</option>}{open.map((b) => <option key={b.id} value={b.id}>{b.name_ar}</option>)}</select>}
                   <ActionButton className="btn small ghost" onClick={async () => {
                     const p = await askText(`كلمة مرور جديدة لـ ${u.name}`, { label: 'كلمة المرور الجديدة', type: 'password', minLength: 8, body: 'ستُلغى جلساته الحالية ويدخل بكلمة المرور الجديدة.' });
                     if (p) { await api.patch(`/v1/admin/staff/${u.id}`, { password: p }); toast('تم تغيير كلمة المرور'); }
@@ -279,10 +310,10 @@ export function Staff() {
         <div className="card-head"><h2><MonitorSmartphone {...ic} />أجهزة الكاشير</h2></div>
         {devices.loading && !devices.data ? <Spinner /> : !devices.data?.length ? <Empty icon={<MonitorSmartphone {...ic} />}>لا توجد أجهزة</Empty> : (
           <div className="table-wrap"><table>
-            <thead><tr><th>الجهاز</th><th>الموظفون</th><th>آخر ظهور</th><th>آخر مزامنة</th><th>الحالة</th><th /></tr></thead>
+            <thead><tr><th>الجهاز</th><th>الفرع</th><th>الموظفون</th><th>آخر ظهور</th><th>آخر مزامنة</th><th>الحالة</th><th /></tr></thead>
             <tbody>{devices.data.map((x: any) => (
               <tr key={x.id}>
-                <td><b>{x.name}</b></td><td>{x.staff.map((u: any) => u.name).join('، ') || '—'}</td>
+                <td><b>{x.name}</b></td><td>{x.branch_name}</td><td>{x.staff.map((u: any) => u.name).join('، ') || '—'}</td>
                 <td>{x.last_seen_at ? fmtDateTime(x.last_seen_at) : '—'}</td><td>{x.last_sync_at ? fmtDateTime(x.last_sync_at) : '—'}</td><td><Badge status={x.status} /></td>
                 <td>{x.status === 'active' && <ActionButton className="btn small danger" confirm={`إلغاء الجهاز «${x.name}»؟`} confirmBody="استخدم هذا عند فقد الجهاز أو سرقته. أي عمليات منه بعد الإلغاء سترفض."
                   done="تم إلغاء الجهاز" onClick={async () => { await api.post(`/v1/admin/scanner-devices/${x.id}/revoke`); await devices.reload(); }}>إلغاء الجهاز</ActionButton>}</td>

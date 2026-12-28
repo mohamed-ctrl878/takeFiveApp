@@ -36,6 +36,8 @@ export type EventResult =
 /** Delta bundle for the offline scanner (doc 06 §3). */
 export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
   const { name, timezone, settings } = await getRest(c);
+  // The tablet's branch: shown on the cashier's screen and receipts.
+  const branch = await one(c, `SELECT b.id, b.name_ar AS name FROM scanner_devices d JOIN branches b ON b.id = d.branch_id WHERE d.id = $1`, [deviceId]);
   const now = new Date();
   const offlineValidUntil = new Date(now.getTime() + settings.offline.maxOfflineHours * 3600_000);
   await c.query(`UPDATE scanner_devices SET last_sync_at = $2, offline_valid_until = $3 WHERE id = $1`, [deviceId, now, offlineValidUntil]);
@@ -67,7 +69,7 @@ export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
     server_time: now.toISOString(),
     cursor: now.toISOString(),
     full: since === null,
-    rest: { name, timezone },
+    rest: { name, timezone, branch: branch ?? null },
     settings,
     offline_valid_until: offlineValidUntil.toISOString(),
     rules_version: rv?.v ?? 0,

@@ -29,7 +29,7 @@ export async function bootstrap(full = false) {
     await db.recent.clear(); await db.recent.bulkPut(b.recent_rewards);
     const s: Snapshot = {
       settings: b.settings, rules_version: b.rules_version, offline_valid_until: b.offline_valid_until,
-      server_offset_ms: offsetMs, cursor: b.cursor, rest_name: b.rest.name, last_sync_at: b.server_time,
+      server_offset_ms: offsetMs, cursor: b.cursor, rest_name: b.rest.name, branch_name: b.rest.branch?.name ?? null, last_sync_at: b.server_time,
     };
     await setMeta('snapshot', s);
   });

@@ -740,8 +740,28 @@ test('owner gives a food bonus valid for 3 days; it shows in the driver\'s meal 
   await expectMeal(driver.locator('.card', { hasText: 'وجبتك' }), s.food.kindName);
 });
 
+test('owner adds a branch; the staff page shows each person\'s branch', async () => {
+  if (s.seed.role !== 'owner') return; // branches are the owner's
+  const NAME = `فرع E2E ${s.seed.run}`;
+  await admin.goto(URLS.admin + '/branches');
+  const form = admin.getByTestId('branch-form');
+  await form.getByLabel('اسم الفرع').fill(NAME);
+  await form.getByLabel('العنوان (اختياري)').fill('طريق تجريبي');
+  await form.getByRole('button', { name: 'إضافة الفرع' }).click();
+  const row = admin.getByTestId('branch-list').locator('tr', { hasText: NAME });
+  await expect(row).toContainText('يعمل');
+  await expect(admin.getByTestId('branch-list').locator('tr', { hasText: 'الفرع الرئيسي' })).toContainText('فيه كل ما سُجّل قبل الفروع');
+  await admin.goto(URLS.admin + '/staff');
+  await expect(admin.locator('tr', { hasText: s.kitchen.name }).first()).toContainText('الفرع الرئيسي');
+  // Stopping it asks first; it stays listed as stopped.
+  await admin.goto(URLS.admin + '/branches');
+  await row.getByRole('button', { name: 'إيقاف' }).click();
+  await confirmModal(admin, 'تأكيد');
+  await expect(row).toContainText('موقوف');
+});
+
 const ADMIN_PAGES = ['', 'bonuses', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
-  'activity', 'analytics', 'consumption', 'consumption?station=drinks', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
+  'branches', 'activity', 'analytics', 'consumption', 'consumption?station=drinks', 'audit', 'catalog', 'vehicle-classes', 'staff', 'settings', 'staff-reports', 'staff-reports?tab=cash',
   'staff-reports?tab=stock', 'staff-reports?tab=materials', 'limits', 'identify-requests', 'notify', 'shift-analysis', 'shift-analysis?mode=period',
   'shift-analysis?station=gate'];
 

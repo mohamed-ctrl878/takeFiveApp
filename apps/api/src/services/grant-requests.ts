@@ -11,14 +11,14 @@ type Direction = 'add' | 'deduct';
 const amountText = (asset: Asset, n: number) => (asset === 'POINTS' ? `${n} نقطة` : `${(n / 100).toFixed(2)} ج.م`);
 
 const SELECT = `SELECT g.id, g.driver_id, d.name AS driver_name, p.member_type, g.asset, g.amount, g.reason, g.status, g.reject_reason, g.created_at, g.decided_at,
-    g.source, g.visit_id, g.auto_approved, g.direction,
+    g.source, g.visit_id, g.auto_approved, g.direction, g.branch_id, (SELECT name_ar FROM branches WHERE id = g.branch_id) AS branch_name,
     s.name AS requested_by_name, sd.name AS device_name, a.name AS decided_by_name
   FROM grant_requests g JOIN users d ON d.id = g.driver_id JOIN users s ON s.id = g.requested_by
   LEFT JOIN driver_profiles p ON p.user_id = g.driver_id LEFT JOIN scanner_devices sd ON sd.id = g.device_id LEFT JOIN users a ON a.id = g.decided_by`;
 
-export const listGrantRequests = (c: Db, q: { status?: string; requestedBy?: string; limit: number }) => many(c,
-  `${SELECT} WHERE ($1::text IS NULL OR g.status = $1) AND ($2::uuid IS NULL OR g.requested_by = $2)
-   ORDER BY g.created_at DESC LIMIT $3`, [q.status ?? null, q.requestedBy ?? null, q.limit]);
+export const listGrantRequests = (c: Db, q: { status?: string; requestedBy?: string; branchId?: string | null; limit: number }) => many(c,
+  `${SELECT} WHERE ($1::text IS NULL OR g.status = $1) AND ($2::uuid IS NULL OR g.requested_by = $2) AND ($4::uuid IS NULL OR g.branch_id = $4)
+   ORDER BY g.created_at DESC LIMIT $3`, [q.status ?? null, q.requestedBy ?? null, q.limit, q.branchId ?? null]);
 
 async function assertReceivable(c: Db, driverId: string, asset: Asset, direction: Direction = 'add') {
   const d = await one(c, `SELECT member_type, verification_status FROM driver_profiles WHERE user_id = $1 FOR SHARE`, [driverId]);

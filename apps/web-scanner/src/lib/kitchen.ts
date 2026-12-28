@@ -5,7 +5,7 @@ import { api, staff } from './session';
 import { now } from './sync';
 
 export interface Receipt {
-  order_id?: string; receipt_no: number | null; rest_name: string; at: string; cashier_name: string; driver_name: string;
+  order_id?: string; receipt_no: number | null; rest_name: string; branch_name?: string | null; at: string; cashier_name: string; driver_name: string;
   pay_asset: 'POINTS' | 'EGP' | 'FOOD'; total: number;
   /** extra_qty: FOOD only, units given on top of the balance. */
   items: { name_snapshot: string; qty: number; unit_price: number; line_total: number; extra_qty?: number }[];
@@ -31,7 +31,7 @@ export async function sell(saleId: string, qr: string, lines: CartLine[], total:
   const card = await localCard(qr);
   const p = await offlinePurchase(card, lines, 'POINTS', saleId);
   return {
-    receipt_no: null, offline_code: saleId.slice(-6).toUpperCase(), rest_name: (await getSnapshot())?.rest_name ?? 'Take 5', at: new Date(now()).toISOString(),
+    receipt_no: null, offline_code: saleId.slice(-6).toUpperCase(), rest_name: (await getSnapshot())?.rest_name ?? 'Take 5', branch_name: (await getSnapshot())?.branch_name ?? null, at: new Date(now()).toISOString(),
     cashier_name: staff.get()?.name ?? '', driver_name: card.name, pay_asset: 'POINTS', total: p.total,
     items: p.lines.map((l) => ({ name_snapshot: l.nameSnapshot, qty: l.qty, unit_price: l.unitPrice, line_total: l.lineTotal })),
   };

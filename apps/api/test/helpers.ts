@@ -22,6 +22,8 @@ const TABLES = [
 
 export async function resetDb(settings: Record<string, unknown> = {}) {
   await owner.query(`TRUNCATE ${TABLES.join(', ')} RESTART IDENTITY CASCADE`);
+  await owner.query(`DELETE FROM branches WHERE id <> main_branch()`);
+  await owner.query(`UPDATE branches SET name_ar = 'الفرع الرئيسي', active = true, address = NULL, phone = NULL`);
   await owner.query(`INSERT INTO wallets (kind, code, asset) VALUES
     ('system','ISSUANCE_POINTS','POINTS'),('system','ISSUANCE_EGP','EGP'),('system','SALES_POINTS','POINTS'),('system','SALES_EGP','EGP'),
     ('system','WITHDRAWAL_HOLD_EGP','EGP'),('system','PAYOUTS_EGP','EGP'),('system','ADJUSTMENTS_POINTS','POINTS'),('system','ADJUSTMENTS_EGP','EGP'),
@@ -90,9 +92,10 @@ export async function makeItem(adminToken: string, pricePoints: number | null, p
   return r.body.id as string;
 }
 
-export async function makeScanner(adminToken: string, name = 'ماسح 1') {
+/** A cashier with a tablet, in `branchId` (default: the admin's branch, or the main one). */
+export async function makeScanner(adminToken: string, name = 'ماسح 1', branchId?: string) {
   const phone = `+2010${Math.floor(10000000 + Math.random() * 89999999)}`;
-  const s = await api().post('/v1/admin/staff').set(bearer(adminToken)).send({ name, role: 'scanner', phone, password: 'scannerpass1' });
+  const s = await api().post('/v1/admin/staff').set(bearer(adminToken)).send({ name, role: 'scanner', phone, password: 'scannerpass1', ...(branchId ? { branch_id: branchId } : {}) });
   if (s.status !== 201) throw new Error(JSON.stringify(s.body));
   const d = await api().post('/v1/admin/scanner-devices').set(bearer(adminToken)).send({ name: `جهاز ${name}`, staff_ids: [s.body.id] });
   const l = await api().post('/v1/auth/staff/login').send({ login: phone, password: 'scannerpass1', device_id: d.body.id, device_secret: d.body.device_secret });

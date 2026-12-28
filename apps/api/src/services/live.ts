@@ -42,6 +42,7 @@ export function routeChange(c: Change): LiveSend[] {
     case 'scanner_devices': to('admins', 'staff'); to('scanners', 'session'); break;
     case 'staff_device_bindings': to('admins', 'staff'); user(c.u, 'session'); break;
     case 'bonuses': case 'bonus_runs': to('admins', 'bonuses'); break;
+    case 'branches': to('admins', 'branches'); to('admins', 'staff'); to('scanners', 'config'); break;
     case 'rest_settings': to('admins', 'config'); to('scanners', 'config'); to('drivers', 'view'); break; // `view`: what the driver app may show
     default:
       if (CONFIG.has(c.t)) { to('admins', 'config'); to('scanners', 'config'); }

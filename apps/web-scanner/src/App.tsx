@@ -86,7 +86,7 @@ function Main() {
     <div className="app">
       <header className="topbar">
         <Logo />
-        <h1>{staff.get()?.name}<span className="sub">{STATION_AR[staff.get()?.station ?? 'gate']} · {snap?.rest_name ?? 'الكاشير'} <LiveDot live={api.live} /></span></h1>
+        <h1>{staff.get()?.name}<span className="sub">{STATION_AR[staff.get()?.station ?? 'gate']} · {snap?.rest_name ?? 'الكاشير'}{snap?.branch_name ? ` · ${snap.branch_name}` : ''} <LiveDot live={api.live} /></span></h1>
         <button onClick={logout} aria-label="خروج"><LogOut {...ic} />خروج</button>
       </header>
       {locked ? (

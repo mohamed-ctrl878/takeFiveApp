@@ -69,6 +69,8 @@ export interface Snapshot {
   server_offset_ms: number;
   cursor: string;
   rest_name: string;
+  /** The tablet's branch (null before branches, or from an older server). */
+  branch_name?: string | null;
   last_sync_at: string;
 }
 export const getSnapshot = () => getMeta<Snapshot>('snapshot');

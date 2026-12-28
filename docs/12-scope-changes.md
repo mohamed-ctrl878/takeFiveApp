@@ -435,3 +435,32 @@ The browser journey gives a one-time bonus to the test driver by name and checks
 | API | `GET /v1/admin/reports/consumption` with `from`, `to`, `station`, `item_id`, `scanner_id`, `driver_id`, `how`, `q`, `bucket`, `limit`. |
 
 **Tests:** `apps/api/test/consumption.test.ts` covers counts per item, counter, cashier and person, plus every filter and staff access being refused. The browser journey opens the page after the kitchen gives the meal, finds the item, the person and the cashier, and checks the counter filter. The page is also part of the screen and accessibility check.
+
+## Branches, stage 1: branches, staff and where things happen (migration 023)
+
+**Request:** the rest has branches in different places. Each branch has its own services and analytics. Staff work in a branch; drivers and companions belong to none. A scan belongs to the branch of the staff member who scanned.
+
+**Decisions:**
+
+| Topic | Decision |
+|---|---|
+| Balances | Separate per branch: points, money and food given in a branch are used in that branch only. Comes in stage 2. |
+| Settings | Shared, and a branch overrides only what differs (stage 3). |
+| Wait between visits | Per branch (stage 2). |
+| Admins | The owner sees all branches. An admin can be tied to one branch (a branch manager). |
+
+**Stage 1 (this change):**
+
+| Item | How it works |
+|---|---|
+| Branches | «الفروع» page (owner): add, rename, address, phone, stop or restart. Everything recorded before branches is in «الفرع الرئيسي». The last open branch cannot be stopped. A stopped branch's cashiers stop at once; nothing is deleted. |
+| Staff | Each cashier works in one branch. An admin works in one branch or in all of them. Moving a cashier unbinds the tablets of the old branch and ends their sessions; what they recorded before stays with the old branch. |
+| Tablets | Each tablet stands in one branch and takes only that branch's cashiers. |
+| Where things happen | Visits, sales, add/deduct requests, extra food requests, identification requests, cashier reports, code scans and flagged events carry the branch. The database stamps it from the cashier when the record is made, so online, offline sync and printed cards all get it, and it never changes. |
+| Branch manager | Sees only their branch: staff, tablets, request queues and their counts, cashier reports, flagged events, visits and sales. Decides only their branch's requests (another branch's gives «هذا يخص فرعاً آخر»). Cannot change what all branches share (prices, vehicles, food kinds, reasons, settings, balances). |
+| Owner | Sees everything. Lists of visits, sales and requests take `branch_id` to show one branch. |
+| Cashier app | The header and receipts show the branch name. |
+
+**Next:** stage 2 makes balances, food and the wait time per branch. Stage 3 adds products and settings per branch. Stage 4 adds a branch filter and branch managers' limits on every report and analytics page.
+
+**Tests:** `apps/api/test/branches.test.ts` (5 tests) covers adding branches, records stamped with the cashier's branch, the branch manager's limits, tablets and moves, and stopped branches. The browser journey adds a branch, sees branches on the staff page, and stops the branch.

@@ -196,7 +196,7 @@ export async function identificationStatus(c: Db, id: string, scannerId: string)
 export const IDENTIFY_STATUS = `CASE WHEN m.status = 'pending' AND m.created_at <= now() - make_interval(mins => ${REQUEST_TTL_MIN}) THEN 'expired'
   WHEN m.status = 'active' AND m.expires_at <= now() THEN 'ended' ELSE m.status END`;
 export const IDENTIFY_SELECT = `SELECT m.id, m.method, ${IDENTIFY_STATUS} AS status, m.reason, m.reject_reason, m.created_at, m.decided_at, m.expires_at,
-    d.id AS driver_id, d.name AS driver_name, d.phone AS driver_phone, p.member_type, p.plate, s.name AS cashier_name, s.station, dec.name AS decided_by_name
+    d.id AS driver_id, d.name AS driver_name, d.phone AS driver_phone, p.member_type, p.plate, s.name AS cashier_name, s.station, dec.name AS decided_by_name, m.branch_id, (SELECT name_ar FROM branches WHERE id = m.branch_id) AS branch_name
   FROM manual_identifications m JOIN users d ON d.id = m.driver_id JOIN driver_profiles p ON p.user_id = d.id
   JOIN users s ON s.id = m.scanner_id LEFT JOIN users dec ON dec.id = m.decided_by`;
 

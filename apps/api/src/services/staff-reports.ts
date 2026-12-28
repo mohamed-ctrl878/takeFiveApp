@@ -450,6 +450,7 @@ export const reportFilter = z.object({
   station: z.enum(['gate', 'food', 'drinks']).optional(),
   scanner_id: z.string().uuid().optional(),
   material_id: z.string().uuid().optional(),
+  branch_id: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
 
@@ -464,6 +465,7 @@ export async function listReports(c: Db, f: z.infer<typeof reportFilter>, tz: st
   if (f.status) w.add(`r.status = ${w.p(f.status)}`);
   if (f.station) w.add(`r.station = ${w.p(f.station)}`);
   if (f.scanner_id) w.add(`r.scanner_id = ${w.p(f.scanner_id)}`);
+  if (f.branch_id) w.add(`r.branch_id = ${w.p(f.branch_id)}`);
   if (f.material_id) w.add(`EXISTS (SELECT 1 FROM staff_report_lines l WHERE l.report_id = r.id AND l.material_id = ${w.p(f.material_id)})`);
   const totals = await one(c,
     `SELECT count(*)::int AS total, count(*) FILTER (WHERE r.status = 'pending')::int AS pending,

@@ -1,11 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
-  Activity as ActivityIcon, BarChart3, ChefHat, ClipboardCheck, Banknote, BellRing, UtensilsCrossed, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
+  Activity as ActivityIcon, BarChart3, Building2, ChefHat, ClipboardCheck, Banknote, BellRing, UtensilsCrossed, Car, CreditCard, Flag, HandCoins, LayoutDashboard, LogOut, Menu, Package, ScrollText, Settings as SettingsIcon,
   ShieldAlert, Smartphone, Users, UserCog, ClipboardList, SlidersHorizontal, PhoneOff, Gift,
 } from 'lucide-react';
 import { askConfirm, fmtNum, ic, InstallBanner, LiveDot, Logo, NotifyPanel, PageHead, useNotifySound, Notice, UiHost, useInterval, useLive, useLoad } from '@tf/web-common';
-import { api, currentUser, isOwner } from './lib';
+import { api, currentUser, isOwner, refreshMe } from './lib';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
 import { Drivers, DriverDetail } from './pages/Drivers';
@@ -15,6 +15,7 @@ import { Bonuses } from './pages/Bonuses';
 import { Activity } from './pages/Activity';
 import { Analytics } from './pages/Analytics';
 import { Consumption } from './pages/Consumption';
+import { Branches } from './pages/Branches';
 import { Catalog, Settings, Staff } from './pages/Config';
 import { Cards } from './pages/Cards';
 import { Vehicles } from './pages/Vehicles';
@@ -32,6 +33,11 @@ function Shell() {
   const summary = useLoad(() => api.get('/v1/admin/reports/summary'));
   useLive(api.live, ['drivers', 'devices', 'withdrawals', 'grant_requests', 'food_requests', 'identify_requests', 'staff_reports', 'flagged', 'alerts'], summary.reload);
   useNotifySound(api);
+  // The owner may tie this admin to a branch (or untie them): read it again on start and when staff change.
+  const [, setMeAt] = useState(0);
+  const me = async () => { try { await refreshMe(); setMeAt(Date.now()); } catch { /* offline: keep the saved one */ } };
+  useEffect(() => { void me(); }, []);
+  useLive(api.live, ['staff', 'branches'], me);
   useInterval(() => void summary.reload(), 5 * 60_000); // backup: counts normally change over the socket
   const [open, setOpen] = useState(false);
   const loc = useLocation();
@@ -76,13 +82,14 @@ function Shell() {
         {link('/catalog', 'الأصناف والأسعار', Package)}
         {link('/vehicle-classes', 'المركبات والجنسيات', Car)}
         {link('/limits', 'الحدود والأسباب', SlidersHorizontal)}
+        {isOwner() && link('/branches', 'الفروع', Building2)}
         {link('/staff', 'الموظفون والأجهزة', UserCog)}
         {link('/settings', 'الإعدادات', SettingsIcon)}
         {link('/notify', 'التنبيهات والصوت', BellRing)}
         <div className="user">
           <div className="who">
             <span className="avatar">{user?.name?.trim()[0] ?? '؟'}</span>
-            <div><div className="name">{user?.name}</div><div className="role">{isOwner() ? 'المالك' : 'مدير'}</div></div>
+            <div><div className="name">{user?.name}</div><div className="role">{isOwner() ? 'المالك' : user?.branch_name ? `مدير ${user.branch_name}` : 'مدير'}</div></div>
           </div>
           <a href="#" onClick={(e) => { e.preventDefault(); void logout(); }}><LogOut {...ic} /><span className="label">تسجيل الخروج</span></a>
         </div>
@@ -113,6 +120,7 @@ function Shell() {
           <Route path="/limits" element={<Limits />} />
           <Route path="/shift-analysis" element={<ShiftAnalysis />} />
           <Route path="/staff" element={<Staff />} />
+          <Route path="/branches" element={<Branches />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/notify" element={<div className="stack"><PageHead title="التنبيهات والصوت" sub="فعّلها على كل جهاز تستخدمه للإدارة: الكمبيوتر والهاتف" /><NotifyPanel api={api} what="طلبات التسجيل والسحب وإضافة الرصيد والهواتف الجديدة وتقارير الكاشيرات وتنبيهات الاحتيال" /></div>} />
           <Route path="/audit" element={<Audit />} />
