@@ -40,7 +40,7 @@ describe('vehicle + nationality rewards', () => {
     expect((await w.give('POINTS_AND_CASH', w.bus, w.ru)).body.granted).toEqual({ points: 90, cash_minor: 50_000 });
     expect((await w.give('POINTS_AND_CASH', w.bus, w.de)).body.granted).toEqual({ points: 90, cash_minor: 70_000 });
     expect((await w.give('POINTS_AND_CASH', w.van, w.ru)).body.granted).toEqual({ points: 40, cash_minor: 20_000 });
-    expect(await w.wallet()).toEqual({ points: 220, cash_minor: 140_000 });
+    expect(await w.wallet()).toMatchObject({ points: 220, cash_minor: 140_000 });
   });
 
   it('refuses an unpriced, stopped or incomplete choice and grants nothing', async () => {
@@ -54,7 +54,7 @@ describe('vehicle + nationality rewards', () => {
     expect((await w.give('POINTS_AND_CASH', w.bus, w.de)).body.code).toBe('RATE_NOT_SET');
     await w.patch(`vehicle-classes/${w.van}`, { active: false });
     expect((await w.give('POINTS', w.van)).status).toBe(400);
-    expect(await w.wallet()).toEqual({ points: 0, cash_minor: 0 });
+    expect(await w.wallet()).toMatchObject({ points: 0, cash_minor: 0 });
     const none = await w.give('NONE');
     expect(none.body).toMatchObject({ txn_id: null, granted: { points: 0, cash_minor: 0 } });
   });
@@ -103,7 +103,7 @@ describe('vehicle + nationality rewards', () => {
     expect(f).toMatchObject({ status: 'flagged', reason_code: 'RATE_NOT_SET' });
     expect((await w.wallet()).cash_minor).toBe(0);
     expect((await w.approve(f.flagged_event_id)).status).toBe(200);
-    expect(await w.wallet()).toEqual({ points: 90, cash_minor: 30_000 });
+    expect(await w.wallet()).toMatchObject({ points: 90, cash_minor: 30_000 });
   });
 
   it('the audit log names the vehicle, nationality and price change', async () => {

@@ -30,7 +30,7 @@ describe('gate cashier takes off a balance: at once within the daily limit, abov
     const r = await w.deduct('EGP', 30_00);
     expect(r.status).toBe(201);
     expect(r.body).toMatchObject({ status: 'approved', auto_approved: true, direction: 'deduct', amount: 3000 });
-    expect(await w.wallet()).toEqual({ points: 90, cash_minor: 470_00 });
+    expect(await w.wallet()).toMatchObject({ points: 90, cash_minor: 470_00 });
     expect((await w.card()).deduct_left).toEqual({ points: 100, cash_minor: 70_00 });
 
     const [n] = await w.notes(w.d.token);

@@ -5,6 +5,7 @@ import { balances, post } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
 import { getRest } from './settings.js';
+import { branchOf } from './branches.js';
 
 export async function loadCatalog(c: Db, itemIds?: string[]): Promise<Map<string, CatalogItemPrice>> {
   const rows = itemIds
@@ -60,7 +61,8 @@ export async function createOnlineOrder(c: Db, a: {
   await assertPointsSpending(c, a.payAsset);
   const { settings } = await getRest(c);
   const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId)), a.payAsset);
-  const bal = await balances(c, a.driverId);
+  // Only what can be used in the cashier's branch.
+  const bal = await balances(c, a.driverId, await branchOf(c, a.scannerId));
   const available = a.payAsset === 'POINTS' ? bal.points : bal.cash_minor;
   if (available < priced.total) throw new DomainError('INSUFFICIENT_FUNDS', 'Balance too low', { available, total: priced.total });
   const expiresAt = new Date(Date.now() + settings.orderConfirmTimeoutSec * 1000);
@@ -102,15 +104,15 @@ async function payOrder(c: Db, o: any, a: { kid: string; signature: string | nul
     kind: 'PURCHASE', idempotencyKey: `purchase:${o.client_event_id}`, actorId: o.scanner_id, deviceId: o.device_id,
     sourceType: 'order', sourceId: o.id, occurredAt: new Date(o.occurred_at), meta: { confirmed_by: a.signature ? driverId : 'card', kid: a.kid },
     legs: o.pay_asset === 'POINTS'
-      ? [{ driver: driverId, asset: 'POINTS', amount: -o.total }, { system: 'SALES_POINTS', asset: 'POINTS', amount: o.total }]
-      : [{ driver: driverId, asset: 'EGP', amount: -o.total }, { system: 'SALES_EGP', asset: 'EGP', amount: o.total }],
+      ? [{ driver: driverId, asset: 'POINTS', amount: -o.total, at: o.branch_id }, { system: 'SALES_POINTS', asset: 'POINTS', amount: o.total }]
+      : [{ driver: driverId, asset: 'EGP', amount: -o.total, at: o.branch_id }, { system: 'SALES_EGP', asset: 'EGP', amount: o.total }],
   });
   await c.query(
     `UPDATE orders SET status='paid', confirmed_at=now(), confirmation_kid=$2, confirmation_sig=$3, txn_id=$4 WHERE id=$1`,
     [o.id, a.kid, a.signature, r.txnId]);
   await audit(c, actor, 'order.confirm', 'order', o.id, { total: o.total, pay_asset: o.pay_asset });
   const order = await orderView(c, o.id);
-  const bal = await balances(c, driverId);
+  const bal = await balances(c, driverId, o.branch_id);
   await notifyUser(c, driverId, 'purchase', 'تم الدفع', o.pay_asset === 'POINTS' ? `${o.total} نقطة` : `${(o.total / 100).toFixed(2)} ج.م`, { order_id: o.id });
   return {
     order,
@@ -170,17 +172,18 @@ export async function postOfflinePurchase(c: Db, a: {
     status: 'paid', source: a.skipChecks ? 'admin' : 'offline', clientEventId: a.clientEventId, expiresAt: null,
     occurredAt: a.occurredAt, lines: priced.lines,
   });
+  const at = await branchOf(c, a.scannerId);
   const r = await post(c, {
     kind: 'PURCHASE', idempotencyKey: `purchase:${a.clientEventId}`, actorId: a.actor.userId, deviceId: a.deviceId,
     sourceType: 'order', sourceId: id, occurredAt: a.occurredAt, meta: { source: 'offline', ...(a.extraMeta ?? {}) },
     legs: a.payAsset === 'POINTS'
-      ? [{ driver: a.driverId, asset: 'POINTS', amount: -priced.total }, { system: 'SALES_POINTS', asset: 'POINTS', amount: priced.total }]
-      : [{ driver: a.driverId, asset: 'EGP', amount: -priced.total }, { system: 'SALES_EGP', asset: 'EGP', amount: priced.total }],
+      ? [{ driver: a.driverId, asset: 'POINTS', amount: -priced.total, at }, { system: 'SALES_POINTS', asset: 'POINTS', amount: priced.total }]
+      : [{ driver: a.driverId, asset: 'EGP', amount: -priced.total, at }, { system: 'SALES_EGP', asset: 'EGP', amount: priced.total }],
   });
   await c.query(`UPDATE orders SET txn_id = $2, confirmed_at = now() WHERE id = $1`, [id, r.txnId]);
   await audit(c, a.actor, 'order.offline', 'order', id, { driver_id: a.driverId, total: priced.total, pay_asset: a.payAsset });
   await notifyUser(c, a.driverId, 'purchase', 'تم خصم مشتريات', `${priced.total} ${a.payAsset === 'POINTS' ? 'نقطة' : 'قرش'}`, { order_id: id });
-  const bal = await balances(c, a.driverId);
+  const bal = await balances(c, a.driverId, at);
   return { order: await orderView(c, id), replayed: false,
     realtime: [{ userId: a.driverId, event: 'wallet.updated', data: { balance: bal, reason: 'purchase' } }] as RealtimeEvent[] };
 }
@@ -220,7 +223,8 @@ export async function sellByQr(c: Db, a: {
   await assertPointsSpending(c, 'POINTS');
   const priced = priceOrder(a.items, await loadCatalog(c, a.items.map((i) => i.itemId)), 'POINTS');
   if (priced.total !== a.expectedTotal) throw new DomainError('PRICE_CHANGED', 'Prices changed', { total: priced.total });
-  const { points } = await balances(c, a.driverId);
+  const at = await branchOf(c, a.scannerId);
+  const { points } = await balances(c, a.driverId, at);
   if (points < priced.total) throw new DomainError('INSUFFICIENT_FUNDS', 'Balance too low', { points, total: priced.total });
   const now = new Date();
   const id = await insertOrder(c, {
@@ -230,13 +234,13 @@ export async function sellByQr(c: Db, a: {
   const r = await post(c, {
     kind: 'PURCHASE', idempotencyKey: `purchase:${a.clientEventId}`, actorId: a.scannerId, deviceId: a.deviceId ?? undefined,
     sourceType: 'order', sourceId: id, occurredAt: now, meta: { confirmed_by: 'qr', kid: a.kid },
-    legs: [{ driver: a.driverId, asset: 'POINTS', amount: -priced.total }, { system: 'SALES_POINTS', asset: 'POINTS', amount: priced.total }],
+    legs: [{ driver: a.driverId, asset: 'POINTS', amount: -priced.total, at }, { system: 'SALES_POINTS', asset: 'POINTS', amount: priced.total }],
   });
   await c.query(`UPDATE orders SET txn_id = $2, confirmed_at = now() WHERE id = $1`, [id, r.txnId]);
   await audit(c, a.actor, 'order.sale', 'order', id, { driver_id: a.driverId, total: priced.total, pay_asset: 'POINTS' });
   const receipt = await orderReceipt(c, id, a.scannerId);
   await notifyUser(c, a.driverId, 'purchase', `تم خصم ${priced.total} نقطة`, `إيصال ${receipt.receipt_no}: ${itemsText(receipt.items)}`, { order_id: id });
-  const balance = await balances(c, a.driverId);
+  const balance = await balances(c, a.driverId, at);
   return {
     receipt: { ...receipt, balance_after: balance.points }, replayed: false,
     realtime: [{ userId: a.driverId, event: 'wallet.updated', data: { balance, reason: 'purchase' } }] as RealtimeEvent[],

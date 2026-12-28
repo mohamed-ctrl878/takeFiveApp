@@ -464,3 +464,32 @@ The browser journey gives a one-time bonus to the test driver by name and checks
 **Next:** stage 2 makes balances, food and the wait time per branch. Stage 3 adds products and settings per branch. Stage 4 adds a branch filter and branch managers' limits on every report and analytics page.
 
 **Tests:** `apps/api/test/branches.test.ts` (5 tests) covers adding branches, records stamped with the cashier's branch, the branch manager's limits, tablets and moves, and stopped branches. The browser journey adds a branch, sees branches on the staff page, and stops the branch.
+
+## Branches, stage 2: balances per branch (migration 024)
+
+**Request:** points, money and food that a branch gives are used in that branch only. A bonus from the administration belongs to the person, not to a branch. The owner chooses the branches where it can be used; choosing none means every branch. Money leaves only as cash at the counter for now. Paying out through the app is not built until the points logic is complete, so it has no branch rules yet.
+
+**How it works:**
+
+| Item | How it works |
+|---|---|
+| Balance pockets | A person's balance is kept in pockets. Each pocket says where it can be used: one branch, several branches, or every branch. The total is the sum of the pockets. Existing balances moved to «الفرع الرئيسي». |
+| Visit | Points, money and the visit meal go to the pocket of the cashier's branch. The wait between visits counts only visits in the same branch. Offline tablets get the wait and the balances of their own branch. |
+| Spending | A sale, cash at the counter or a deduction in branch X uses only what can be used in X. It takes from X's own pocket first, then from pockets shared with other branches, and from the every-branch pocket last. |
+| Undo | A refused or cancelled withdrawal returns the money to the same pockets it came from. |
+| Cashier requests | An approved addition goes to the requesting cashier's branch. A deduction comes only from what that branch can use. |
+| Administration | A grant from the driver page and a positive manual adjustment can be limited to some branches (none ticked = every branch). A negative adjustment can be limited to one branch, or taken from any. A food adjustment works the same way. |
+| Bonuses | «الفروع التي تُصرف فيها» on the bonus form: none = every branch. The list shows the branches. The person's notice names the branches. A food bonus is received only at the kitchens of those branches. |
+| Cashier screen | The card shows only what can be used in that branch. |
+| Driver app | The total stays at the top. With several branches, a «رصيدك في كل فرع» card shows what can be used where, and the meal card says which branch to receive each item in. History lines name the branches they concern. |
+| Driver page (admin) | Shows each pocket and where it can be used. |
+
+**Tests:** `apps/api/test/branch-wallets.test.ts` covers:
+- a balance from one branch cannot be spent at another branch's cashier;
+- the wait between visits is per branch;
+- cashier additions and deductions stay in their branch;
+- a bonus for every branch versus one for named branches, and the spending order;
+- administration grants and adjustments limited to branches;
+- the meal and a food bonus per branch.
+
+Every test ends with a ledger reconcile.

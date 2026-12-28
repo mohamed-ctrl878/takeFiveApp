@@ -36,7 +36,7 @@ describe('gate: add the reward and hand its cash over in one step', () => {
     expect(r.body.granted).toEqual({ points: 40, cash_minor: 3_000 });
     expect(r.body.cash_out).toMatchObject({ id: expect.any(String), amount_minor: 3_000, reference: expect.any(String) });
     expect(r.body.driver_balance).toEqual({ points: 40, cash_minor: 0 });
-    expect(await w.wallet()).toEqual({ points: 40, cash_minor: 0 });
+    expect(await w.wallet()).toMatchObject({ points: 40, cash_minor: 0 });
     expect(await w.visits()).toBe(1);
 
     const [wd] = await w.withdrawals();
@@ -61,7 +61,7 @@ describe('gate: add the reward and hand its cash over in one step', () => {
     w = await world({}, 30_000);
     const r = await w.give();
     expect(r.body.driver_balance).toEqual({ points: 40, cash_minor: 30_000 });
-    expect(await w.wallet()).toEqual({ points: 40, cash_minor: 30_000 });
+    expect(await w.wallet()).toMatchObject({ points: 40, cash_minor: 30_000 });
   });
 
   it('a retry with the same event pays once; a reward saved without paying out is not paid out by a retry', async () => {
@@ -75,7 +75,7 @@ describe('gate: add the reward and hand its cash over in one step', () => {
     expect(again.status).toBe(200);
     expect(again.body.cash_out.id).toBe(won[0].body.cash_out.id);
     expect(await w.withdrawals()).toHaveLength(1);
-    expect(await w.wallet()).toEqual({ points: 40, cash_minor: 0 });
+    expect(await w.wallet()).toMatchObject({ points: 40, cash_minor: 0 });
 
     const id2 = uuid(), qr2 = await w.d.qr();
     const plain = await api().post('/v1/scanner/rewards').set(bearer(w.gate.token))
@@ -86,7 +86,7 @@ describe('gate: add the reward and hand its cash over in one step', () => {
     expect(retry.status).toBe(200);
     expect(retry.body.cash_out).toBeNull();
     expect(await w.withdrawals()).toHaveLength(1);
-    expect(await w.wallet()).toEqual({ points: 80, cash_minor: 3_000 });
+    expect(await w.wallet()).toMatchObject({ points: 80, cash_minor: 3_000 });
   });
 
   it('only a reward with cash can be paid out; a refusal gives nothing and does not burn the scan', async () => {
@@ -100,7 +100,7 @@ describe('gate: add the reward and hand its cash over in one step', () => {
     expect((await api().post('/v1/scanner/rewards').set(bearer(w.gate.token))
       .send({ client_event_id: uuid(), qr, outcome: 'POINTS_AND_CASH', vehicle_class_id: w.bus, cash_out: true })).body.code).toBe('RATE_NOT_SET');
     expect(await w.visits()).toBe(0);
-    expect(await w.wallet()).toEqual({ points: 0, cash_minor: 0 });
+    expect(await w.wallet()).toMatchObject({ points: 0, cash_minor: 0 });
     expect((await w.give({ qr })).status).toBe(201);
   });
 
@@ -110,7 +110,7 @@ describe('gate: add the reward and hand its cash over in one step', () => {
     expect(card.withdrawal_methods).not.toContain('cash');
     expect((await w.give()).body.code).toBe('WITHDRAWAL_METHOD_OFF');
     expect(await w.visits()).toBe(0);
-    expect(await w.wallet()).toEqual({ points: 0, cash_minor: 0 });
+    expect(await w.wallet()).toMatchObject({ points: 0, cash_minor: 0 });
     expect(await w.withdrawals()).toHaveLength(0);
   });
 
@@ -125,7 +125,7 @@ describe('gate: add the reward and hand its cash over in one step', () => {
     w = await world({ requirePlatePhotoForCash: true });
     expect((await w.give()).body).toMatchObject({ code: 'VALIDATION_FAILED', field: 'evidence_key' });
     expect(await w.withdrawals()).toHaveLength(0);
-    expect(await w.wallet()).toEqual({ points: 0, cash_minor: 0 });
+    expect(await w.wallet()).toMatchObject({ points: 0, cash_minor: 0 });
   });
 
   it('the extra within the limit is handed over too; the part waiting for the administration reaches the balance later', async () => {
@@ -135,9 +135,9 @@ describe('gate: add the reward and hand its cash over in one step', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(r.body.cash_out.amount_minor).toBe(4_000);
     expect(r.body.extra.requested).toEqual([{ id: expect.any(String), asset: 'EGP', amount: 500 }]);
-    expect(await w.wallet()).toEqual({ points: 40, cash_minor: 0 });
+    expect(await w.wallet()).toMatchObject({ points: 40, cash_minor: 0 });
     await api().post(`/v1/admin/grant-requests/${r.body.extra.requested[0].id}/approve`).set(bearer(w.boss.token)).send({}).expect(200);
-    expect(await w.wallet()).toEqual({ points: 40, cash_minor: 500 });
+    expect(await w.wallet()).toMatchObject({ points: 40, cash_minor: 500 });
     expect(await w.reconcile()).toEqual({ ok: true, violations: [] });
   });
 

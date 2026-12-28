@@ -67,7 +67,7 @@ describe('offline sync — doc 06 §12 must-pass scenarios', () => {
     const r2 = await upload(s1, [ev]);
     expect(r2.body.results[0]).toMatchObject({ status: 'accepted', replayed: true });
     expect(await txnCount()).toBe(before + 1);
-    expect(await wallet(driver)).toEqual({ points: 30, cash_minor: 8000 });
+    expect(await wallet(driver)).toMatchObject({ points: 30, cash_minor: 8000 });
   });
 
   it('2. two scanners reward the same driver offline: earliest wins, later is COOLDOWN_CONFLICT', async () => {
@@ -208,7 +208,7 @@ describe('offline sync — validation and safety valves', () => {
     const res = await api().post(`/v1/admin/flagged-events/${flagId}/resolve`).set(bearer(admin.token)).send({ action: 'approve', note: 'كانت زيارتين فعلاً' });
     expect(res.body.status).toBe('approved');
     expect(res.body.txn_id).toBeTruthy();
-    expect(await wallet(driver)).toEqual({ points: 60, cash_minor: 16000 });
+    expect(await wallet(driver)).toMatchObject({ points: 60, cash_minor: 16000 });
     const again = await api().post(`/v1/admin/flagged-events/${flagId}/resolve`).set(bearer(admin.token)).send({ action: 'reject' });
     expect(again.status).toBe(409);
     // the original client_event_id still returns the flag on re-upload

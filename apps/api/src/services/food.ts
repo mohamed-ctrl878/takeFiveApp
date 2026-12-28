@@ -4,6 +4,7 @@ import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
 import { getRest } from './settings.js';
 import { assertReason } from './reasons.js';
+import { branchSet } from '../ledger/ledger.js';
 
 /**
  * Food wallet (migration 012). A visit gives units per kind (sandwich, water, hot drink...) from the visit's vehicle or
@@ -24,15 +25,16 @@ export async function allowanceFor(c: Db, vehicleClassId: string): Promise<FoodG
 export const foodText = (g: { name_ar: string; qty: number }[]) => g.map((x) => `${x.name_ar} ${x.qty}`).join('، ');
 
 /** Called by grantReward inside its transaction, after the visit row exists. */
-export async function grantFood(c: Db, a: { driverId: string; visitId: string; occurredAt: Date; grants: FoodGrant[]; actor: AuditActor; deviceId: string | null }) {
+/** `branchId`: the visit's branch; the meal is received there only. */
+export async function grantFood(c: Db, a: { driverId: string; visitId: string; occurredAt: Date; grants: FoodGrant[]; actor: AuditActor; deviceId: string | null; branchId: string }) {
   if (!a.grants.length) return;
   const { settings } = await getRest(c);
   const expiresAt = new Date(a.occurredAt.getTime() + settings.foodValidHours * 3600_000);
   const over = expiresAt <= new Date(); // synced after its time: recorded, then closed at once
   for (const g of a.grants) {
     const lot = await one(c,
-      `INSERT INTO food_lots (user_id, kind_id, visit_id, qty, remaining, expires_at, closed_at) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-      [a.driverId, g.kind_id, a.visitId, g.qty, over ? 0 : g.qty, expiresAt, over ? new Date() : null]);
+      `INSERT INTO food_lots (user_id, kind_id, visit_id, qty, remaining, expires_at, closed_at, branches) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::uuid[]) RETURNING id`,
+      [a.driverId, g.kind_id, a.visitId, g.qty, over ? 0 : g.qty, expiresAt, over ? new Date() : null, branchSet([a.branchId])]);
     await entry(c, { userId: a.driverId, kindId: g.kind_id, lotId: lot.id, qty: g.qty, reason: 'grant', visitId: a.visitId, actorId: a.actor.userId, deviceId: a.deviceId });
     if (over) await entry(c, { userId: a.driverId, kindId: g.kind_id, lotId: lot.id, qty: -g.qty, reason: 'expire', visitId: a.visitId });
   }
@@ -73,12 +75,16 @@ async function entry(c: Db, e: {
      e.note ?? null, e.actorId ?? null, e.deviceId ?? null]);
 }
 
-/** The visit whose food is still valid (the latest one), if any. */
-async function currentVisit(c: Db, userId: string) {
+/** The visit whose food is still valid (the latest one, at branch `at` when given), if any. */
+async function currentVisit(c: Db, userId: string, at?: string | null) {
   return one(c,
     `SELECT v.id, v.occurred_at, max(l.expires_at) AS valid_until FROM food_lots l JOIN visits v ON v.id = l.visit_id
-     WHERE l.user_id = $1 AND l.expires_at > now() GROUP BY v.id, v.occurred_at ORDER BY v.occurred_at DESC LIMIT 1`, [userId]);
+     WHERE l.user_id = $1 AND l.expires_at > now() AND ($2::uuid IS NULL OR v.branch_id = $2)
+     GROUP BY v.id, v.occurred_at ORDER BY v.occurred_at DESC LIMIT 1`, [userId, at ?? null]);
 }
+
+/** Lots (alias l) that can be received at branch $n (null = anywhere). */
+const LOT_AT = (n: number) => `(l.branches = '{}' OR $${n}::uuid IS NULL OR $${n}::uuid = ANY(l.branches))`;
 
 export interface FoodKindView {
   id: string; code: string; name_ar: string; station: 'food' | 'drinks'; available: number; expires_at: string | null; extra_max: number; extra_used: number;
@@ -88,18 +94,18 @@ export interface FoodWallet { visit_at: string | null; valid_until: string | nul
 
 /**
  * Balance per kind (only units not yet ended), and the extras already given on the current visit.
- * With a counter ('food' or 'drinks'): only the kinds that counter hands out.
+ * With a counter ('food' or 'drinks'): only the kinds that counter hands out. With `at`: only what can be received in that branch.
  */
-export async function foodWallet(c: Db, userId: string, station?: 'food' | 'drinks'): Promise<FoodWallet> {
-  const visit = await currentVisit(c, userId);
+export async function foodWallet(c: Db, userId: string, station?: 'food' | 'drinks', at?: string | null): Promise<FoodWallet> {
+  const visit = await currentVisit(c, userId, at);
   const rows = await many(c,
     `SELECT k.id, k.code, k.name_ar, k.extra_max, k.station,
-       COALESCE((SELECT sum(remaining) FROM food_lots l WHERE l.user_id = $1 AND l.kind_id = k.id AND l.closed_at IS NULL AND l.expires_at > now()), 0)::int AS available,
-       (SELECT min(expires_at) FROM food_lots l WHERE l.user_id = $1 AND l.kind_id = k.id AND l.remaining > 0 AND l.closed_at IS NULL AND l.expires_at > now()) AS expires_at,
+       COALESCE((SELECT sum(remaining) FROM food_lots l WHERE l.user_id = $1 AND l.kind_id = k.id AND l.closed_at IS NULL AND l.expires_at > now() AND ${LOT_AT(4)}), 0)::int AS available,
+       (SELECT min(expires_at) FROM food_lots l WHERE l.user_id = $1 AND l.kind_id = k.id AND l.remaining > 0 AND l.closed_at IS NULL AND l.expires_at > now() AND ${LOT_AT(4)}) AS expires_at,
        COALESCE((SELECT -sum(e.qty) FROM food_entries e WHERE e.user_id = $1 AND e.kind_id = k.id AND e.reason = 'extra' AND e.created_at >= $2), 0)::int AS extra_used,
        COALESCE((SELECT json_agg(json_build_object('id', i.id, 'name_ar', i.name_ar) ORDER BY i.name_ar) FROM catalog_items i WHERE i.food_kind_id = k.id AND i.active), '[]') AS items
      FROM food_kinds k WHERE k.active AND ($3::text IS NULL OR k.station = $3) ORDER BY k.sort, k.name_ar`,
-    [userId, visit?.occurred_at ?? new Date(), station ?? null]);
+    [userId, visit?.occurred_at ?? new Date(), station ?? null, at ?? null]);
   // A place worker has no visit: the day's lots end together.
   const ends = rows.filter((k) => k.expires_at).map((k) => new Date(k.expires_at).getTime());
   const dayEnd = ends.length ? new Date(Math.max(...ends)) : null;
@@ -125,14 +131,14 @@ interface Planned {
 }
 
 /** Splits the order per kind into "from the balance" and "extra". Locks the person's open lots. A counter hands out only its own kinds. */
-async function plan(c: Db, driverId: string, input: FoodLineInput[], station?: 'food' | 'drinks'): Promise<Planned> {
+async function plan(c: Db, driverId: string, input: FoodLineInput[], station: 'food' | 'drinks' | undefined, at: string | null): Promise<Planned> {
   const ids = [...new Set(input.map((l) => l.itemId))];
   if (ids.length !== input.length) throw new DomainError('VALIDATION_FAILED', 'Each item once', { field: 'lines' });
   const items = await many(c,
     `SELECT i.id, i.name_ar, i.active, i.food_kind_id, k.name_ar AS kind_name, k.active AS kind_active, k.extra_max, k.station
      FROM catalog_items i LEFT JOIN food_kinds k ON k.id = i.food_kind_id WHERE i.id = ANY($1::uuid[])`, [ids]);
   await c.query(`SELECT id FROM food_lots WHERE user_id = $1 AND closed_at IS NULL AND remaining > 0 ORDER BY id FOR UPDATE`, [driverId]);
-  const wallet = await foodWallet(c, driverId);
+  const wallet = await foodWallet(c, driverId, undefined, at);
   const kinds: Planned['kinds'] = new Map();
   const lines: Planned['lines'] = [];
   for (const l of input) {
@@ -154,7 +160,7 @@ async function plan(c: Db, driverId: string, input: FoodLineInput[], station?: '
 /** Hands the units over: consumes lots (ending first), records extras, writes a FOOD order with a receipt number. */
 async function apply(c: Db, a: {
   driverId: string; scannerId: string; deviceId: string | null; clientEventId: string; p: Planned; reason?: string;
-  requestId?: string; actor: AuditActor; source: 'online' | 'admin';
+  requestId?: string; actor: AuditActor; source: 'online' | 'admin'; at: string | null;
 }) {
   const total = a.p.lines.reduce((s, l) => s + l.qty, 0);
   const o = await one(c,
@@ -169,8 +175,8 @@ async function apply(c: Db, a: {
   for (const [kindId, k] of a.p.kinds) {
     let need = k.fromBalance;
     const lots = await many(c,
-      `SELECT id, remaining FROM food_lots WHERE user_id = $1 AND kind_id = $2 AND closed_at IS NULL AND remaining > 0 AND expires_at > now()
-       ORDER BY expires_at, id`, [a.driverId, kindId]);
+      `SELECT id, remaining FROM food_lots l WHERE user_id = $1 AND kind_id = $2 AND closed_at IS NULL AND remaining > 0 AND expires_at > now() AND ${LOT_AT(3)}
+       ORDER BY expires_at, cardinality(branches) = 0, cardinality(branches), id`, [a.driverId, kindId, a.at]);
     for (const lot of lots) {
       if (!need) break;
       const take = Math.min(need, lot.remaining);
@@ -198,14 +204,14 @@ async function apply(c: Db, a: {
  */
 export async function redeemFood(c: Db, a: {
   driverId: string; scannerId: string; deviceId: string | null; lines: FoodLineInput[]; allowExtra: boolean; reason?: string;
-  clientEventId: string; actor: AuditActor; station?: 'food' | 'drinks';
+  clientEventId: string; actor: AuditActor; station?: 'food' | 'drinks'; /** The cashier's branch. */ at: string | null;
 }): Promise<{ orderId: string; replayed: boolean; realtime: RealtimeEvent[] }> {
   const ex = await one(c, `SELECT id, driver_id FROM orders WHERE client_event_id = $1`, [a.clientEventId]);
   if (ex) {
     if (ex.driver_id !== a.driverId) throw new DomainError('CONFLICT', 'This was already handed to another person');
     return { orderId: ex.id, replayed: true, realtime: [] };
   }
-  const p = await plan(c, a.driverId, a.lines, a.station);
+  const p = await plan(c, a.driverId, a.lines, a.station, a.at);
   if (p.extra) {
     const short = [...p.kinds.values()].filter((k) => k.extra).map((k) => ({ kind: k.name_ar, extra: k.extra }));
     // A place worker's extra is never given at the counter: the cashier asks the administration (requestExtra).
@@ -213,7 +219,7 @@ export async function redeemFood(c: Db, a: {
     if (!a.allowExtra) throw new DomainError('FOOD_INSUFFICIENT', 'Not enough food balance', { short });
     if (!a.reason?.trim()) throw new DomainError('VALIDATION_FAILED', 'A reason is required for extra food', { field: 'reason' });
     a = { ...a, reason: await assertReason(c, 'food_extra', a.reason) };
-    if (!(await currentVisit(c, a.driverId))) throw new DomainError('FOOD_NO_VISIT', 'Extras need a visit whose food is still valid');
+    if (!(await currentVisit(c, a.driverId, a.at))) throw new DomainError('FOOD_NO_VISIT', 'Extras need a visit whose food is still valid');
     const over = [...p.kinds.values()].filter((k) => k.extraUsed + k.extra > k.extraMax)
       .map((k) => ({ kind: k.name_ar, allowed: Math.max(0, k.extraMax - k.extraUsed), asked: k.extra }));
     if (over.length) throw new DomainError('FOOD_EXTRA_LIMIT', 'Above the extra allowed for this visit', { over });
@@ -230,11 +236,11 @@ const isPlaceWorker = async (c: Db, userId: string) =>
 /** Above the limits: the cashier asks the administration; approval hands it out as an order in the cashier's name. */
 export async function requestExtra(c: Db, a: {
   clientKey: string; driverId: string; scannerId: string; deviceId: string | null; lines: FoodLineInput[]; reason: string; actor: AuditActor;
-  station?: 'food' | 'drinks';
+  station?: 'food' | 'drinks'; at: string | null;
 }) {
   const ex = await one(c, `SELECT * FROM food_extra_requests WHERE client_key = $1`, [a.clientKey]);
   if (ex) return ex;
-  const p = await plan(c, a.driverId, a.lines, a.station);
+  const p = await plan(c, a.driverId, a.lines, a.station, a.at);
   if (!p.extra) throw new DomainError('VALIDATION_FAILED', 'The balance covers this order: hand it out directly');
   a = { ...a, reason: await assertReason(c, 'food_extra', a.reason) };
   const { settings } = await getRest(c);
@@ -263,10 +269,10 @@ export async function decideExtra(c: Db, a: { id: string; approve: boolean; reas
   const lines: FoodLineInput[] = r.lines.map((l: any) => ({ itemId: l.item_id, qty: l.qty }));
   let orderId: string | null = null;
   if (a.approve) {
-    const p = await plan(c, r.driver_id, lines);
+    const p = await plan(c, r.driver_id, lines, undefined, r.branch_id);
     orderId = await apply(c, {
       driverId: r.driver_id, scannerId: r.scanner_id, deviceId: r.device_id, clientEventId: r.client_key, p, reason: r.reason,
-      requestId: r.id, actor: a.actor, source: 'admin',
+      requestId: r.id, actor: a.actor, source: 'admin', at: r.branch_id,
     });
   }
   const after = await one(c,
@@ -283,24 +289,24 @@ export async function decideExtra(c: Db, a: { id: string; approve: boolean; reas
 }
 
 /** A bonus of food: a lot of its own, valid for `hours`, received at the counter like the visit meal. */
-export async function giveFoodBonus(c: Db, a: { userId: string; kindId: string; qty: number; hours: number; note: string; actorId?: string }): Promise<{ lotId: string; expiresAt: Date }> {
+export async function giveFoodBonus(c: Db, a: { userId: string; kindId: string; qty: number; hours: number; note: string; actorId?: string; branches?: string[] }): Promise<{ lotId: string; expiresAt: Date }> {
   const lot = await one(c,
-    `INSERT INTO food_lots (user_id, kind_id, qty, remaining, expires_at) VALUES ($1,$2,$3,$3, now() + make_interval(hours => $4)) RETURNING id, expires_at`,
-    [a.userId, a.kindId, a.qty, a.hours]);
+    `INSERT INTO food_lots (user_id, kind_id, qty, remaining, expires_at, branches) VALUES ($1,$2,$3,$3, now() + make_interval(hours => $4), $5::uuid[]) RETURNING id, expires_at`,
+    [a.userId, a.kindId, a.qty, a.hours, branchSet(a.branches)]);
   await entry(c, { userId: a.userId, kindId: a.kindId, lotId: lot.id, qty: a.qty, reason: 'bonus', note: a.note, actorId: a.actorId });
   return { lotId: lot.id, expiresAt: lot.expires_at };
 }
 
-/** Owner/admin correction: + adds a lot valid for foodValidHours, − takes from open lots. */
-export async function adjustFood(c: Db, a: { driverId: string; kindId: string; qty: number; reason: string; actor: AuditActor }) {
+/** Owner/admin correction: + adds a lot valid for foodValidHours in `branches` (none = every branch), − takes from open lots. */
+export async function adjustFood(c: Db, a: { driverId: string; kindId: string; qty: number; reason: string; actor: AuditActor; branches?: string[] }) {
   const k = await one(c, `SELECT id, name_ar FROM food_kinds WHERE id = $1`, [a.kindId]);
   if (!k) throw new DomainError('NOT_FOUND');
   await c.query(`SELECT id FROM food_lots WHERE user_id = $1 AND closed_at IS NULL ORDER BY id FOR UPDATE`, [a.driverId]);
   if (a.qty > 0) {
     const { settings } = await getRest(c);
     const lot = await one(c,
-      `INSERT INTO food_lots (user_id, kind_id, qty, remaining, expires_at) VALUES ($1,$2,$3,$3, now() + make_interval(hours => $4)) RETURNING id`,
-      [a.driverId, a.kindId, a.qty, settings.foodValidHours]);
+      `INSERT INTO food_lots (user_id, kind_id, qty, remaining, expires_at, branches) VALUES ($1,$2,$3,$3, now() + make_interval(hours => $4), $5::uuid[]) RETURNING id`,
+      [a.driverId, a.kindId, a.qty, settings.foodValidHours, branchSet(a.branches)]);
     await entry(c, { userId: a.driverId, kindId: a.kindId, lotId: lot.id, qty: a.qty, reason: 'adjust', note: a.reason, actorId: a.actor.userId });
   } else {
     let need = -a.qty;
@@ -314,7 +320,7 @@ export async function adjustFood(c: Db, a: { driverId: string; kindId: string; q
       need -= take;
     }
   }
-  await audit(c, a.actor, 'food.adjust', 'user', a.driverId, { kind_id: a.kindId, qty: a.qty, reason: a.reason });
+  await audit(c, a.actor, 'food.adjust', 'user', a.driverId, { kind_id: a.kindId, qty: a.qty, reason: a.reason, ...(a.qty > 0 && a.branches?.length ? { branch_ids: branchSet(a.branches) } : {}) });
   await notifyUser(c, a.driverId, 'food', a.qty > 0 ? 'أضافت الإدارة إلى وجبتك' : 'عدّلت الإدارة وجبتك', `${k.name_ar} ${a.qty > 0 ? '+' : ''}${a.qty}. ${a.reason}`, {});
 }
 

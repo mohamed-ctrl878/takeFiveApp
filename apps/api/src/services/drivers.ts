@@ -5,7 +5,7 @@ import { encryptField, lookupHash } from '../lib/crypto.js';
 import { resolveCard } from './cards.js';
 import { isManualToken, resolveManual } from './manual-id.js';
 import { objectExists } from '../lib/storage.js';
-import { ensureDriverWallets } from '../ledger/ledger.js';
+import { balances, ensureDriverWallets } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
 import { rewardOptions } from './reward-table.js';
@@ -49,11 +49,11 @@ export async function registerDriver(c: Db, userId: string, input: RegisterInput
       throw new DomainError('VALIDATION_FAILED', 'ID card photo is required', { field: 'id_image_key' });
     }
     // Companions can never hold cash: an account that somehow has some keeps its driver type.
-    const egp = await one(c, `SELECT balance FROM wallets WHERE user_id = $1 AND code = 'EGP'`, [userId]);
+    const egp = await one(c, `SELECT sum(balance) AS balance FROM wallets WHERE user_id = $1 AND code = 'EGP'`, [userId]);
     if (Number(egp?.balance ?? 0) > 0) throw new DomainError('INVALID_STATE', 'Account holds a cash balance');
     // A place worker holds no points either.
     if (input.memberType === 'worker') {
-      const pts = await one(c, `SELECT balance FROM wallets WHERE user_id = $1 AND code = 'POINTS'`, [userId]);
+      const pts = await one(c, `SELECT sum(balance) AS balance FROM wallets WHERE user_id = $1 AND code = 'POINTS'`, [userId]);
       if (Number(pts?.balance ?? 0) > 0) throw new DomainError('INVALID_STATE', 'Account holds points');
     }
     const reward = await one(c, `SELECT id FROM vehicle_classes WHERE member_type = $1`, [input.memberType]);
@@ -296,7 +296,8 @@ export async function consumeNonce(c: Db, p: QrPayload, purpose: 'REWARD' | 'PUR
 }
 
 /** Driver card shown to the scanner after a scan (FR-5). */
-export async function driverCard(c: Db, driverId: string) {
+/** What the cashier sees after a scan. `at`: the cashier's branch (the balance and the wait are that branch's). */
+export async function driverCard(c: Db, driverId: string, at: string | null) {
   const { settings } = await getRest(c);
   const d = await one(c,
     `SELECT u.id, u.name, u.phone, p.member_type, p.plate, vc.reward_points
@@ -305,8 +306,9 @@ export async function driverCard(c: Db, driverId: string) {
      WHERE u.id = $1`, [driverId]);
   if (!d) throw new DomainError('NOT_FOUND', 'Driver not found');
   const last = await one(c,
-    `SELECT occurred_at FROM visits WHERE driver_id = $1 AND (txn_id IS NOT NULL OR food_units > 0) ORDER BY occurred_at DESC LIMIT 1`, [driverId]);
-  const bal = await many(c, `SELECT code, balance FROM wallets WHERE user_id = $1`, [driverId]);
+    `SELECT occurred_at FROM visits WHERE driver_id = $1 AND (txn_id IS NOT NULL OR food_units > 0) AND ($2::uuid IS NULL OR branch_id = $2)
+     ORDER BY occurred_at DESC LIMIT 1`, [driverId, at]);
+  const bal = await balances(c, driverId, at);
   const nextEligible = last ? new Date(new Date(last.occurred_at).getTime() + settings.cooldownMinutes * 60_000) : null;
   return {
     driver_id: d.id,
@@ -320,9 +322,6 @@ export async function driverCard(c: Db, driverId: string) {
     companion_points: (d.reward_points ?? null) as number | null,
     options: d.member_type === 'driver' ? await rewardOptions(c) : null,
     cooldown: { active: nextEligible !== null && nextEligible > new Date(), next_eligible_at: nextEligible && nextEligible > new Date() ? nextEligible.toISOString() : null },
-    balance: {
-      points: bal.find((b) => b.code === 'POINTS')?.balance ?? 0,
-      cash_minor: bal.find((b) => b.code === 'EGP')?.balance ?? 0,
-    },
+    balance: bal,
   };
 }

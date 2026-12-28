@@ -57,7 +57,7 @@ scannerRouter.post('/kitchen/scan', requireStation('kitchen'), h(async (req, res
        WHERE u.id = $1 AND u.status = 'active' AND p.verification_status = 'approved'`, [p.mid]);
     if (!person) throw new DomainError('DRIVER_NOT_ACTIVE', 'Account is not active');
     await ensureWorkerDay(c, p.mid);
-    return { body: { person, card_serial: p.cardSerial ?? null, manual: !!p.manualId, wallet: await foodWallet(c, p.mid, counter(req)), cashier_extra_left: await cashierExtraLeft(c, a.userId) }, used: p.realtime };
+    return { body: { person, card_serial: p.cardSerial ?? null, manual: !!p.manualId, wallet: await foodWallet(c, p.mid, counter(req), a.branchId ?? null), cashier_extra_left: await cashierExtraLeft(c, a.userId) }, used: p.realtime };
   });
   emitRealtime(r.used);
   res.json(r.body);
@@ -74,7 +74,7 @@ scannerRouter.post('/kitchen/redeem', requireStation('kitchen'), h(async (req, r
     const x = await redeemFood(c, {
       driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, lines: b.lines.map((l) => ({ itemId: l.item_id, qty: l.qty })),
       allowExtra: b.allow_extra, reason: b.reason, clientEventId: b.client_event_id, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
-      station: counter(req),
+      station: counter(req), at: a.branchId ?? null,
     });
     return { ...x, receipt: await orderReceipt(c, x.orderId, a.userId), used: p.realtime };
   });
@@ -93,7 +93,7 @@ scannerRouter.post('/kitchen/extra-requests', requireStation('kitchen'), h(async
     const row = await requestExtra(c, {
       clientKey: b.client_key, driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null,
       lines: b.lines.map((l) => ({ itemId: l.item_id, qty: l.qty })), reason: b.reason, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
-      station: counter(req),
+      station: counter(req), at: a.branchId ?? null,
     });
     return { row, replayed: false };
   });
@@ -195,7 +195,7 @@ scannerRouter.post('/scan', h(async (req, res) => {
   const r = await tx(async (c) => {
     const p = await scanDriverQr(c, b.qr, auth(req).userId);
     // What this cashier may still give today above the table without approval (gate extra).
-    return { card: { ...(await driverCard(c, p.mid)), card_serial: p.cardSerial ?? null, manual: !!p.manualId, extra_left: await gateExtraLeft(c, auth(req).userId), deduct_left: await gateDeductLeft(c, auth(req).userId) }, used: p.realtime };
+    return { card: { ...(await driverCard(c, p.mid, auth(req).branchId ?? null)), card_serial: p.cardSerial ?? null, manual: !!p.manualId, extra_left: await gateExtraLeft(c, auth(req).userId), deduct_left: await gateDeductLeft(c, auth(req).userId) }, used: p.realtime };
   });
   emitRealtime(r.used);
   res.json(r.card);
@@ -244,7 +244,7 @@ scannerRouter.post('/rewards', h(async (req, res) => {
       actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
     });
     return {
-      ...g, realtime: [...g.realtime, ...w.realtime], driver_balance: await balances(c, p.mid),
+      ...g, realtime: [...g.realtime, ...w.realtime], driver_balance: await balances(c, p.mid, a.branchId ?? null),
       cash_out: { id: w.withdrawal.id, amount_minor: w.withdrawal.amount_minor, reference: w.withdrawal.reference },
     };
   });

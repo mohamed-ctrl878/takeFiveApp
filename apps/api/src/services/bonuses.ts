@@ -5,6 +5,7 @@ import { audit, type AuditActor } from './audit.js';
 import { giveFoodBonus } from './food.js';
 import { notifyUser } from './notify.js';
 import { getRest } from './settings.js';
+import { assertBranches } from './branches.js';
 
 /**
  * Bonuses from the administration: points, cash or food (N of a food kind, valid for a set time) to one person or a group, once or every N days / weeks / months.
@@ -25,6 +26,8 @@ export interface BonusInput {
   starts_at?: Date | null; ends_at?: Date | null;
   /** FOOD only: which kind, and how long it stays valid after it is given. */
   food_kind_id?: string | null; food_valid_hours?: number | null;
+  /** Where it can be used (none = every branch). */
+  branch_ids?: string[];
 }
 
 const amountText = (asset: Asset, n: number) => (asset === 'POINTS' ? `${n} نقطة` : `${(n / 100).toFixed(2)} ج.م`);
@@ -88,7 +91,8 @@ function check(input: BonusInput): void {
   if (!repeat && input.ends_at) bad('ends_at', 'A one-time bonus has no end');
 }
 
-const SELECT = `SELECT b.*, cu.name AS created_by_name, fk.name_ar AS food_kind_name,
+const SELECT = `SELECT b.*, b.branch_ids::text[] AS branch_ids, cu.name AS created_by_name, fk.name_ar AS food_kind_name,
+    ARRAY(SELECT br.name_ar FROM branches br WHERE br.id = ANY(b.branch_ids) ORDER BY br.sort, br.created_at) AS branch_names,
     (SELECT count(*)::int FROM bonus_runs r WHERE r.bonus_id = b.id) AS runs,
     (SELECT COALESCE(sum(r.total), 0)::bigint FROM bonus_runs r WHERE r.bonus_id = b.id) AS paid_total,
     (SELECT row_to_json(x) FROM (SELECT r.created_at, r.recipients, r.total FROM bonus_runs r WHERE r.bonus_id = b.id ORDER BY r.due_at DESC LIMIT 1) x) AS last_run,
@@ -129,16 +133,18 @@ export async function createBonus(c: Db, input: BonusInput, actor: AuditActor): 
   }
   const starts = input.starts_at ?? new Date();
   const food = input.asset === 'FOOD';
+  const where = await assertBranches(c, input.branch_ids ?? []);
   const b = await one(c,
-    `INSERT INTO bonuses (title, asset, amount, target, member_types, driver_ids, top_n, only_visited, every_n, every_unit, starts_at, ends_at, next_run_at, created_by, food_kind_id, food_valid_hours)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$11,$13,$14,$15) RETURNING *`,
+    `INSERT INTO bonuses (title, asset, amount, target, member_types, driver_ids, top_n, only_visited, every_n, every_unit, starts_at, ends_at, next_run_at, created_by, food_kind_id, food_valid_hours, branch_ids)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$11,$13,$14,$15,$16::uuid[]) RETURNING *, branch_ids::text[] AS branch_ids`,
     [input.title.trim(), input.asset, input.amount, input.target, input.target === 'types' ? input.member_types : [], input.target === 'list' ? [...new Set(input.driver_ids)] : [],
      input.target === 'top' ? input.top_n : null, !!input.only_visited, input.every_n ?? null, input.every_unit ?? null, starts, input.ends_at ?? null, actor.userId,
-     food ? input.food_kind_id : null, food ? input.food_valid_hours : null]);
+     food ? input.food_kind_id : null, food ? input.food_valid_hours : null, where]);
   await audit(c, actor, 'bonus.create', 'bonus', b.id, {
     title: b.title, asset: b.asset, amount: Number(b.amount), target: b.target, member_types: b.member_types, driver_ids: b.driver_ids, top_n: b.top_n,
     only_visited: b.only_visited, every_n: b.every_n, every_unit: b.every_unit, starts_at: b.starts_at, ends_at: b.ends_at,
     ...(food ? { food_kind_id: b.food_kind_id, food_valid_hours: b.food_valid_hours } : {}),
+    ...(where.length ? { branch_ids: where } : {}),
   });
   if (starts <= new Date()) await runBonus(c, b); // starts now: paid at once
   return bonusView(c, b.id);
@@ -155,23 +161,28 @@ async function runBonus(c: Db, b: any): Promise<void> {
     [b.id, due, p.from, p.to]);
   if (run) {
     const ids = await recipients(c, b, p.from, p.to);
+    // Usable only in some branches: the person is told where.
+    const names: string[] = b.branch_ids?.length
+      ? (await many(c, `SELECT name_ar FROM branches WHERE id = ANY($1::uuid[]) ORDER BY sort, created_at`, [b.branch_ids])).map((r) => r.name_ar)
+      : [];
+    const where = names.length ? ` · تُصرف في: ${names.join('، ')}` : '';
     if (b.asset === 'FOOD') {
       // Food: a lot per person, valid for the bonus's time, received at the counter.
       const kind = (await one(c, `SELECT name_ar FROM food_kinds WHERE id = $1`, [b.food_kind_id])).name_ar as string;
       for (const driverId of ids) {
-        const lot = await giveFoodBonus(c, { userId: driverId, kindId: b.food_kind_id, qty: amount, hours: b.food_valid_hours, note: b.title, actorId: b.created_by });
+        const lot = await giveFoodBonus(c, { userId: driverId, kindId: b.food_kind_id, qty: amount, hours: b.food_valid_hours, note: b.title, actorId: b.created_by, branches: b.branch_ids ?? [] });
         await c.query(`INSERT INTO bonus_payouts (run_id, driver_id, amount, food_lot_id) VALUES ($1,$2,$3,$4)`, [run.id, driverId, amount, lot.lotId]);
-        await notifyUser(c, driverId, 'food', `مكافأة: ${b.title}`, `${kind} × ${amount}. تستلمها بمسح رمزك عند كاشير الطعام أو المشروبات`, { bonus_id: b.id, expires_at: lot.expiresAt });
+        await notifyUser(c, driverId, 'food', `مكافأة: ${b.title}`, `${kind} × ${amount}. تستلمها بمسح رمزك عند كاشير الطعام أو المشروبات${where}`, { bonus_id: b.id, expires_at: lot.expiresAt });
       }
     }
     for (const driverId of b.asset === 'FOOD' ? [] : ids) {
       const r = await post(c, {
         kind: 'ADJUSTMENT', idempotencyKey: `bonus:${run.id}:${driverId}`, actorId: b.created_by, sourceType: 'bonus', sourceId: b.id,
         occurredAt: new Date(), meta: { run_id: run.id, title: b.title },
-        legs: [{ system: b.asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP', asset: b.asset, amount: -amount }, { driver: driverId, asset: b.asset, amount }],
+        legs: [{ system: b.asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP', asset: b.asset, amount: -amount }, { driver: driverId, asset: b.asset, amount, branches: b.branch_ids ?? [] }],
       });
       await c.query(`INSERT INTO bonus_payouts (run_id, driver_id, amount, txn_id) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [run.id, driverId, amount, r.txnId]);
-      if (!r.replayed) await notifyUser(c, driverId, 'grant', `مكافأة: ${b.title}`, `تمت إضافة ${amountText(b.asset, amount)} إلى رصيدك`, { asset: b.asset, amount, bonus_id: b.id });
+      if (!r.replayed) await notifyUser(c, driverId, 'grant', `مكافأة: ${b.title}`, `تمت إضافة ${amountText(b.asset, amount)} إلى رصيدك${where}`, { asset: b.asset, amount, bonus_id: b.id });
     }
     await c.query(`UPDATE bonus_runs SET recipients = $2, total = $3 WHERE id = $1`, [run.id, ids.length, ids.length * amount]);
     await audit(c, { role: 'system' }, 'bonus.run', 'bonus', b.id, { title: b.title, asset: b.asset, amount, recipients: ids.length, total: ids.length * amount, due_at: due });
@@ -188,7 +199,7 @@ async function runBonus(c: Db, b: any): Promise<void> {
 
 /** Worker: pays every active bonus whose time has come. */
 export async function runDueBonuses(c: Db): Promise<number> {
-  const due = await many(c, `SELECT * FROM bonuses WHERE status = 'active' AND next_run_at <= now() ORDER BY next_run_at LIMIT 20 FOR UPDATE SKIP LOCKED`);
+  const due = await many(c, `SELECT *, branch_ids::text[] AS branch_ids FROM bonuses WHERE status = 'active' AND next_run_at <= now() ORDER BY next_run_at LIMIT 20 FOR UPDATE SKIP LOCKED`);
   for (const b of due) await runBonus(c, b);
   return due.length;
 }

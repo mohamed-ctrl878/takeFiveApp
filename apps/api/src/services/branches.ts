@@ -28,6 +28,20 @@ export async function assertInScope(c: Db, req: Request, table: string, id: stri
   return r.branch_id;
 }
 
+/** The branch a cashier works in (the main branch for anyone without one): where what they record belongs. */
+export async function branchOf(c: Db, userId: string): Promise<string> {
+  return (await one(c, `SELECT COALESCE((SELECT branch_id FROM users WHERE id = $1), main_branch()) AS id`, [userId])).id;
+}
+
+/** Checks branch ids from a form (where a bonus or an addition may be used); returns them sorted. */
+export async function assertBranches(c: Db, ids: string[]): Promise<string[]> {
+  const set = [...new Set(ids.map((x) => x.toLowerCase()))].sort();
+  if (!set.length) return set;
+  const n = (await one(c, `SELECT count(*)::int AS n FROM branches WHERE id = ANY($1::uuid[])`, [set])).n;
+  if (n !== set.length) throw new DomainError('VALIDATION_FAILED', 'Unknown branch', { field: 'branch_ids' });
+  return set;
+}
+
 /** For settings shared by every branch (prices, rewards, kinds, reasons...): not for a branch manager. */
 export const allBranches: RequestHandler = (req, _res, next) => {
   next(scopeOf(req) ? new DomainError('FORBIDDEN', 'Branch managers cannot change what all branches share') : undefined);

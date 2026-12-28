@@ -93,7 +93,7 @@ describe('rewards', () => {
     expect(cd.body.code).toBe('COOLDOWN_ACTIVE');
     expect(cd.body.next_eligible_at).toBeTruthy();
     const w = await api().get('/v1/driver/wallet').set(bearer(driver.token));
-    expect(w.body).toEqual({ points: 30, cash_minor: 8000 });
+    expect(w.body).toMatchObject({ points: 30, cash_minor: 8000 });
     const h = await api().get('/v1/driver/transactions').set(bearer(driver.token));
     expect(h.body.items).toHaveLength(2);
   });
@@ -169,7 +169,7 @@ describe('purchases with driver confirmation', () => {
       .send({ kid: driver.kid, signature: await driver.sign(o.body.confirm_message) });
     expect(c.status).toBe(200);
     expect(c.body.status).toBe('paid');
-    expect((await api().get('/v1/driver/wallet').set(bearer(driver.token))).body).toEqual({ points: 10, cash_minor: 8000 });
+    expect((await api().get('/v1/driver/wallet').set(bearer(driver.token))).body).toMatchObject({ points: 10, cash_minor: 8000 });
 
     // cigarettes (90 EGP) exceed the 80 EGP cash balance
     const cigOrder = await api().post('/v1/scanner/orders').set(bearer(scanner.token))
@@ -179,7 +179,7 @@ describe('purchases with driver confirmation', () => {
       .send({ client_event_id: uuid(), qr: await driver.qr(), pay_asset: 'EGP', items: [{ item_id: tea, qty: 1 }] });
     await api().post(`/v1/driver/orders/${cash.body.order_id}/confirm`).set(bearer(driver.token))
       .send({ kid: driver.kid, signature: await driver.sign(cash.body.confirm_message) });
-    expect((await api().get('/v1/driver/wallet').set(bearer(driver.token))).body).toEqual({ points: 10, cash_minor: 6500 });
+    expect((await api().get('/v1/driver/wallet').set(bearer(driver.token))).body).toMatchObject({ points: 10, cash_minor: 6500 });
   });
 
   it('expired orders cannot be confirmed; declined orders are cancelled', async () => {

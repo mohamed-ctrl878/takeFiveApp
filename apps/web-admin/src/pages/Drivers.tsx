@@ -5,6 +5,7 @@ import {
   errorText, fmtAsset, ApiError, compressImage, isCompanion, isWorker, MEMBER_TYPE_AR, MEMBER_TYPES, Notice, type MemberType,
 } from '@tf/web-common';
 import { ArrowRight, Car, Check, Eye, Gift, IdCard, Image as ImageIcon, KeyRound, Scale, ScanText, Smartphone, UserPlus, UtensilsCrossed, X } from 'lucide-react';
+import { BranchPick, useBranches, whereText } from '../BranchPick';
 import { api, isOwner, latinNumber } from '../lib';
 import { MemberCard } from './Cards';
 
@@ -195,6 +196,15 @@ export function DriverDetail() {
             {!isWorker(x.member_type) && <><dt>النقاط</dt><dd>{fmtPoints(x.balance.points)}</dd></>}
             {!companion && <><dt>النقدي</dt><dd>{fmtMoney(x.balance.cash_minor)}</dd></>}
           </dl>
+          {!isWorker(x.member_type) && x.branch_balances?.length > 1 && x.pockets?.length > 0 && (
+            <div className="stack" style={{ gap: 4, marginTop: 8 }} data-testid="driver-pockets">
+              <b className="small">أين يُستخدم الرصيد</b>
+              <ul className="list">{x.pockets.map((p: any, i: number) => (
+                <li key={i}><span className="grow">{whereText(p.branch_names)}</span><span className="amount">{fmtAsset(p.amount, p.asset)}</span></li>
+              ))}</ul>
+              <div className="muted small">ما يكسبه في فرع يُستخدم في نفس الفرع؛ المكافآت في الفروع المحددة لها.</div>
+            </div>
+          )}
         </div>
         <div className="card">
           <div className="card-head"><h2><ImageIcon {...ic} />{imageTitle}</h2></div>
@@ -272,6 +282,7 @@ function FoodWallet({ userId, name }: { userId: string; name: string }) {
   const [kind, setKind] = useState('');
   const [qty, setQty] = useState('');
   const [why, setWhy] = useState('');
+  const [where, setWhere] = useState<string[]>([]);
   if (!f.data) return f.error ? <ErrorBox error={f.error} /> : null;
   const { wallet, history } = f.data;
   const n = Number(latinNumber(qty));
@@ -291,11 +302,12 @@ function FoodWallet({ userId, name }: { userId: string; name: string }) {
           <Field label="السبب"><input value={why} maxLength={300} onChange={(e) => setWhy(e.target.value)} /></Field>
           <ActionButton disabled={!valid} confirm={`${n > 0 ? 'إضافة' : 'خصم'} ${Math.abs(n)} ${wallet.kinds.find((k: any) => k.id === kind)?.name_ar ?? ''} ${n > 0 ? 'إلى' : 'من'} ${name}؟`}
             done="تم تعديل الوجبة" onClick={async () => {
-              await api.post(`/v1/admin/drivers/${userId}/food-adjust`, { food_kind_id: kind, qty: n, reason: why.trim() });
-              setQty(''); setWhy(''); await f.reload();
+              await api.post(`/v1/admin/drivers/${userId}/food-adjust`, { food_kind_id: kind, qty: n, reason: why.trim(), ...(n > 0 ? { branch_ids: where } : {}) });
+              setQty(''); setWhy(''); setWhere([]); await f.reload();
             }}>تعديل</ActionButton>
         </div>
       )}
+      {wallet.kinds.length > 0 && n > 0 && <BranchPick value={where} onChange={setWhere} label="تُستلم في" hint="بدون اختيار = كل الفروع" />}
       {history.length > 0 && (
         <details style={{ marginTop: 8 }}>
           <summary className="muted">آخر الحركات</summary>
@@ -314,6 +326,9 @@ function Grant({ id, name, typeAr, pointsOnly, onDone }: { id: string; name: str
   const [asset, setAsset] = useState<'POINTS' | 'EGP'>('POINTS');
   const [value, setValue] = useState('');
   const [note, setNote] = useState('');
+  const [where, setWhere] = useState<string[]>([]);
+  const branches = useBranches();
+  const whereNames = whereText(branches.filter((b) => where.includes(b.id)).map((b) => b.name_ar));
   const [key, setKey] = useState(uuidv7); // renewed after each success, so a retry never pays twice but a new grant always counts
   const v = latinNumber(value);
   const valid = (asset === 'POINTS' ? /^\d{1,8}$/ : /^\d{1,6}(\.\d{1,2})?$/).test(v) && Number(v) > 0;
@@ -327,12 +342,13 @@ function Grant({ id, name, typeAr, pointsOnly, onDone }: { id: string; name: str
         {!pointsOnly && <Field label="النوع"><select value={asset} onChange={(e) => setAsset(e.target.value as 'POINTS' | 'EGP')}><option value="POINTS">نقاط</option><option value="EGP">رصيد مالي (ج.م)</option></select></Field>}
         <Field label={asset === 'POINTS' ? 'عدد النقاط' : 'المبلغ بالجنيه'}><input inputMode={asset === 'POINTS' ? 'numeric' : 'decimal'} value={value} onChange={(e) => setValue(e.target.value)} /></Field>
         <Field label="ملاحظة (اختياري)"><input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} /></Field>
-        <ActionButton className="btn brand" disabled={!valid} confirm={`منح ${what} إلى ${name}؟`} confirmBody={`الممنوح: ${name} (${typeAr}) · ${asset === 'POINTS' ? 'نقاط' : 'رصيد مالي'}: ${what}`}
+        <ActionButton className="btn brand" disabled={!valid} confirm={`منح ${what} إلى ${name}؟`} confirmBody={`الممنوح: ${name} (${typeAr}) · ${asset === 'POINTS' ? 'نقاط' : 'رصيد مالي'}: ${what}${branches.length > 1 ? ` · يُستخدم في: ${whereNames}` : ''}`}
           onClick={async () => {
-            await api.post(`/v1/admin/drivers/${id}/grants`, { asset, amount, note: note.trim() || undefined }, { 'Idempotency-Key': `${key}-${asset}-${amount}` });
-            toast(`تم منح ${what} إلى ${name}`); setKey(uuidv7()); setValue(''); setNote(''); onDone();
+            await api.post(`/v1/admin/drivers/${id}/grants`, { asset, amount, note: note.trim() || undefined, branch_ids: where }, { 'Idempotency-Key': `${key}-${asset}-${amount}-${where.join(',')}` });
+            toast(`تم منح ${what} إلى ${name}`); setKey(uuidv7()); setValue(''); setNote(''); setWhere([]); onDone();
           }}>منح</ActionButton>
       </div>
+      <BranchPick value={where} onChange={setWhere} />
       {value !== '' && !valid && <p className="inline-error">{asset === 'POINTS' ? 'اكتب رقماً صحيحاً أكبر من صفر' : 'اكتب مبلغاً صحيحاً أكبر من صفر'}</p>}
     </div>
   );
@@ -340,7 +356,10 @@ function Grant({ id, name, typeAr, pointsOnly, onDone }: { id: string; name: str
 
 /** Owner-only manual adjustment with a mandatory reason (T8); always audited and alerted. */
 function Adjustment({ driverId, pointsOnly, onDone }: { driverId: string; pointsOnly: boolean; onDone: () => void }) {
-  const [f, setF] = useState({ asset: 'POINTS', amount: '', reason: '' });
+  const [f, setF] = useState({ asset: 'POINTS', amount: '', reason: '', from: '' });
+  const [where, setWhere] = useState<string[]>([]);
+  const branches = useBranches();
+  const minus = latinNumber(f.amount).trim().startsWith('-');
   const [key, setKey] = useState(uuidv7);
   const [error, setError] = useState<unknown>();
   return (
@@ -355,11 +374,19 @@ function Adjustment({ driverId, pointsOnly, onDone }: { driverId: string; points
           setError(undefined);
           const amount = f.asset === 'EGP' ? toMinor(f.amount) : Math.round(Number(f.amount));
           try {
-            await api.post('/v1/admin/adjustments', { driver_id: driverId, asset: f.asset, amount, reason: f.reason }, { 'Idempotency-Key': `${key}-${f.asset}-${amount}` });
-            toast('تم تنفيذ التعديل'); setKey(uuidv7()); setF({ ...f, amount: '', reason: '' }); onDone();
+            await api.post('/v1/admin/adjustments', { driver_id: driverId, asset: f.asset, amount, reason: f.reason, ...(amount > 0 ? { branch_ids: where } : { branch_id: f.from || null }) },
+              { 'Idempotency-Key': `${key}-${f.asset}-${amount}` });
+            toast('تم تنفيذ التعديل'); setKey(uuidv7()); setF({ ...f, amount: '', reason: '' }); setWhere([]); onDone();
           } catch (e) { setError(e); }
         }}>تنفيذ</ActionButton>
       </div>
+      {minus ? branches.length > 1 && (
+        <Field label="يُخصم من رصيد" hint="من أي فرع: يبدأ بما يخص فرعاً واحداً، وآخره ما يُستخدم في كل الفروع">
+          <select value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })}>
+            <option value="">أي فرع</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name_ar}</option>)}
+          </select>
+        </Field>
+      ) : <BranchPick value={where} onChange={setWhere} />}
 
       <ErrorBox error={error} />
     </div>

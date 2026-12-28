@@ -4,6 +4,7 @@ import { Eye, Gift, History, Plus, Search, X } from 'lucide-react';
 import {
   ActionButton, askConfirm, Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtNum, ic, MEMBER_TYPE_AR, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad,
 } from '@tf/web-common';
+import { BranchPick, useBranches, whereText } from '../BranchPick';
 import { api, isOwner, latinNumber } from '../lib';
 
 type Asset = 'POINTS' | 'EGP' | 'FOOD';
@@ -54,7 +55,7 @@ export function Bonuses() {
             <tbody>{list.data.map((b) => (<Fragment key={b.id}>
               <tr>
                 <td><b>{b.title}</b><div className="muted small">{b.created_by_name} · {fmtDateTime(b.created_at)}</div></td>
-                <td>{targetText(b)}</td>
+                <td>{targetText(b)}{b.branch_names?.length > 0 && <div className="muted small">تُصرف في: {whereText(b.branch_names)}</div>}</td>
                 <td className="num"><b>{amountOf(Number(b.amount), b.asset, b.food_kind_name)}</b>{b.asset === 'FOOD' && <div className="muted small">صالحة {validText(b.food_valid_hours)}</div>}</td>
                 <td>{everyText(b.every_n, b.every_unit)}{b.only_visited && <div className="muted small">لمن وصل في الفترة فقط</div>}{b.ends_at && <div className="muted small">حتى {fmtDateTime(b.ends_at)}</div>}</td>
                 <td>{b.next_run_at ? fmtDateTime(b.next_run_at) : '—'}</td>
@@ -93,8 +94,10 @@ function Runs({ id, asset, kind }: { id: string; asset: Asset; kind?: string | n
 
 function BonusForm({ onSaved }: { onSaved: () => unknown }) {
   const blank = { title: '', asset: 'EGP' as Asset, amount: '', target: 'drivers' as Target, types: ['driver'] as string[], people: [] as { id: string; name: string }[],
-    top: '3', foodKind: '', valid: '7', validUnit: 'day' as 'hour' | 'day', repeat: false, every: '1', unit: 'month' as Unit, starts: '', ends: '', onlyVisited: false };
+    top: '3', foodKind: '', valid: '7', validUnit: 'day' as 'hour' | 'day', repeat: false, every: '1', unit: 'month' as Unit, starts: '', ends: '', onlyVisited: false, where: [] as string[] };
   const [f, setF] = useState(blank);
+  const branches = useBranches();
+  const whereNames = whereText(branches.filter((b) => f.where.includes(b.id)).map((b) => b.name_ar));
   const kinds = useLoad(() => api.get<{ kinds: { id: string; name_ar: string; active: boolean }[] }>('/v1/admin/food'));
   const foodKinds = (kinds.data?.kinds ?? []).filter((k) => k.active);
   const kindName = foodKinds.find((k) => k.id === f.foodKind)?.name_ar;
@@ -117,6 +120,7 @@ function BonusForm({ onSaved }: { onSaved: () => unknown }) {
     ...(f.target === 'top' ? { top_n: Number(latinNumber(f.top)) || 0 } : {}),
     ...(f.repeat ? { every_n: Number(latinNumber(f.every)) || 0, every_unit: f.unit, only_visited: f.onlyVisited, ends_at: toIso(f.ends) } : {}),
     starts_at: toIso(f.starts),
+    branch_ids: f.where,
   });
   const ready = f.title.trim().length >= 2 && amount > 0 && (f.asset !== 'FOOD' || (!!f.foodKind && validHours > 0)) && (f.target !== 'list' || f.people.length > 0) && (f.target !== 'types' || body().member_types!.length > 0);
 
@@ -131,7 +135,7 @@ function BonusForm({ onSaved }: { onSaved: () => unknown }) {
       const now = !f.starts || new Date(f.starts) <= new Date();
       const ok = await askConfirm(`حفظ مكافأة «${f.title.trim()}»؟`, {
         confirmText: now ? 'حفظ وصرف الآن' : 'حفظ',
-        body: <div data-testid="bonus-confirm">{amountOf(amount, f.asset, kindName)} لكل شخص{f.asset === 'FOOD' ? ` (صالحة ${validText(validHours)})` : ''} · {everyText(f.repeat ? Number(latinNumber(f.every)) : null, f.repeat ? f.unit : null)}<br />
+        body: <div data-testid="bonus-confirm">{amountOf(amount, f.asset, kindName)} لكل شخص{f.asset === 'FOOD' ? ` (صالحة ${validText(validHours)})` : ''} · {everyText(f.repeat ? Number(latinNumber(f.every)) : null, f.repeat ? f.unit : null)}{branches.length > 1 ? ` · تُصرف في: ${whereNames}` : ''}<br />
           {now ? `تُصرف الآن لـ ${fmtNum(p.recipients)} شخص بإجمالي ${amountOf(p.total, f.asset, kindName)}.` : `أول صرف: ${fmtDateTime(toIso(f.starts)!)}. لو صُرفت الآن لاستحقها ${fmtNum(p.recipients)} شخص.`}</div>,
       });
       if (!ok) return;
@@ -166,6 +170,9 @@ function BonusForm({ onSaved }: { onSaved: () => unknown }) {
           <option value="drivers">كل السائقين</option><option value="types">حسب نوع الحساب</option><option value="list">أشخاص بأسمائهم</option><option value="top">أوائل ترتيب الوصول مع وفد</option>
         </select></Field>
       </div>
+
+      <BranchPick value={f.where} onChange={(where) => set({ where })} label="الفروع التي تُصرف فيها"
+        hint="بدون اختيار = كل الفروع. المكافأة للشخص نفسه، يستخدمها في الفروع المختارة فقط." />
 
       {f.target === 'types' && (
         <div className="row" style={{ flexWrap: 'wrap', gap: 12 }}>

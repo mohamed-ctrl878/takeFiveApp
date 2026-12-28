@@ -5,6 +5,7 @@ import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
 import { assertReason } from './reasons.js';
 import { getRest } from './settings.js';
+import { branchOf } from './branches.js';
 
 type Asset = 'POINTS' | 'EGP';
 type Direction = 'add' | 'deduct';
@@ -99,7 +100,7 @@ export async function requestGrant(c: Db, a: {
   // (after the replay check: a repeated tap of a done deduction must not fail on the lower balance)
   if (direction === 'deduct') {
     // Asking for more than the balance would only fail later at approval: refuse now.
-    const bal = await balances(c, a.driverId);
+    const bal = await balances(c, a.driverId, await branchOf(c, a.scannerId)); // what can be used in the cashier's branch
     if (a.amount > (a.asset === 'POINTS' ? bal.points : bal.cash_minor)) throw new DomainError('INSUFFICIENT_FUNDS', 'Balance too low', { asset: a.asset });
   }
   await audit(c, a.actor, 'grant_request.create', 'grant_request', r.id, { asset: a.asset, amount: a.amount, reason, source, visit_id: a.visitId, direction });
@@ -139,7 +140,9 @@ async function approve(c: Db, g: any, actor: AuditActor, auto: boolean): Promise
   const txnId = (await post(c, {
     kind: 'ADJUSTMENT', idempotencyKey: `grant-request:${g.id}`, actorId: actor.userId, sourceType: 'grant_request', sourceId: g.id,
     occurredAt: new Date(), meta: { note: g.reason, requested_by: g.requested_by, direction: g.direction, ...(auto ? { auto_approved: true } : {}) },
-    legs: [{ system: asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP', asset, amount: -signed }, { driver: g.driver_id, asset, amount: signed }],
+    // In the branch of the cashier who asked: added to that branch's pocket, or taken from what can be used there.
+    legs: [{ system: asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP', asset, amount: -signed },
+      deduct ? { driver: g.driver_id, asset, amount: signed, at: g.branch_id } : { driver: g.driver_id, asset, amount: signed, branches: [g.branch_id] }],
   })).txnId;
   await c.query(`UPDATE grant_requests SET status = 'approved', decided_by = $2, decided_at = now(), txn_id = $3, auto_approved = $4 WHERE id = $1`,
     [g.id, actor.userId, txnId, auto]);
@@ -147,7 +150,7 @@ async function approve(c: Db, g: any, actor: AuditActor, auto: boolean): Promise
     { asset, amount, direction: g.direction, from: 'pending', to: 'approved', txn_id: txnId });
   if (deduct) await notifyUser(c, g.driver_id, 'deduct', 'خصم من رصيدك', `تم خصم ${amountText(asset, amount)} من رصيدك. السبب: ${g.reason}`, { asset, amount });
   else await notifyUser(c, g.driver_id, 'grant', 'إضافة إلى رصيدك', `تمت إضافة ${amountText(asset, amount)} إلى رصيدك`, { asset, amount });
-  return [{ userId: g.driver_id, event: 'wallet.updated', data: { balance: await balances(c, g.driver_id), reason: deduct ? 'deduct' : 'grant' } }];
+  return [{ userId: g.driver_id, event: 'wallet.updated', data: { balance: await balances(c, g.driver_id, g.branch_id), reason: deduct ? 'deduct' : 'grant' } }];
 }
 
 /** Owner/admin decision. Approval posts to the ledger once, in the same transaction as the status change. */

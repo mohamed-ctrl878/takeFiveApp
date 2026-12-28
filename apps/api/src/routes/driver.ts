@@ -5,7 +5,7 @@ import { many, one, pool, tx } from '../db.js';
 import { h } from '../http/async.js';
 import { actorOf, idempotencyKey, uuidParam } from '../http/ctx.js';
 import { auth, requireAuth } from '../auth/middleware.js';
-import { balances } from '../ledger/ledger.js';
+import { balances, branchBalances } from '../ledger/ledger.js';
 import { newObjectKey, signedUrl } from '../lib/storage.js';
 import { emitRealtime } from '../services/notify.js';
 import { registerDevice, registerDriver, hasAnyDevice, memberTypeOf } from '../services/drivers.js';
@@ -111,7 +111,12 @@ driverRouter.get('/qr/:nonce', active, h(async (req, res) => {
 
 driverRouter.get('/wallet', active, h(async (req, res) => {
   const c = await pool.connect();
-  try { res.json(maskBalance(await driverView(c), await balances(c, auth(req).userId))); } finally { c.release(); }
+  try {
+    const v = await driverView(c);
+    // The total, and what can be used in each branch (balances are kept per branch).
+    const branches = (await branchBalances(c, auth(req).userId)).map((b) => ({ ...b, ...maskBalance(v, b) }));
+    res.json({ ...maskBalance(v, await balances(c, auth(req).userId)), branches });
+  } finally { c.release(); }
 }));
 
 /** «وجبتك»: what the last visit gives at the kitchen, and whether points can buy anything now. */
@@ -122,7 +127,14 @@ driverRouter.get('/food', active, h(async (req, res) => {
     const { settings } = await getRest(c);
     // Hidden by the administration: the food is still given at the counter, only not shown in the app.
     if (!settings.driverView.food) return { wallet: { valid_until: null, kinds: [] }, points_spending: settings.pointsSpendingEnabled, hidden: true };
-    return { wallet: await foodWallet(c, auth(req).userId), points_spending: settings.pointsSpendingEnabled };
+    const uid = auth(req).userId;
+    // With several branches: what can be received in each (a meal is received in the branch of its visit).
+    const open = await many(c, `SELECT id, name_ar FROM branches WHERE active ORDER BY sort, created_at`);
+    const byBranch = open.length > 1 ? (await Promise.all(open.map(async (b) => ({
+      id: b.id as string, name: b.name_ar as string,
+      kinds: (await foodWallet(c, uid, undefined, b.id)).kinds.filter((k) => k.available > 0).map((k) => ({ id: k.id, name_ar: k.name_ar, available: k.available })),
+    })))).filter((b) => b.kinds.length) : [];
+    return { wallet: await foodWallet(c, uid), by_branch: byBranch, points_spending: settings.pointsSpendingEnabled };
   }));
 }));
 driverRouter.get('/food/history', active, h(async (req, res) => {
@@ -169,14 +181,23 @@ driverRouter.post('/card/:id/cancel', active, h(async (req, res) => {
 
 driverRouter.get('/transactions', active, h(async (req, res) => {
   const q = z.object({ cursor: z.coerce.number().int().optional(), limit: z.coerce.number().int().min(1).max(100).default(30) }).parse(req.query);
+  // One line per operation and asset, even when it took from several branches' pockets; with the branches it concerns.
   const rows = await many(pool,
-    `SELECT e.id, e.asset, e.amount, t.kind, t.source_type, t.source_id, t.occurred_at, t.recorded_at
-     FROM ledger_entries e JOIN wallets w ON w.id = e.wallet_id JOIN ledger_transactions t ON t.id = e.txn_id
-     WHERE w.user_id = $1 AND ($2::bigint IS NULL OR e.id < $2) ORDER BY e.id DESC LIMIT $3`,
+    `WITH g AS (
+       SELECT max(e.id) AS id, e.asset, SUM(e.amount)::bigint AS amount, e.txn_id, array_agg(e.wallet_id) AS ws
+       FROM ledger_entries e JOIN wallets w ON w.id = e.wallet_id
+       WHERE w.user_id = $1 GROUP BY e.txn_id, e.asset HAVING ($2::bigint IS NULL OR max(e.id) < $2) ORDER BY max(e.id) DESC LIMIT $3)
+     SELECT g.id, g.asset, g.amount, t.kind, t.source_type, t.source_id, t.occurred_at, t.recorded_at,
+       ARRAY(SELECT DISTINCT b.name_ar FROM wallets w JOIN branches b ON b.id = ANY(w.branches) WHERE w.id = ANY(g.ws)) AS branch_names,
+       EXISTS (SELECT 1 FROM wallets w WHERE w.id = ANY(g.ws) AND w.branches = '{}') AS every_branch
+     FROM g JOIN ledger_transactions t ON t.id = g.txn_id ORDER BY g.id DESC`,
     [auth(req).userId, q.cursor ?? null, q.limit]);
   // A hidden balance: the entry stays (what happened and when) without its amount.
   const v = await driverView(pool);
-  const items = rows.map((r) => (assetShown(v, r.asset) ? r : { ...r, amount: null, direction: Number(r.amount) > 0 ? 'in' : 'out' }));
+  // With one branch only, where a line belongs says nothing.
+  const several = (await one(pool, `SELECT count(*) > 1 AS m FROM branches`)).m as boolean;
+  const items = rows.map((r) => (several ? r : { ...r, branch_names: [], every_branch: false }))
+    .map((r) => (assetShown(v, r.asset) ? r : { ...r, amount: null, direction: Number(r.amount) > 0 ? 'in' : 'out' }));
   res.json({ items, next_cursor: rows.length === q.limit ? rows[rows.length - 1].id : null });
 }));
 

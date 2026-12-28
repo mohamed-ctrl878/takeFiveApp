@@ -94,7 +94,7 @@ describe('driver companions', () => {
     const c = await api().post(`/v1/driver/orders/${o.body.order_id}/confirm`).set(bearer(m.token))
       .send({ kid: m.kid, signature: await m.sign(o.body.confirm_message) });
     expect(c.body.status).toBe('paid');
-    expect((await api().get('/v1/driver/wallet').set(bearer(m.token))).body).toEqual({ points: 30, cash_minor: 0 });
+    expect((await api().get('/v1/driver/wallet').set(bearer(m.token))).body).toMatchObject({ points: 30, cash_minor: 0 });
 
     const w = await api().post('/v1/driver/withdrawals').set(bearer(m.token)).set('Idempotency-Key', uuid())
       .send({ amount_minor: 5000, method: 'cash', destination: 'cash', otp: await otp(m.phone, 'withdrawal') });

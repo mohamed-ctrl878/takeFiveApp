@@ -4,7 +4,17 @@ import { Empty, ErrorBox, fmtAsset, fmtDateTime, fmtNum, ic, kindText, Spinner, 
 import { api } from '../lib';
 
 /** `amount` null: the administration hides this balance; `direction` still says in or out. */
-interface Entry { id: number; asset: 'POINTS' | 'EGP'; amount: number | null; direction?: 'in' | 'out'; kind: string; source_type?: string | null; occurred_at: string }
+interface Entry {
+  id: number; asset: 'POINTS' | 'EGP'; amount: number | null; direction?: 'in' | 'out'; kind: string; source_type?: string | null; occurred_at: string;
+  /** The branches whose balance it concerns; every_branch: (also) the balance usable everywhere. */
+  branch_names?: string[]; every_branch?: boolean;
+}
+
+/** Where a line's balance can be used, once there is more than one branch. */
+const where = (e: Entry) => {
+  const parts = [...(e.branch_names ?? []), ...(e.every_branch && e.branch_names?.length ? ['كل الفروع'] : [])];
+  return parts.length ? ` · ${parts.join('، ')}` : '';
+};
 
 export function History() {
   const [items, setItems] = useState<Entry[]>([]);
@@ -30,7 +40,7 @@ export function History() {
           {items.map((e) => { const inc = e.amount != null ? e.amount > 0 : e.direction === 'in'; return (
             <li key={e.id}>
               <span className={`li-ic ${inc ? 'pos' : 'neg'}`}>{inc ? <ArrowDownLeft {...ic} /> : <ArrowUpRight {...ic} />}</span>
-              <div className="grow"><div className="li-title">{e.source_type === 'grant_request' && !inc ? 'خصم من الرصيد' : e.source_type === 'bonus' ? 'مكافأة من الإدارة' : e.source_type === 'admin_grant' || e.source_type === 'grant_request' ? 'منحة من الإدارة' : kindText(e.kind)}</div><div className="li-sub">{fmtDateTime(e.occurred_at)}</div></div>
+              <div className="grow"><div className="li-title">{e.source_type === 'grant_request' && !inc ? 'خصم من الرصيد' : e.source_type === 'bonus' ? 'مكافأة من الإدارة' : e.source_type === 'admin_grant' || e.source_type === 'grant_request' ? 'منحة من الإدارة' : kindText(e.kind)}</div><div className="li-sub">{fmtDateTime(e.occurred_at)}{where(e)}</div></div>
               {e.amount != null && <span className={`amount ${inc ? 'pos' : 'neg'}`}>{inc ? '+' : '−'}{fmtAsset(Math.abs(e.amount), e.asset)}</span>}
             </li>
           ); })}
