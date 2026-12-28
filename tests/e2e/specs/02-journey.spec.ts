@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { call, testPhone } from '../lib/api.js';
 import {
   adminSignIn, btn, cashierSignIn, confirmModal, DESKTOP, driverQr, expectCleanScreen, openApp, PHONE, problems, qrImage, showToCamera, touch,
@@ -146,8 +146,12 @@ test('admin sees the extra above the limit with its reason and approves it', asy
   await admin.getByTestId('reasons-reward_extra').locator('li', { hasText: REASON }).getByRole('button', { name: 'إيقاف' }).click();
 });
 
+/** A food card of the driver app: its text, or no card at all when the administration hides food from the app. */
+const expectMeal = (card: Locator, text: string) => (s.view.food ? expect(card).toContainText(text, { timeout: 15_000 }) : expect(card).toHaveCount(0));
+
 test('driver sees the meal at once, without reloading', async () => {
   const meal = driver.locator('.card', { hasText: 'وجبتك' });
+  if (!s.view.food) { await expect(meal).toHaveCount(0); return; } // the administration hides food from the app
   await expect(meal).toContainText(s.food.kindName);
   await expect(meal).toContainText(/صالحة حتى/);
 });
@@ -728,7 +732,7 @@ test('owner gives a food bonus valid for 3 days; it shows in the driver\'s meal 
   await confirmModal(admin, 'حفظ وصرف الآن');
   await expect(admin.getByTestId('bonus-list').locator('tr', { hasText: TITLE })).toContainText('انتهت');
   await driver.goto(URLS.driver + '/');
-  await expect(driver.locator('.card', { hasText: 'وجبتك' })).toContainText(s.food.kindName);
+  await expectMeal(driver.locator('.card', { hasText: 'وجبتك' }), s.food.kindName);
 });
 
 const ADMIN_PAGES = ['', 'bonuses', 'drivers', 'cards', 'device-approvals', 'withdrawals', 'grant-requests', 'food-requests', 'flagged', 'alerts',
@@ -801,7 +805,7 @@ test('admin registers a place worker with a daily allowance; the gate gives noth
     await btn(worker, 'دخول').click();
     await btn(worker, 'تفعيل الهاتف').click();
     await expect(worker.locator('.qr-frame canvas')).toBeVisible();
-    await expect(worker.locator('.card', { hasText: 'حصتك اليوم' })).toContainText(`${s.food.kindName} × ٢`);
+    await expectMeal(worker.locator('.card', { hasText: 'حصتك اليوم' }), `${s.food.kindName} × ٢`);
     await expect(worker.getByText('النقاط', { exact: true })).toHaveCount(0);
 
     // The gate: no reward, no sale, only the note and «إنهاء».
@@ -824,7 +828,7 @@ test('admin registers a place worker with a daily allowance; the gate gives noth
     await expect(btn(kitchen, 'العميل التالي')).toBeVisible();
     await btn(kitchen, 'العميل التالي').click();
     // The counter fills in one of each kind: one of the two is left, shown live on the worker's phone.
-    await expect(worker.locator('.card', { hasText: 'حصتك اليوم' })).toContainText(`${s.food.kindName} × ١`, { timeout: 15_000 });
+    await expectMeal(worker.locator('.card', { hasText: 'حصتك اليوم' }), `${s.food.kindName} × ١`);
     await worker.context().close();
   } finally {
     await setAllowance('0');

@@ -56,8 +56,13 @@ export default async function globalSetup() {
     }
   };
 
+  const view = (await t<{ settings: { driverView?: Partial<Record<'points' | 'cash' | 'food' | 'rank' | 'rankList', boolean>> } }>('GET', '/v1/admin/settings')).settings.driverView ?? {};
+  const shown = { points: true, cash: true, food: true, rank: true, rankList: true, ...view };
+  const hidden = Object.entries(shown).filter(([, on]) => !on).map(([k]) => k);
+  if (hidden.length) console.log(`[e2e] the driver app hides: ${hidden.join(', ')} (checks of those expect them hidden)`);
+
   saveState({
-    seed, token, tokenAt: Date.now(),
+    seed, token, tokenAt: Date.now(), view: shown,
     vehicle: { id: vc.id, name: vehicleName },
     food: { kindId: kind.id, kindName: 'وجبة اختبار', itemId: item.id, itemName },
     gate: await cashier('gate'),
