@@ -31,7 +31,7 @@ describe('what the driver app shows, set by the administration (seeing only)', (
 
   it('everything shows at first, and the app is told what it may show', async () => {
     expect((await get(w, 'me')).view).toEqual({ points: true, cash: true, food: true, rank: true, rankList: true });
-    expect(await get(w, 'wallet')).toEqual({ points: 50, cash_minor: 20000 });
+    expect(await get(w, 'wallet')).toMatchObject({ points: 50, cash_minor: 20000 });
     expect((await get(w, 'food')).wallet.kinds).toHaveLength(1);
     const rank = await get(w, 'rank');
     expect(rank).toMatchObject({ me: { place: 2, count: 1 }, show: { me: true, list: true } });
@@ -42,7 +42,7 @@ describe('what the driver app shows, set by the administration (seeing only)', (
     const saved = await hide(w, { points: false, cash: false });
     expect(saved.body.settings.driverView).toEqual({ points: false, cash: false, food: true, rank: true, rankList: true });
     expect((await get(w, 'me')).view).toMatchObject({ points: false, cash: false });
-    expect(await get(w, 'wallet')).toEqual({ points: null, cash_minor: null });
+    expect(await get(w, 'wallet')).toMatchObject({ points: null, cash_minor: null });
 
     // Entitlement is unchanged: a new visit still adds to the ledger.
     await w.arrive(w.driver);
@@ -66,7 +66,7 @@ describe('what the driver app shows, set by the administration (seeing only)', (
 
   it('hiding only the cash keeps the points; the driver can still ask to withdraw, and the server still checks the balance', async () => {
     await hide(w, { cash: false });
-    expect(await get(w, 'wallet')).toEqual({ points: 50, cash_minor: null });
+    expect(await get(w, 'wallet')).toMatchObject({ points: 50, cash_minor: null });
     const items = (await get(w, 'transactions')).items;
     expect(items.find((e: any) => e.asset === 'POINTS').amount).toBe(50);
     expect(items.find((e: any) => e.asset === 'EGP').amount).toBeNull();

@@ -84,7 +84,7 @@ describe('food wallet', () => {
     const none = await redeem(w, qr, [{ item_id: w.items.tea, qty: 1 }]);
     expect(none.body).toMatchObject({ code: 'FOOD_INSUFFICIENT', short: [{ kind: 'مشروب ساخن', extra: 1 }] });
     // Points still add up, but nothing touched them; the kitchen list shows the food receipts.
-    expect((await api().get('/v1/driver/wallet').set(bearer(w.driver.token))).body).toEqual({ points: 50, cash_minor: 20000 });
+    expect((await api().get('/v1/driver/wallet').set(bearer(w.driver.token))).body).toMatchObject({ points: 50, cash_minor: 20000 });
     expect((await api().get('/v1/scanner/kitchen/sales').set(bearer(w.cook.token))).body[1]).toMatchObject({ pay_asset: 'FOOD', total: 2, extra_units: 0 });
     expect((await api().get('/v1/admin/audit-logs?action=food.redeem').set(bearer(w.boss.token))).body.items).toHaveLength(2);
     await clean();

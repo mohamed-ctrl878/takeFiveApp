@@ -9,6 +9,7 @@ import { tripRate } from './reward-table.js';
 import { getRest } from './settings.js';
 import { gateExtraLeft, requestGrant } from './grant-requests.js';
 import { assertReason } from './reasons.js';
+import { branchOf } from './branches.js';
 
 export interface GrantInput {
   driverId: string;
@@ -51,7 +52,7 @@ export interface GrantResult {
 }
 
 async function existingVisit(c: Db, clientEventId: string): Promise<GrantResult | undefined> {
-  const v = await one(c, `SELECT id, txn_id, points, cash_minor, driver_id, food, extra_points, extra_cash_minor FROM visits WHERE client_event_id = $1`, [clientEventId]);
+  const v = await one(c, `SELECT id, txn_id, points, cash_minor, driver_id, food, extra_points, extra_cash_minor, branch_id FROM visits WHERE client_event_id = $1`, [clientEventId]);
   if (!v) return undefined;
   const requested = await c.query(`SELECT id, asset, amount FROM grant_requests WHERE visit_id = $1 ORDER BY asset`, [v.id]);
   const hasExtra = v.extra_points > 0 || Number(v.extra_cash_minor) > 0 || requested.rows.length > 0;
@@ -59,7 +60,7 @@ async function existingVisit(c: Db, clientEventId: string): Promise<GrantResult 
     visit_id: v.id, txn_id: v.txn_id, granted: { points: v.points, cash_minor: v.cash_minor }, food: v.food ?? [],
     ...(hasExtra ? { extra: { given: { points: v.extra_points, cash_minor: Number(v.extra_cash_minor) },
       requested: requested.rows.map((r) => ({ id: r.id, asset: r.asset, amount: Number(r.amount) })) } } : {}),
-    driver_balance: await balances(c, v.driver_id), replayed: true, realtime: [],
+    driver_balance: await balances(c, v.driver_id, v.branch_id), replayed: true, realtime: [],
   };
 }
 
@@ -124,6 +125,8 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     amounts.cashMinor += given.cashMinor;
   }
   const rewarding = amounts.points > 0 || amounts.cashMinor > 0;
+  // What this visit gives belongs to the cashier's branch, and the wait between visits is counted per branch.
+  const branchId = await branchOf(c, input.scannerId);
   // Food comes with any rewarded arrival (not with a visit recorded without a reward).
   const food = vc && input.outcome !== 'NONE' ? await allowanceFor(c, vc.id) : [];
   const meta: Record<string, unknown> = { source: input.source, ...(input.extraMeta ?? {}) };
@@ -132,10 +135,10 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     // BR-5 cooldown, around occurred_at (offline events may arrive out of order).
     const conflict = await one(c,
       `SELECT id, occurred_at FROM visits
-       WHERE driver_id = $1 AND (txn_id IS NOT NULL OR food_units > 0)
+       WHERE driver_id = $1 AND branch_id = $4 AND (txn_id IS NOT NULL OR food_units > 0)
          AND occurred_at > $2::timestamptz - make_interval(mins => $3)
          AND occurred_at < $2::timestamptz + make_interval(mins => $3)
-       ORDER BY occurred_at LIMIT 1`, [input.driverId, input.occurredAt, settings.cooldownMinutes]);
+       ORDER BY occurred_at LIMIT 1`, [input.driverId, input.occurredAt, settings.cooldownMinutes, branchId]);
     if (conflict) {
       const next = new Date(new Date(conflict.occurred_at).getTime() + settings.cooldownMinutes * 60_000);
       throw new DomainError('COOLDOWN_ACTIVE', 'Driver was rewarded within the cooldown window', {
@@ -179,9 +182,9 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
       sourceType: 'visit', sourceId: visit.id, occurredAt: input.occurredAt, meta,
       legs: [
         { system: 'ISSUANCE_POINTS', asset: 'POINTS', amount: -amounts.points },
-        { driver: input.driverId, asset: 'POINTS', amount: amounts.points },
+        { driver: input.driverId, asset: 'POINTS', amount: amounts.points, branches: [branchId] },
         { system: 'ISSUANCE_EGP', asset: 'EGP', amount: -amounts.cashMinor },
-        { driver: input.driverId, asset: 'EGP', amount: amounts.cashMinor },
+        { driver: input.driverId, asset: 'EGP', amount: amounts.cashMinor, branches: [branchId] },
       ],
     });
     txnId = r.txnId;
@@ -197,7 +200,7 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     });
     requested.push({ id: g.request.id, asset, amount });
   }
-  if (food.length) await grantFood(c, { driverId: input.driverId, visitId: visit.id, occurredAt: input.occurredAt, grants: food, actor: input.actor, deviceId: input.deviceId });
+  if (food.length) await grantFood(c, { driverId: input.driverId, visitId: visit.id, occurredAt: input.occurredAt, grants: food, actor: input.actor, deviceId: input.deviceId, branchId });
   if (rewarding || food.length) {
     const parts = [
       ...(amounts.points > 0 ? [`${amounts.points} نقطة`] : []),
@@ -212,7 +215,7 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     ...(food.length ? { food: food.map((f) => ({ kind: f.name_ar, qty: f.qty })) } : {}),
     skip_checks: input.skipChecks ?? false,
   });
-  const bal = await balances(c, input.driverId);
+  const bal = await balances(c, input.driverId, branchId);
   return {
     visit_id: visit.id, txn_id: txnId, granted: { points: amounts.points, cash_minor: amounts.cashMinor }, food,
     ...(extraReason ? { extra: { given: { points: given.points, cash_minor: given.cashMinor }, requested } } : {}),

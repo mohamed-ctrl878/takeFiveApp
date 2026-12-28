@@ -60,10 +60,11 @@ export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
     WHERE price_points IS NOT NULL OR price_cash_minor IS NOT NULL ORDER BY category, name_ar`); // meal options are not sold
   const recent = await many(c,
     `SELECT driver_id, max(occurred_at) AS last_reward_at FROM visits
-     WHERE txn_id IS NOT NULL AND occurred_at > now() - make_interval(mins => $1) GROUP BY driver_id`, [settings.cooldownMinutes]);
+     WHERE txn_id IS NOT NULL AND occurred_at > now() - make_interval(mins => $1) AND branch_id = $2 GROUP BY driver_id`, [settings.cooldownMinutes, branch?.id ?? null]);
+  // Per branch: the wait and the balances are this tablet's branch's (what can be used here).
   const bal = await many(c,
-    `SELECT user_id, max(balance) FILTER (WHERE code='POINTS') AS points, max(balance) FILTER (WHERE code='EGP') AS cash_minor
-     FROM wallets WHERE kind = 'driver' GROUP BY user_id`);
+    `SELECT user_id, sum(balance) FILTER (WHERE code='POINTS') AS points, sum(balance) FILTER (WHERE code='EGP') AS cash_minor
+     FROM wallets WHERE kind = 'driver' AND (branches = '{}' OR $1::uuid = ANY(branches)) GROUP BY user_id`, [branch?.id ?? null]);
 
   return {
     server_time: now.toISOString(),

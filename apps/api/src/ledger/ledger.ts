@@ -8,9 +8,19 @@ export type SystemWallet =
   | 'WITHDRAWAL_HOLD_EGP' | 'PAYOUTS_EGP' | 'ADJUSTMENTS_POINTS' | 'ADJUSTMENTS_EGP'
   | 'WRITE_OFFS_POINTS' | 'WRITE_OFFS_EGP';
 
-export type Leg =
-  | { driver: string; asset: Asset; amount: number }
-  | { system: SystemWallet; asset: Asset; amount: number };
+/**
+ * A driver's balance is kept in pockets, each usable in some branches (migration 024).
+ *  • amount > 0 goes to the pocket of `branches` (missing or empty = every branch), or with `undo` back to exactly
+ *    the pockets transaction `undo` took it from (a released hold).
+ *  • amount < 0 is taken from the pockets usable at branch `at` (missing or null = any pocket): that branch's own
+ *    pocket first, then the narrowest wider ones, the every-branch pocket last.
+ */
+export interface DriverLeg { driver: string; asset: Asset; amount: number; branches?: string[]; at?: string | null; undo?: string }
+export type Leg = DriverLeg | { system: SystemWallet; asset: Asset; amount: number };
+
+/** Sorted, without repeats: how a pocket's branches are stored. */
+export const branchSet = (ids?: (string | null | undefined)[] | null): string[] =>
+  [...new Set((ids ?? []).filter((x): x is string => !!x).map((x) => x.toLowerCase()))].sort();
 
 export interface PostInput {
   kind: TxnKind;
@@ -28,7 +38,7 @@ export interface PostResult { txnId: string; replayed: boolean }
 
 const driverCode = (asset: Asset) => (asset === 'POINTS' ? 'POINTS' : 'EGP');
 
-/** Creates the driver's POINTS and EGP wallets (idempotent). */
+/** Creates the driver's every-branch POINTS and EGP pockets (idempotent): there is always a row to lock. */
 export async function ensureDriverWallets(c: Db, userId: string): Promise<void> {
   await c.query(
     `INSERT INTO wallets (user_id, kind, code, asset, balance) VALUES
@@ -40,12 +50,22 @@ export async function ensureDriverWallets(c: Db, userId: string): Promise<void> 
  * Locks the driver's wallets FOR UPDATE in id order (consistent order avoids deadlocks).
  * Also used by services to serialise per-driver checks such as cooldown.
  */
-export async function lockDriverWallets(c: Db, userIds: string[]): Promise<Map<string, { id: string; balance: number }>> {
-  const rows = await many(c,
-    `SELECT id, user_id, code, balance FROM wallets WHERE user_id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [userIds]);
-  const m = new Map<string, { id: string; balance: number }>();
-  for (const r of rows) m.set(`${r.user_id}:${r.code}`, { id: r.id, balance: r.balance });
-  return m;
+interface Pocket { id: string; user_id: string; code: string; branches: string[]; balance: number }
+export async function lockDriverWallets(c: Db, userIds: string[]): Promise<Pocket[]> {
+  const rows = await many<Pocket>(c,
+    `SELECT id, user_id, code, branches::text[] AS branches, balance FROM wallets WHERE user_id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [userIds]);
+  return rows.map((r) => ({ ...r, balance: Number(r.balance) }));
+}
+
+/** Pockets usable at `at` (null = all), in the order they are spent from. */
+function spendable(pockets: Pocket[], user: string, code: string, at: string | null | undefined): Pocket[] {
+  const a = at?.toLowerCase() ?? null;
+  return pockets
+    .filter((p) => p.user_id === user && p.code === code && (a === null || p.branches.length === 0 || p.branches.includes(a)))
+    .sort((x, y) => {
+      const rx = x.branches.length === 0 ? Infinity : x.branches.length, ry = y.branches.length === 0 ? Infinity : y.branches.length;
+      return rx - ry || (x.id < y.id ? -1 : 1);
+    });
 }
 
 /**
@@ -73,20 +93,48 @@ export async function post(c: Db, input: PostInput): Promise<PostResult> {
   }
   const txnId: string = ins.id;
 
-  const driverIds = [...new Set(legs.flatMap((l) => ('driver' in l ? [l.driver] : [])))];
+  const dLegs = legs.filter((l): l is DriverLeg => 'driver' in l);
+  const driverIds = [...new Set(dLegs.map((l) => l.driver))];
+  // The pockets money goes to must exist before the lock (rows are always locked in id order).
+  for (const l of dLegs) {
+    if (l.amount > 0 && !l.undo) {
+      await c.query(`INSERT INTO wallets (user_id, kind, code, asset, balance, branches) VALUES ($1,'driver',$2,$3,0,$4::uuid[]) ON CONFLICT DO NOTHING`,
+        [l.driver, driverCode(l.asset), l.asset, branchSet(l.branches)]);
+    }
+  }
   const locked = await lockDriverWallets(c, driverIds);
   const sys = await systemWallets(c);
 
   const resolved: { walletId: string; asset: Asset; amount: number }[] = [];
-  // Apply driver deltas in wallet-id order.
-  const driverLegs = legs
-    .filter((l): l is Extract<Leg, { driver: string }> => 'driver' in l)
-    .map((l) => {
-      const w = locked.get(`${l.driver}:${driverCode(l.asset)}`);
+  const parts: { walletId: string; asset: Asset; amount: number }[] = [];
+  for (const l of dLegs) {
+    const code = driverCode(l.asset);
+    if (l.amount > 0 && l.undo) {
+      // Back to the pockets the earlier transaction took it from.
+      const from = await many(c,
+        `SELECT e.wallet_id, -SUM(e.amount)::bigint AS n FROM ledger_entries e JOIN wallets w ON w.id = e.wallet_id
+         WHERE e.txn_id = $1 AND w.user_id = $2 AND w.code = $3 GROUP BY e.wallet_id HAVING SUM(e.amount) < 0 ORDER BY e.wallet_id`, [l.undo, l.driver, code]);
+      if (from.reduce((s, r) => s + Number(r.n), 0) !== l.amount) throw new Error('Undo amount does not match the original transaction');
+      for (const r of from) parts.push({ walletId: r.wallet_id, asset: l.asset, amount: Number(r.n) });
+    } else if (l.amount > 0) {
+      const key = branchSet(l.branches).join(',');
+      const w = locked.find((p) => p.user_id === l.driver && p.code === code && p.branches.join(',') === key);
       if (!w) throw new DomainError('NOT_FOUND', 'Driver wallet not found');
-      return { walletId: w.id, asset: l.asset, amount: l.amount };
-    })
-    .sort((a, b) => (a.walletId < b.walletId ? -1 : 1));
+      parts.push({ walletId: w.id, asset: l.asset, amount: l.amount });
+    } else {
+      let need = -l.amount;
+      for (const p of spendable(locked, l.driver, code, l.at)) {
+        if (need === 0) break;
+        const take = Math.min(need, p.balance);
+        if (take <= 0) continue;
+        p.balance -= take; need -= take;
+        parts.push({ walletId: p.id, asset: l.asset, amount: -take });
+      }
+      if (need > 0) throw new DomainError('INSUFFICIENT_FUNDS', 'Balance too low', { asset: l.asset });
+    }
+  }
+  // Apply driver deltas in wallet-id order.
+  const driverLegs = parts.sort((a, b) => (a.walletId < b.walletId ? -1 : 1));
   for (const l of driverLegs) {
     const r = await c.query(
       `UPDATE wallets SET balance = balance + $2, version = version + 1 WHERE id = $1 AND balance + $2 >= 0`,
@@ -120,10 +168,31 @@ async function systemWallets(c: Db): Promise<Map<string, string>> {
 }
 export function clearLedgerCaches() { sysCache = null; }
 
-export async function balances(c: Db, userId: string): Promise<{ points: number; cash_minor: number }> {
-  const rows = await many(c, `SELECT code, balance FROM wallets WHERE user_id = $1`, [userId]);
-  const get = (code: string) => rows.find((r) => r.code === code)?.balance ?? 0;
-  return { points: get('POINTS'), cash_minor: get('EGP') };
+/** What the driver holds: everything, or (with `at`) what can be used at that branch. */
+export async function balances(c: Db, userId: string, at?: string | null): Promise<{ points: number; cash_minor: number }> {
+  const r = await one(c,
+    `SELECT COALESCE(SUM(balance) FILTER (WHERE code = 'POINTS'), 0)::bigint AS points, COALESCE(SUM(balance) FILTER (WHERE code = 'EGP'), 0)::bigint AS cash
+     FROM wallets WHERE user_id = $1 AND ($2::uuid IS NULL OR branches = '{}' OR $2::uuid = ANY(branches))`, [userId, at ?? null]);
+  return { points: Number(r.points), cash_minor: Number(r.cash) };
+}
+
+/** What can be used in each open branch (a pocket for several branches counts in each of them). */
+export async function branchBalances(c: Db, userId: string) {
+  const rows = await many(c,
+    `SELECT b.id, b.name_ar,
+       COALESCE(SUM(w.balance) FILTER (WHERE w.code = 'POINTS'), 0)::bigint AS points, COALESCE(SUM(w.balance) FILTER (WHERE w.code = 'EGP'), 0)::bigint AS cash
+     FROM branches b LEFT JOIN wallets w ON w.user_id = $1 AND (w.branches = '{}' OR b.id = ANY(w.branches))
+     WHERE b.active GROUP BY b.id ORDER BY b.sort, b.created_at`, [userId]);
+  return rows.map((r) => ({ id: r.id as string, name: r.name_ar as string, points: Number(r.points), cash_minor: Number(r.cash) }));
+}
+
+/** The pockets themselves, with where each may be used (for the administration). */
+export async function pockets(c: Db, userId: string) {
+  const rows = await many(c,
+    `SELECT w.code, w.balance, w.branches::text[] AS branches,
+       ARRAY(SELECT b.name_ar FROM branches b WHERE b.id = ANY(w.branches) ORDER BY b.sort, b.created_at) AS names
+     FROM wallets w WHERE w.user_id = $1 AND w.balance > 0 ORDER BY cardinality(w.branches) = 0, w.branches, w.code`, [userId]);
+  return rows.map((r) => ({ asset: r.code === 'POINTS' ? 'POINTS' : 'EGP', amount: Number(r.balance), branch_ids: r.branches as string[], branch_names: r.names as string[] }));
 }
 
 /** Nightly invariants (doc 03 §4.6). Returns a list of violations (empty = OK). */

@@ -7,7 +7,7 @@ import { actorOf, idempotencyKey, uuidParam } from '../http/ctx.js';
 import { auth, requireAuth } from '../auth/middleware.js';
 import { decryptField, hashPassword, randomToken, sha256 } from '../lib/crypto.js';
 import { newObjectKey, signedUrl } from '../lib/storage.js';
-import { balances, post, reconcile } from '../ledger/ledger.js';
+import { balances, branchBalances, pockets, post, reconcile } from '../ledger/ledger.js';
 import { audit, listAudit } from '../services/audit.js';
 import { licenseCheck } from '../services/license-reads.js';
 import { approveDevice, changeDriverStatus, memberTypeOf, registerDriver, revokeDevice } from '../services/drivers.js';
@@ -29,7 +29,7 @@ import { cashFilter, cashMovements, cashSummary, decideReport, listReports, repo
 import { analysisFilter, listShifts, shiftAnalysis, shiftsFilter } from '../services/shift-analysis.js';
 import { timezone } from '../services/reports.js';
 import { consumption, consumptionFilter } from '../services/consumption.js';
-import { allBranches, assertInScope, branchFor, listBranch, listBranches, scopeOf } from '../services/branches.js';
+import { allBranches, assertBranches, assertInScope, branchFor, listBranch, listBranches, scopeOf } from '../services/branches.js';
 
 /** Cashier stations. 'kitchen' is the old single kitchen counter: older screens may still send it, it means food. */
 const STATION = z.enum(['gate', 'food', 'drinks', 'kitchen']).transform((s) => (s === 'kitchen' ? 'food' : s));
@@ -125,7 +125,8 @@ adminRouter.get('/drivers/:id', h(async (req, res) => {
       license_read: d.member_type === 'driver' ? await licenseCheck(c, id, d.license_image_key, { name: d.name, license_no: licenseNo, national_id: nationalId }) : null,
       license_image_url: d.license_image_key ? signedUrl('get', d.license_image_key, 300) : null,
       id_image_url: d.id_image_key ? signedUrl('get', d.id_image_key, 300) : null,
-      balance: await balances(c, id), devices, recent_visits: visits, pin: await pinState(c, id),
+      balance: await balances(c, id), branch_balances: await branchBalances(c, id), pockets: await pockets(c, id),
+      devices, recent_visits: visits, pin: await pinState(c, id),
     };
   });
   res.json(out);
@@ -442,11 +443,14 @@ adminRouter.get('/drivers/:id/food', h(async (req, res) => {
   try { res.json({ wallet: await foodWallet(c, uuidParam(req)), history: await foodHistory(c, uuidParam(req), 30) }); } finally { c.release(); }
 }));
 adminRouter.post('/drivers/:id/food-adjust', allBranches, h(async (req, res) => {
-  const b = z.object({ food_kind_id: z.string().uuid(), qty: z.number().int().min(-20).max(20).refine((x) => x !== 0), reason: z.string().trim().min(3).max(300) }).parse(req.body);
+  const b = z.object({
+    food_kind_id: z.string().uuid(), qty: z.number().int().min(-20).max(20).refine((x) => x !== 0), reason: z.string().trim().min(3).max(300),
+    branch_ids: z.array(z.string().uuid()).max(50).default([]), // adding: where it can be received (none = every branch)
+  }).parse(req.body);
   const id = uuidParam(req);
   await tx(async (c) => {
     if (!(await one(c, `SELECT 1 FROM driver_profiles WHERE user_id = $1`, [id]))) throw new DomainError('NOT_FOUND');
-    await adjustFood(c, { driverId: id, kindId: b.food_kind_id, qty: b.qty, reason: b.reason, actor: actorOf(req) });
+    await adjustFood(c, { driverId: id, kindId: b.food_kind_id, qty: b.qty, reason: b.reason, actor: actorOf(req), branches: b.qty > 0 ? await assertBranches(c, b.branch_ids) : [] });
   });
   res.json({ ok: true });
 }));
@@ -844,6 +848,8 @@ adminRouter.post('/drivers/:id/grants', allBranches, h(async (req, res) => {
     asset: z.enum(['POINTS', 'EGP']),
     amount: z.number().int().min(1).max(10_000_000), // points, or piastres (100,000 EGP)
     note: z.string().trim().max(500).optional(),
+    /** Where it can be used; none = every branch. It belongs to the driver, not to a branch. */
+    branch_ids: z.array(z.string().uuid()).max(50).default([]),
   }).parse(req.body);
   const key = idempotencyKey(req);
   const out = await tx(async (c) => {
@@ -854,13 +860,14 @@ adminRouter.post('/drivers/:id/grants', allBranches, h(async (req, res) => {
       throw new DomainError('VALIDATION_FAILED', 'Companions have no cash balance', { field: 'asset' });
     }
     if (d.verification_status !== 'approved') throw new DomainError('DRIVER_NOT_ACTIVE', 'Account is not approved');
+    const where = await assertBranches(c, b.branch_ids);
     const r = await post(c, {
       kind: 'ADJUSTMENT', idempotencyKey: `admin-grant:${key}`, actorId: auth(req).userId, sourceType: 'admin_grant',
-      occurredAt: new Date(), meta: { note: b.note },
-      legs: [{ system: b.asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP', asset: b.asset, amount: -b.amount }, { driver: id, asset: b.asset, amount: b.amount }],
+      occurredAt: new Date(), meta: { note: b.note, ...(where.length ? { branch_ids: where } : {}) },
+      legs: [{ system: b.asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP', asset: b.asset, amount: -b.amount }, { driver: id, asset: b.asset, amount: b.amount, branches: where }],
     });
     if (!r.replayed) {
-      await audit(c, actorOf(req), 'ledger.grant', 'driver', id, { asset: b.asset, amount: b.amount, note: b.note || undefined, txn_id: r.txnId });
+      await audit(c, actorOf(req), 'ledger.grant', 'driver', id, { asset: b.asset, amount: b.amount, note: b.note || undefined, txn_id: r.txnId, ...(where.length ? { branch_ids: where } : {}) });
       if (b.asset === 'EGP') {
         const giver = await one(c, `SELECT name FROM users WHERE id = $1`, [auth(req).userId]);
         await c.query(
@@ -882,6 +889,10 @@ adminRouter.post('/adjustments', allBranches, ownerOnly, h(async (req, res) => {
     asset: z.enum(['POINTS', 'EGP']),
     amount: z.number().int().refine((n) => n !== 0, 'non-zero'),
     reason: z.string().trim().min(5).max(500),
+    /** Adding: where it can be used (none = every branch). */
+    branch_ids: z.array(z.string().uuid()).max(50).default([]),
+    /** Taking off: only from what can be used in this branch (none = from any). */
+    branch_id: z.string().uuid().nullish(),
   }).parse(req.body);
   const key = idempotencyKey(req);
   const out = await tx(async (c) => {
@@ -894,10 +905,12 @@ adminRouter.post('/adjustments', allBranches, ownerOnly, h(async (req, res) => {
       throw new DomainError('VALIDATION_FAILED', 'Companions have no cash balance', { field: 'asset' });
     }
     const sys = b.asset === 'POINTS' ? 'ADJUSTMENTS_POINTS' : 'ADJUSTMENTS_EGP';
+    const where = b.amount > 0 ? await assertBranches(c, b.branch_ids) : [];
+    const at = b.amount < 0 && b.branch_id ? (await assertBranches(c, [b.branch_id]))[0]! : null;
     const r = await post(c, {
       kind: 'ADJUSTMENT', idempotencyKey: `adj:${key}`, actorId: auth(req).userId, sourceType: 'manual',
-      occurredAt: new Date(), meta: { reason: b.reason },
-      legs: [{ system: sys, asset: b.asset, amount: -b.amount }, { driver: b.driver_id, asset: b.asset, amount: b.amount }],
+      occurredAt: new Date(), meta: { reason: b.reason, ...(where.length ? { branch_ids: where } : {}), ...(at ? { branch_id: at } : {}) },
+      legs: [{ system: sys, asset: b.asset, amount: -b.amount }, b.amount > 0 ? { driver: b.driver_id, asset: b.asset, amount: b.amount, branches: where } : { driver: b.driver_id, asset: b.asset, amount: b.amount, at }],
     });
     if (!r.replayed) {
       await audit(c, actorOf(req), 'ledger.adjustment', 'driver', b.driver_id, { asset: b.asset, amount: b.amount, reason: b.reason, txn_id: r.txnId });
@@ -956,6 +969,8 @@ const bonusSchema = z.object({
   every_unit: z.enum(['day', 'week', 'month']).nullish(),
   starts_at: z.coerce.date().nullish(),
   ends_at: z.coerce.date().nullish(),
+  /** The branches where it can be used; none = every branch. The bonus belongs to the person, not to a branch. */
+  branch_ids: z.array(z.string().uuid()).max(50).optional(),
 });
 adminRouter.get('/bonuses', h(async (req, res) => {
   const q = z.object({ status: z.enum(['active', 'paused', 'ended']).optional() }).parse(req.query);

@@ -38,7 +38,7 @@ describe('bonuses from the administration', () => {
     expect(r.status).toBe(201);
     expect(r.body).toMatchObject({ status: 'ended', next_run_at: null, runs: 1, driver_names: [expect.any(String)] });
     expect(Number(r.body.paid_total)).toBe(250_00);
-    expect(await w.wallet(w.c)).toEqual({ points: 0, cash_minor: 250_00 });
+    expect(await w.wallet(w.c)).toMatchObject({ points: 0, cash_minor: 250_00 });
     const [n] = (await api().get('/v1/driver/notifications').set(bearer(w.c.token))).body;
     expect(n).toMatchObject({ kind: 'grant', title: 'مكافأة: سائق الشهر', body: 'تمت إضافة 250.00 ج.م إلى رصيدك' });
     const tx0 = (await api().get('/v1/driver/transactions').set(bearer(w.c.token))).body.items[0];
@@ -130,7 +130,7 @@ describe('bonuses from the administration', () => {
     expect(n.body).toContain('مشروب ساخن × 2');
     expect((await api().get('/v1/driver/food/history').set(bearer(w.c.token))).body[0]).toMatchObject({ qty: 2, reason: 'bonus' });
     // No money moved: the ledger is untouched by a food bonus.
-    expect(await w.wallet(w.c)).toEqual({ points: 0, cash_minor: 0 });
+    expect(await w.wallet(w.c)).toMatchObject({ points: 0, cash_minor: 0 });
 
     // The kitchen sees it and gives it with the person's code.
     {

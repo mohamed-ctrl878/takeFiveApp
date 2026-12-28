@@ -48,14 +48,14 @@ describe('gate extra: within the limits at once, the excess to the administratio
     expect(above.body.granted).toEqual({ points: 110, cash_minor: 55_000 });
     expect(above.body.extra.given).toEqual({ points: 20, cash_minor: 5_000 });
     expect(above.body.extra.requested.map((r: any) => [r.asset, r.amount]).sort()).toEqual([['EGP', 3_000], ['POINTS', 10]]);
-    expect(await w.wallet()).toEqual({ points: 210, cash_minor: 110_000 });
+    expect(await w.wallet()).toMatchObject({ points: 210, cash_minor: 110_000 });
 
     const queue = await w.pending();
     expect(queue).toHaveLength(2);
     expect(queue[0]).toMatchObject({ source: 'reward_extra', visit_id: above.body.visit_id, reason: 'رحلة طويلة جداً' });
     const cash = queue.find((q: any) => q.asset === 'EGP');
     await api().post(`/v1/admin/grant-requests/${cash.id}/approve`).set(bearer(w.admin.token)).send({}).expect(200);
-    expect(await w.wallet()).toEqual({ points: 210, cash_minor: 113_000 });
+    expect(await w.wallet()).toMatchObject({ points: 210, cash_minor: 113_000 });
     const v = (await owner.query(`SELECT extra_points, extra_cash_minor, extra_reason FROM visits WHERE id = $1`, [above.body.visit_id])).rows[0];
     expect({ ...v, extra_cash_minor: Number(v.extra_cash_minor) }).toEqual({ extra_points: 20, extra_cash_minor: 5_000, extra_reason: 'رحلة طويلة جداً' });
   });
@@ -127,7 +127,7 @@ describe('manual additions within the limit pass at once', () => {
     const w = await world({ grantNoApproval: { points: 50, cashMinor: 0 }, gateDailyExtraCap: { points: 60, cashMinor: 0 } });
     const small = await w.ask('POINTS', 40);
     expect(small.body).toMatchObject({ status: 'approved', auto_approved: true });
-    expect(await w.wallet()).toEqual({ points: 40, cash_minor: 0 });
+    expect(await w.wallet()).toMatchObject({ points: 40, cash_minor: 0 });
     expect((await w.ask('POINTS', 30)).body.status).toBe('pending'); // 40 + 30 is past the daily 60
     expect((await w.ask('POINTS', 51)).body.status).toBe('pending'); // above the per-request limit
     expect((await w.ask('EGP', 100)).body.status).toBe('pending'); // cash limit 0: always the administration

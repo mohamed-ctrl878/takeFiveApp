@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Car, CheckCircle2, IdCard, RefreshCw, ShoppingBag, UtensilsCrossed, X } from 'lucide-react';
+import { Car, CheckCircle2, IdCard, MapPin, RefreshCw, ShoppingBag, UtensilsCrossed, X } from 'lucide-react';
 import { ErrorBox, fmtAsset, fmtMoney, fmtNum, fmtPoints, fmtTime, ic, isCompanion, isWorker, MEMBER_TYPE_AR, playSound, toast, useInterval, useLive, useLoad, useRealtime, useWakeLock } from '@tf/web-common';
 import { PrintedCard } from './PrintedCard';
 import { CashierPin } from './CashierPin';
@@ -13,7 +13,7 @@ interface Order {
 }
 
 export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
-  const wallet = useLoad(() => api.get<{ points: number | null; cash_minor: number | null }>('/v1/driver/wallet'));
+  const wallet = useLoad(() => api.get<Wallet>('/v1/driver/wallet'));
   const food = useLoad(() => api.get<Food>('/v1/driver/food'));
   const canvas = useRef<HTMLCanvasElement>(null);
   const [left, setLeft] = useState(me.qr_window_sec);
@@ -63,7 +63,8 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
   useLive(api.live, ['wallet', 'view'], wallet.reload);
   useLive(api.live, ['food', 'config', 'view'], food.reload);
   useRealtime(api.live, {
-    'wallet.updated': (d) => { wallet.setData(d.balance); if (d.reason === 'reward') flash('تمت إضافة مكافأة 🎉'); },
+    // The event carries one branch's balance: read the whole wallet again (total and each branch).
+    'wallet.updated': (d) => { void wallet.reload(); if (d.reason === 'reward') flash('تمت إضافة مكافأة 🎉'); },
     'qr.used': (d: { n: string }) => { if (d.n === shown.current?.nonce) scanned(); },
     'order.confirmation_requested': (o: Order) => { setOrder(o); playSound('urgent'); },
     'order.cancelled': (o: Order) => setOrder((cur) => (cur?.order_id === o.order_id ? null : cur)),
@@ -85,6 +86,7 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
           {showCash && <div><div className="k">الرصيد النقدي</div><div className="v">{wallet.data?.cash_minor != null ? fmtMoney(wallet.data.cash_minor) : '—'}</div></div>}
         </div>
       </div>}
+      {(showPoints || showCash) && wallet.data && <BranchBalances w={wallet.data} points={showPoints} cash={showCash} />}
       {v.food && food.data && !food.data.hidden && <FoodCard food={food.data} worker={worker} />}
       <div className="qr-box">
         <div className="qr-frame"><canvas ref={canvas} aria-label="رمز QR الخاص بك" /></div>
@@ -108,7 +110,32 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
   );
 }
 
+interface Wallet {
+  points: number | null; cash_minor: number | null;
+  /** What can be used in each branch: what a branch gave is used there; a bonus in the branches it names. */
+  branches?: { id: string; name: string; points: number | null; cash_minor: number | null }[];
+}
+
+/** With several branches: where the balance can be used. Shown only when some of it is limited to a branch. */
+function BranchBalances({ w, points, cash }: { w: Wallet; points: boolean; cash: boolean }) {
+  const list = (w.branches ?? []).filter((b) => (points && (b.points ?? 0) > 0) || (cash && (b.cash_minor ?? 0) > 0));
+  const same = list.length === (w.branches?.length ?? 0) && list.every((b) => (!points || b.points === w.points) && (!cash || b.cash_minor === w.cash_minor));
+  if ((w.branches?.length ?? 0) < 2 || !list.length || same) return null;
+  return (
+    <div className="card stack" style={{ gap: 6 }} data-testid="branch-balances">
+      <b className="row" style={{ gap: 6 }}><MapPin {...ic} color="var(--red)" />رصيدك في كل فرع</b>
+      <ul className="list">{list.map((b) => (
+        <li key={b.id}><span className="grow">{b.name}</span>
+          <span className="amount">{[points && b.points ? fmtPoints(b.points) : null, cash && b.cash_minor ? fmtMoney(b.cash_minor) : null].filter(Boolean).join(' · ')}</span></li>
+      ))}</ul>
+      <div className="muted small">ما كسبته في فرع تستخدمه في نفس الفرع. مكافآت الإدارة تُستخدم في الفروع المحددة لها، أو في كل الفروع.</div>
+    </div>
+  );
+}
+
 interface Food {
+  /** With several branches: what can be received in each. */
+  by_branch?: { id: string; name: string; kinds: { id: string; name_ar: string; available: number }[] }[];
   points_spending: boolean;
   /** The administration hides the food from the app. */
   hidden?: boolean;
@@ -124,7 +151,14 @@ function FoodCard({ food, worker }: { food: Food; worker: boolean }) {
         <b className="row" style={{ gap: 6 }}><UtensilsCrossed {...ic} color="var(--red)" />{worker ? 'حصتك اليوم' : 'وجبتك'}</b>
         {food.wallet.valid_until && kinds.length > 0 && <span className="muted small">صالحة حتى {fmtTime(food.wallet.valid_until)}</span>}
       </div>
-      {kinds.length ? (
+      {food.by_branch?.length ? food.by_branch.map((b) => (
+        <div key={b.id} className="stack" style={{ gap: 4 }}>
+          <span className="muted small">تستلمها في {b.name}</span>
+          <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+            {b.kinds.map((k) => <span key={k.id} className="badge s-active" style={{ fontSize: '.95rem' }}>{k.name_ar} × {fmtNum(k.available)}</span>)}
+          </div>
+        </div>
+      )) : kinds.length ? (
         <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
           {kinds.map((k) => <span key={k.id} className="badge s-active" style={{ fontSize: '.95rem' }}>{k.name_ar} × {fmtNum(k.available)}</span>)}
         </div>

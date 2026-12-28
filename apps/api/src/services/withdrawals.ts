@@ -5,6 +5,7 @@ import { balances, post } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
 import { getRest } from './settings.js';
+import { branchOf } from './branches.js';
 
 /** A new withdrawal may only use a method the administration has turned on. Pending ones keep their method. */
 export function assertMethodOn(settings: RestSettings, method: string) {
@@ -77,10 +78,12 @@ export async function counterWithdrawal(c: Db, a: {
   rewardVisitId?: string;
 }): Promise<{ withdrawal: Awaited<ReturnType<typeof withdrawalView>>; replayed: boolean; realtime: RealtimeEvent[] }> {
   const { settings } = await getRest(c);
+  // Paid at this cashier's counter: only from what can be used in the cashier's branch.
+  const at = a.actor.userId ? await branchOf(c, a.actor.userId) : null;
   const hold = await post(c, {
     kind: 'WITHDRAW_HOLD', idempotencyKey: `wd-counter:${a.driverId}:${a.clientEventId}`, actorId: a.actor.userId, deviceId: a.actor.deviceId,
     sourceType: 'withdrawal', occurredAt: new Date(),
-    legs: [{ driver: a.driverId, asset: 'EGP', amount: -a.amountMinor }, { system: 'WITHDRAWAL_HOLD_EGP', asset: 'EGP', amount: a.amountMinor }],
+    legs: [{ driver: a.driverId, asset: 'EGP', amount: -a.amountMinor, at }, { system: 'WITHDRAWAL_HOLD_EGP', asset: 'EGP', amount: a.amountMinor }],
   });
   if (hold.replayed) {
     const ex = await one(c, `SELECT id, amount_minor, method FROM withdrawals WHERE hold_txn_id = $1`, [hold.txnId]);
@@ -115,7 +118,7 @@ export async function counterWithdrawal(c: Db, a: {
     withdrawal: await withdrawalView(c, w.id, true, true), replayed: false,
     realtime: [
       { userId: a.driverId, event: 'withdrawal.updated', data: { id: w.id, status: 'paid' } },
-      { userId: a.driverId, event: 'wallet.updated', data: { balance: await balances(c, a.driverId), reason: 'withdrawal' } },
+      { userId: a.driverId, event: 'wallet.updated', data: { balance: await balances(c, a.driverId, at), reason: 'withdrawal' } },
     ],
   };
 }
@@ -151,7 +154,8 @@ export async function transitionWithdrawal(c: Db, a: {
     finalTxn = (await post(c, {
       kind: 'WITHDRAW_RELEASE', idempotencyKey: `wd-release:${w.id}`, actorId: a.actor.userId, sourceType: 'withdrawal', sourceId: w.id,
       occurredAt: new Date(), meta: { reason: a.reason ?? a.action },
-      legs: [{ system: 'WITHDRAWAL_HOLD_EGP', asset: 'EGP', amount: -w.amount_minor }, { driver: w.driver_id, asset: 'EGP', amount: w.amount_minor }],
+      // Back to the pockets (branches) the hold took it from.
+      legs: [{ system: 'WITHDRAWAL_HOLD_EGP', asset: 'EGP', amount: -w.amount_minor }, { driver: w.driver_id, asset: 'EGP', amount: w.amount_minor, undo: w.hold_txn_id }],
     })).txnId;
   }
   await c.query(
