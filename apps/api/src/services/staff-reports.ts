@@ -130,17 +130,27 @@ export async function cashMovements(c: Db, scannerId: string, f: { from?: string
   }));
 }
 
+/** Who is told about a branch's reports: the owner and the admins of all branches or of that branch. */
+async function branchAdmins(c: Db, branchId: string): Promise<{ id: string }[]> {
+  return (await c.query(`SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active' AND (branch_id IS NULL OR branch_id = $1)`, [branchId])).rows;
+}
+
 // ───────── Materials and stock ─────────
 
-export async function stationMaterials(c: Db, station: 'food' | 'drinks') {
+/** A material kept in the branch `p` (a SQL parameter): every branch, or one of those listed. */
+const KEPT = (p: string) => `(m.branch_ids = '{}' OR ${p}::uuid = ANY(m.branch_ids))`;
+
+/** The counter's materials in the cashier's branch, with the branch's last approved count of each. */
+export async function stationMaterials(c: Db, station: 'food' | 'drinks', at: string) {
   return many(c,
     `SELECT m.id, m.name_ar, m.measure, m.unit_ar, m.sort,
        (SELECT json_build_object('qty', l.qty, 'at', r.created_at) FROM staff_report_lines l JOIN staff_reports r ON r.id = l.report_id
-         WHERE l.material_id = m.id AND r.kind IN ${COUNTS} AND r.status = 'approved' ORDER BY r.created_at DESC LIMIT 1) AS last_count
-     FROM stock_materials m WHERE m.station = $1 AND m.active ORDER BY m.sort, m.name_ar`, [station]);
+         WHERE l.material_id = m.id AND r.branch_id = $2 AND r.kind IN ${COUNTS} AND r.status = 'approved' ORDER BY r.created_at DESC LIMIT 1) AS last_count
+     FROM stock_materials m WHERE m.station = $1 AND m.active AND ${KEPT('$2')} ORDER BY m.sort, m.name_ar`, [station, at]);
 }
 
-export const stockFilter = z.object({ ...period, station: z.enum(['food', 'drinks']).optional() });
+/** Stock is kept per branch: one branch at a time (none = the main branch; a branch manager always sees their own). */
+export const stockFilter = z.object({ ...period, station: z.enum(['food', 'drinks']).optional(), branch_id: z.string().uuid().optional() });
 
 /**
  * Per material for a period: what was received in it, and its use between the two approved counts that cover the
@@ -149,14 +159,15 @@ export const stockFilter = z.object({ ...period, station: z.enum(['food', 'drink
  */
 export async function stockSummary(c: Db, f: z.infer<typeof stockFilter>) {
   const b = await bounds(c, f);
+  const at = f.branch_id ?? (await one(c, `SELECT main_branch() AS id`)).id as string;
   const mats = await many(c,
     `SELECT m.id, m.name_ar, m.station, m.measure, m.unit_ar, m.active, m.food_kind_id, k.name_ar AS food_kind
      FROM stock_materials m LEFT JOIN food_kinds k ON k.id = m.food_kind_id
-     WHERE ($1::text IS NULL OR m.station = $1) ORDER BY m.station, m.sort, m.name_ar`, [f.station ?? null]);
+     WHERE ($1::text IS NULL OR m.station = $1) AND ${KEPT('$2')} ORDER BY m.station, m.sort, m.name_ar`, [f.station ?? null, at]);
   const lines = await many(c,
     `SELECT l.material_id, l.qty, r.kind, r.created_at AS at FROM staff_report_lines l JOIN staff_reports r ON r.id = l.report_id
-     WHERE r.status = 'approved' AND r.created_at < $1 AND l.material_id = ANY($2::uuid[]) ORDER BY r.created_at`,
-    [b.to, mats.map((m) => m.id)]);
+     WHERE r.status = 'approved' AND r.branch_id = $3 AND r.created_at < $1 AND l.material_id = ANY($2::uuid[]) ORDER BY r.created_at`,
+    [b.to, mats.map((m) => m.id), at]);
   const out = [];
   for (const m of mats) {
     const mine = lines.filter((l) => l.material_id === m.id).map((l) => ({ kind: l.kind, at: new Date(l.at), qty: Number(l.qty) }));
@@ -173,12 +184,12 @@ export async function stockSummary(c: Db, f: z.infer<typeof stockFilter>) {
       if (m.food_kind_id) {
         const r = await one(c,
           `SELECT COALESCE(sum(i.qty), 0)::int AS n FROM order_items i JOIN orders o ON o.id = i.order_id
-           WHERE i.food_kind_id = $1 AND o.pay_asset = 'FOOD' AND o.status = 'paid' AND o.occurred_at > $2 AND o.occurred_at <= $3`,
-          [m.food_kind_id, start.at, end.at]);
+           WHERE i.food_kind_id = $1 AND o.pay_asset = 'FOOD' AND o.status = 'paid' AND o.branch_id = $4 AND o.occurred_at > $2 AND o.occurred_at <= $3`,
+          [m.food_kind_id, start.at, end.at, at]);
         served = r.n;
       }
       const used = round3(start.qty + between - end.qty);
-      const expected = (await expectedUse(c, [m.id], start.at, end.at)).get(m.id) ?? null;
+      const expected = (await expectedUse(c, [m.id], start.at, end.at, at)).get(m.id) ?? null;
       use = { from: start.at, to: end.at, start_qty: start.qty, received: round3(between), end_qty: end.qty, used, served, ...varianceOf(used, expected) };
     }
     if (!m.active && !received && !use) continue;
@@ -188,7 +199,7 @@ export async function stockSummary(c: Db, f: z.infer<typeof stockFilter>) {
       per_served: use && use.served ? round3(use.used / use.served) : null,
     });
   }
-  return { materials: out, variance_alert_pct: (await getRest(c)).settings.recipeVariancePct };
+  return { branch_id: at, materials: out, variance_alert_pct: (await getRest(c)).settings.recipeVariancePct };
 }
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
 
@@ -199,15 +210,15 @@ const round3 = (x: number) => Math.round(x * 1000) / 1000;
  * in kilograms for a material counted by weight (recipes are in grams), in pieces otherwise. Today's recipes apply.
  * A material in no recipe is not in the map.
  */
-export async function expectedUse(c: Db, materialIds: string[], from: Date | string, to: Date | string) {
+export async function expectedUse(c: Db, materialIds: string[], from: Date | string, to: Date | string, at: string) {
   const out = new Map<string, number>();
   if (!materialIds.length) return out;
   const rows = await many(c,
     `SELECT m.id, m.measure, COALESCE(sum(i.qty * rl.qty) FILTER (WHERE o.id IS NOT NULL), 0) AS q
      FROM stock_materials m JOIN recipe_lines rl ON rl.material_id = m.id
      LEFT JOIN order_items i ON i.item_id = rl.item_id
-     LEFT JOIN orders o ON o.id = i.order_id AND o.status = 'paid' AND o.occurred_at > $2 AND o.occurred_at <= $3
-     WHERE m.id = ANY($1::uuid[]) GROUP BY m.id, m.measure`, [materialIds, from, to]);
+     LEFT JOIN orders o ON o.id = i.order_id AND o.status = 'paid' AND o.branch_id = $4 AND o.occurred_at > $2 AND o.occurred_at <= $3
+     WHERE m.id = ANY($1::uuid[]) GROUP BY m.id, m.measure`, [materialIds, from, to, at]);
   for (const r of rows) out.set(r.id, round3(r.measure === 'weight' ? Number(r.q) / 1000 : Number(r.q)));
   return out;
 }
@@ -226,21 +237,21 @@ function varianceOf(used: number, expected: number | null) {
 export async function checkVariance(c: Db, reportId: string) {
   const pct = (await getRest(c)).settings.recipeVariancePct;
   if (!pct) return [];
-  const r = await one(c, `SELECT id, station, created_at FROM staff_reports WHERE id = $1 AND kind IN ${COUNTS} AND status = 'approved'`, [reportId]);
+  const r = await one(c, `SELECT id, station, branch_id, created_at FROM staff_reports WHERE id = $1 AND kind IN ${COUNTS} AND status = 'approved'`, [reportId]);
   if (!r) return [];
   const prev = await one(c,
-    `SELECT id, created_at FROM staff_reports WHERE station = $1 AND kind IN ${COUNTS} AND status = 'approved' AND created_at < $2 AND id <> $3
-     ORDER BY created_at DESC LIMIT 1`, [r.station, r.created_at, r.id]);
+    `SELECT id, created_at FROM staff_reports WHERE station = $1 AND branch_id = $4 AND kind IN ${COUNTS} AND status = 'approved' AND created_at < $2 AND id <> $3
+     ORDER BY created_at DESC LIMIT 1`, [r.station, r.created_at, r.id, r.branch_id]);
   if (!prev) return [];
   const lines = await many(c,
     `SELECT l.report_id, l.material_id, l.qty, m.name_ar, m.measure, m.unit_ar FROM staff_report_lines l JOIN stock_materials m ON m.id = l.material_id
      WHERE l.report_id = ANY($1::uuid[])`, [[prev.id, r.id]]);
   const ins = await many(c,
     `SELECT l.material_id, sum(l.qty) AS q FROM staff_report_lines l JOIN staff_reports s ON s.id = l.report_id
-     WHERE s.kind = 'stock_in' AND s.status = 'approved' AND s.station = $1 AND s.created_at > $2 AND s.created_at <= $3 GROUP BY l.material_id`,
-    [r.station, prev.created_at, r.created_at]);
+     WHERE s.kind = 'stock_in' AND s.status = 'approved' AND s.station = $1 AND s.branch_id = $4 AND s.created_at > $2 AND s.created_at <= $3 GROUP BY l.material_id`,
+    [r.station, prev.created_at, r.created_at, r.branch_id]);
   const endLines = lines.filter((l) => l.report_id === r.id);
-  const expected = await expectedUse(c, endLines.map((l) => l.material_id), new Date(prev.created_at), new Date(r.created_at));
+  const expected = await expectedUse(c, endLines.map((l) => l.material_id), new Date(prev.created_at), new Date(r.created_at), r.branch_id);
   const over = [];
   for (const e of endLines) {
     const s = lines.find((l) => l.report_id === prev.id && l.material_id === e.material_id);
@@ -254,8 +265,7 @@ export async function checkVariance(c: Db, reportId: string) {
   if (!over.length) return over;
   const body = over.slice(0, 4).map((o) => `${o.name_ar}: متوقع ${qtyText(o.expected!, o.measure, o.unit_ar)}، فعلي ${qtyText(o.used, o.measure, o.unit_ar)}`
     + (o.variance_pct !== null ? ` (+${o.variance_pct}%)` : '')).join('، ') + (over.length > 4 ? '…' : '');
-  const admins = (await c.query(`SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`)).rows as { id: string }[];
-  for (const ad of admins) {
+  for (const ad of await branchAdmins(c, r.branch_id)) {
     await notifyUser(c, ad.id, 'stock.variance', `استهلاك أكبر من الوصفات في ${r.station === 'food' ? 'الطعام' : 'المشروبات'}`, body, { staff_report_id: r.id });
   }
   return over;
@@ -269,9 +279,11 @@ export async function checkVariance(c: Db, reportId: string) {
  */
 export async function openHandover(c: Db, station: Station, scannerId: string, lock = false) {
   if (station === 'gate') return null;
+  // The counter in this cashier's branch: another branch's counter is another stock.
   const last = await one(c,
     `SELECT r.id, r.scanner_id, r.status FROM staff_reports r WHERE r.station = $1 AND r.kind = 'stock_count'
-     ORDER BY r.created_at DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`, [station]);
+       AND r.branch_id = (SELECT branch_id FROM users WHERE id = $2)
+     ORDER BY r.created_at DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`, [station, scannerId]);
   if (!last || last.scanner_id === scannerId || last.status === 'rejected') return null;
   if (await one(c, `SELECT 1 FROM staff_reports WHERE handover_id = $1`, [last.id])) return null;
   // Received in another way already: this cashier counted the counter after it.
@@ -318,7 +330,8 @@ export async function createReport(c: Db, a: { input: ReportInput; scannerId: st
     if (b.amount_minor) throw new DomainError('VALIDATION_FAILED', 'A materials report has no amount', { field: 'amount_minor' });
     const lines = b.lines ?? [];
     if (new Set(lines.map((l) => l.material_id)).size !== lines.length) throw new DomainError('VALIDATION_FAILED', 'Each material once', { field: 'lines' });
-    const mats = await many(c, `SELECT id, name_ar, measure, unit_ar FROM stock_materials WHERE station = $1 AND active`, [a.station]);
+    const mats = await many(c, `SELECT m.id, m.name_ar, m.measure, m.unit_ar FROM stock_materials m
+      WHERE m.station = $1 AND m.active AND ${KEPT('(SELECT branch_id FROM users WHERE id = $2)')}`, [a.station, a.scannerId]);
     for (const l of lines) {
       const m = mats.find((x) => x.id === l.material_id);
       if (!m) throw new DomainError('VALIDATION_FAILED', 'Material is not used at your counter', { field: 'lines', material_id: l.material_id });
@@ -362,7 +375,7 @@ export async function createReport(c: Db, a: { input: ReportInput; scannerId: st
   const lineText = (ls: { name_ar: string; measure: string; unit_ar: string }[], q: (l: any) => string) =>
     ls.slice(0, 4).map((l) => `${l.name_ar} ${q(l)}`).join('، ') + (ls.length > 4 ? '…' : '');
   const what = cash ? money(b.amount_minor!) : lineText(lineRows, (l) => qtyText(l.qty, l.measure, l.unit_ar));
-  const admins = async () => (await c.query(`SELECT id FROM users WHERE role IN ('owner','admin') AND status = 'active'`)).rows as { id: string }[];
+  const admins = async () => branchAdmins(c, (await one(c, `SELECT branch_id FROM staff_reports WHERE id = $1`, [r.id])).branch_id);
 
   if (handover) {
     if (matched) {

@@ -515,3 +515,24 @@ Every test ends with a ledger reconcile.
 - which keys a branch may set, owner-only changes, and the branch manager's view;
 - an offline tablet getting its branch's settings;
 - a product sold in one branch only (menu, sale, offline list).
+
+## Branches, stage 3b: reward amounts, visit meal and stock per branch (migration 026)
+
+**Request:** each branch can give its own amounts and its own visit meal, and each branch's counter keeps its own stock.
+
+**How it works:**
+
+| Item | How it works |
+|---|---|
+| Reward amounts | «الفروع» → «الإعدادات» on a branch → «المكافآت ووجبة الزيارة». A branch can set its own points and extra points for a vehicle or companion type, and its own trip cash and extra for a vehicle and nationality. An empty box follows the shared table; clearing it returns to the shared amount. Only the owner changes them; a branch manager sees their own branch. |
+| Where amounts apply | The reward at the gate, what the cashier picks from after a scan, and an offline tablet's table all use the cashier's branch. Each change makes a new table version, so offline rewards recorded with older amounts are still marked. |
+| Visit meal | A branch can set its own meal for a vehicle or companion type: the whole list, or no meal at all. «رجوع للعامة» returns to the shared meal. |
+| Stock materials | «موجودة في» on a material: none = every branch. A cashier counts and receives only their branch's materials. |
+| Counts and handovers | What a cashier leaves waits for the next cashier at the same counter in the same branch. Counts, deliveries, expected use by recipes, units handed out, and variance alerts are all per branch. A variance alert goes to the owner and the admins of that branch. |
+| Stock reports | «تقارير الموظفين» → stock and «تحليل الورديات» show one branch at a time. They have a branch choice (none = the main branch); a branch manager always sees their own. |
+
+**Tests:** `apps/api/test/branch-rewards-stock.test.ts` covers:
+- a branch's own points and trip cash, online and offline, and clearing them back to the shared table;
+- owner-only changes and the branch manager's view;
+- a branch's own meal, an empty meal, and back to the shared one;
+- materials kept per branch, handovers within a branch, and the stock summary and shifts per branch.

@@ -300,10 +300,11 @@ export async function consumeNonce(c: Db, p: QrPayload, purpose: 'REWARD' | 'PUR
 export async function driverCard(c: Db, driverId: string, at: string | null) {
   const { settings } = await getRest(c, at);
   const d = await one(c,
-    `SELECT u.id, u.name, u.phone, p.member_type, p.plate, vc.reward_points
+    `SELECT u.id, u.name, u.phone, p.member_type, p.plate,
+       COALESCE((SELECT o.reward_points FROM branch_vehicle_rewards o WHERE o.branch_id = $2::uuid AND o.vehicle_class_id = vc.id), vc.reward_points) AS reward_points
      FROM users u JOIN driver_profiles p ON p.user_id = u.id
      LEFT JOIN vehicle_classes vc ON vc.id = p.vehicle_class_id AND p.member_type <> 'driver'
-     WHERE u.id = $1`, [driverId]);
+     WHERE u.id = $1`, [driverId, at]);
   if (!d) throw new DomainError('NOT_FOUND', 'Driver not found');
   const last = await one(c,
     `SELECT occurred_at FROM visits WHERE driver_id = $1 AND (txn_id IS NOT NULL OR food_units > 0) AND ($2::uuid IS NULL OR branch_id = $2)
@@ -320,7 +321,7 @@ export async function driverCard(c: Db, driverId: string, at: string | null) {
     withdrawal_methods: enabledWithdrawalMethods(settings),
     /** Companions: their fixed points. Drivers: the vehicles, nationalities and prices the cashier picks from. */
     companion_points: (d.reward_points ?? null) as number | null,
-    options: d.member_type === 'driver' ? await rewardOptions(c) : null,
+    options: d.member_type === 'driver' ? await rewardOptions(c, at) : null,
     cooldown: { active: nextEligible !== null && nextEligible > new Date(), next_eligible_at: nextEligible && nextEligible > new Date() ? nextEligible.toISOString() : null },
     balance: bal,
   };

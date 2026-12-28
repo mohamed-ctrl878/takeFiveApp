@@ -53,8 +53,11 @@ export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
     ? await many(c, `SELECT user_id, kid, public_jwk, status FROM driver_devices WHERE user_id = ANY($1::uuid[]) AND status <> 'pending'`,
         [drivers.map((d) => d.id)])
     : [];
-  const vcs = await many(c, `SELECT id, code, name_ar, name_en, reward_points, active, member_type FROM vehicle_classes ORDER BY code`);
-  const options = await rewardOptions(c);
+  // Reward amounts of this tablet's branch (its own where it set them).
+  const vcs = await many(c, `SELECT vc.id, vc.code, vc.name_ar, vc.name_en, vc.active, vc.member_type,
+      COALESCE((SELECT o.reward_points FROM branch_vehicle_rewards o WHERE o.branch_id = $1::uuid AND o.vehicle_class_id = vc.id), vc.reward_points) AS reward_points
+    FROM vehicle_classes vc ORDER BY vc.code`, [branch?.id ?? null]);
+  const options = await rewardOptions(c, branch?.id ?? null);
   const rv = await one(c, `SELECT max(version) AS v FROM rules_versions`);
   // Meal options are not sold; an item not sold in this tablet's branch goes as stopped, so the tablet drops it.
   const catalog = await many(c, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor,
@@ -159,7 +162,7 @@ export async function processEvents(
               `SELECT count(*)::int AS n, COALESCE(SUM(cash_minor),0)::bigint AS cash FROM visits
                WHERE device_id = $1 AND source = 'offline' AND txn_id IS NOT NULL AND occurred_at >= $2`, [ctx.deviceId, windowStart]);
             const { vehicle_class_id: vehicle, nationality_id: nationality } = ev.payload;
-            const cash = outcome === 'POINTS_AND_CASH' && vehicle && nationality ? (await tripRate(c, vehicle, nationality))?.cash_minor ?? 0 : 0;
+            const cash = outcome === 'POINTS_AND_CASH' && vehicle && nationality ? (await tripRate(c, vehicle, nationality, (await one(c, `SELECT branch_id FROM users WHERE id = $1`, [ctx.userId]))?.branch_id ?? null))?.cash_minor ?? 0 : 0;
             if (caps.n + 1 > settings.offline.maxGrantsPerDevice) throw new DomainError('CAP_EXCEEDED', 'Offline grants per device exceeded');
             if (caps.cash + cash > settings.offline.maxCashPerDeviceMinor) throw new DomainError('CAP_EXCEEDED', 'Offline cash per device exceeded');
           }

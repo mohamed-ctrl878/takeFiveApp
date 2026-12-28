@@ -4,6 +4,7 @@ import {
   ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, fmtNum, ic, Notice, PageHead, Spinner, toast, useLive, useLoad,
 } from '@tf/web-common';
 import { api } from '../lib';
+import { BranchPick, BranchSelect, useBranches, whereText } from '../BranchPick';
 import { Filters, Kpi, PeriodBar, periodOf, query, Select, useParams, type P } from './Activity';
 
 const KIND_AR: Record<string, string> = {
@@ -168,12 +169,12 @@ function Cash({ p }: { p: P }) {
 }
 
 function Stock({ p }: { p: P }) {
-  const f = { ...periodOf(p), station: p.get('station') };
+  const f = { ...periodOf(p), station: p.get('station'), branch_id: p.get('branch_id') };
   const data = useLoad(() => api.get<any>(`/v1/admin/staff-reports/stock?${query(f)}`), [JSON.stringify(f)]);
   useLive(api.live, ['staff_reports', 'config'], data.reload);
   return <>
     <PeriodBar p={p} />
-    <Filters p={p}><Select p={p} k="station" label="المكان" options={[['food', 'الطعام'], ['drinks', 'المشروبات']]} /></Filters>
+    <Filters p={p}><BranchSelect p={p} /><Select p={p} k="station" label="المكان" options={[['food', 'الطعام'], ['drinks', 'المشروبات']]} /></Filters>
     <Notice>
       الاستهلاك = جرد البداية + ما استُلم بعده − جرد النهاية، بين آخر جرد معتمد قبل بداية الفترة (أو أول جرد فيها) وآخر جرد معتمد فيها. تسليم الوردية واستلامها كلاهما جرد.
       إذا رُبطت الخامة ببند طعام، يظهر بجانبها عدد ما صُرف من هذا البند بين الجردين، ونصيب الوحدة الواحدة.
@@ -212,16 +213,23 @@ function Stock({ p }: { p: P }) {
   </>;
 }
 
+/** Shown only when there is more than one branch. */
+function BranchesButton({ onClick }: { onClick: () => void }) {
+  const many = useBranches().length > 1;
+  return many ? <button type="button" className="btn small ghost" onClick={onClick}>الفروع</button> : null;
+}
+
 function Materials() {
   const list = useMaterials();
   const food = useLoad(() => api.get<any>('/v1/admin/food'));
   const kinds: any[] = food.data?.kinds ?? [];
-  const empty = { name_ar: '', station: 'drinks', measure: 'weight', unit_ar: '', food_kind_id: '' };
+  const empty = { name_ar: '', station: 'drinks', measure: 'weight', unit_ar: '', food_kind_id: '', branch_ids: [] as string[] };
   const [m, setM] = useState(empty);
+  const [where, setWhere] = useState<{ id: string; ids: string[] } | null>(null);
   const add = async () => {
     await api.post('/v1/admin/stock-materials', {
       name_ar: m.name_ar.trim(), station: m.station, measure: m.measure, ...(m.measure === 'count' ? { unit_ar: m.unit_ar.trim() || 'قطعة' } : {}),
-      food_kind_id: m.food_kind_id || null, sort: (list.data?.length ?? 0) + 1,
+      food_kind_id: m.food_kind_id || null, sort: (list.data?.length ?? 0) + 1, branch_ids: m.branch_ids,
     });
     toast('أُضيفت الخامة'); setM(empty); await list.reload();
   };
@@ -243,6 +251,7 @@ function Materials() {
           <option value="">— لا شيء —</option>{kinds.map((k) => <option key={k.id} value={k.id}>{k.name_ar}</option>)}
         </select></Field>
       </div>
+      <BranchPick value={m.branch_ids} onChange={(branch_ids) => setM({ ...m, branch_ids })} label="موجودة في" hint="بدون اختيار = كل الفروع. كل فرع له جرده واستلامه." />
       <div><ActionButton className="btn" disabled={m.name_ar.trim().length < 1} onClick={add}>إضافة</ActionButton></div>
       <p className="muted small" style={{ margin: 0 }}>المكان وطريقة القياس لا يتغيران بعد الإضافة، لأن التقارير السابقة كُتبت بهما. للتغيير أوقف الخامة وأضف واحدة جديدة.</p>
     </div>
@@ -252,7 +261,12 @@ function Materials() {
         <thead><tr><th>الخامة</th><th>المكان</th><th>القياس</th><th>تُستخدم في</th><th>الحالة</th><th /></tr></thead>
         <tbody>{list.data.map((x: any) => (
           <tr key={x.id} className={x.active ? undefined : 'off'}>
-            <td><b>{x.name_ar}</b></td>
+            <td><b>{x.name_ar}</b>{x.branch_names?.length > 0 && <div className="muted small">في: {whereText(x.branch_names)}</div>}
+              {where?.id === x.id && <div className="stack" style={{ gap: 6, marginTop: 6 }}>
+                <BranchPick value={where!.ids} onChange={(ids) => setWhere({ id: x.id, ids })} label="موجودة في" hint="بدون اختيار = كل الفروع" />
+                <div className="row"><ActionButton className="btn small" done="تم الحفظ" onClick={async () => { await patch(x.id, { branch_ids: where!.ids }); setWhere(null); }}>حفظ الفروع</ActionButton>
+                  <button type="button" className="btn small ghost" onClick={() => setWhere(null)}>إلغاء</button></div>
+              </div>}</td>
             <td>{STATION_AR[x.station]}</td>
             <td>{x.measure === 'weight' ? 'وزن (كجم)' : `عدد (${x.unit_ar})`}</td>
             <td><select value={x.food_kind_id ?? ''} aria-label={`بند ${x.name_ar}`} onChange={(e) => void patch(x.id, { food_kind_id: e.target.value || null })}>
@@ -261,6 +275,7 @@ function Materials() {
             <td>{x.active ? 'مفعّلة' : 'موقوفة'}</td>
             <td><div className="row" style={{ flexWrap: 'nowrap' }}>
               <ActionButton className="btn small ghost" onClick={() => rename(x)}>تعديل الاسم</ActionButton>
+              <BranchesButton onClick={() => setWhere({ id: x.id, ids: x.branch_ids ?? [] })} />
               <ActionButton className="btn small ghost" onClick={() => patch(x.id, { active: !x.active })}>{x.active ? 'إيقاف' : 'تفعيل'}</ActionButton>
             </div></td>
           </tr>

@@ -30,33 +30,34 @@ const COUNTS = `('stock_count','shift_in')`;
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
 const uuid = z.string().uuid().optional();
 
-export const shiftsFilter = z.object({ station: z.enum(['food', 'drinks', 'gate']), scanner_id: uuid, limit: z.coerce.number().int().min(1).max(200).default(60) });
+/** Counters and their stock are per branch: one branch at a time (the route fills it: the manager's, the one asked, else the main one). */
+export const shiftsFilter = z.object({ station: z.enum(['food', 'drinks', 'gate']), scanner_id: uuid, branch_id: uuid, limit: z.coerce.number().int().min(1).max(200).default(60) });
 
 /** Shifts of a counter, newest first. */
 export async function listShifts(c: Db, f: z.infer<typeof shiftsFilter>) {
   const rows = f.station === 'gate'
     ? await many(c,
       `WITH cash AS (
-         SELECT r.id, r.scanner_id, r.kind, r.created_at, r.status, r.amount_minor,
+         SELECT r.id, r.scanner_id, r.kind, r.created_at, r.status, r.amount_minor, r.branch_id,
                 lag(r.kind) OVER (PARTITION BY r.scanner_id ORDER BY r.created_at, r.id) AS prev
          FROM staff_reports r WHERE r.kind IN ('cash_in','cash_out') AND r.status <> 'rejected')
        SELECT y.*, y.start_at::text AS start_ts, y.end_at::text AS end_ts FROM (
        SELECT s.id, s.scanner_id, u.name AS scanner_name, s.created_at AS start_at, s.status,
               (SELECT min(x.created_at) FROM cash x WHERE x.scanner_id = s.scanner_id AND x.kind = 'cash_out' AND x.created_at > s.created_at) AS end_at
        FROM cash s JOIN users u ON u.id = s.scanner_id
-       WHERE s.kind = 'cash_in' AND (s.prev IS NULL OR s.prev = 'cash_out') AND ($1::uuid IS NULL OR s.scanner_id = $1)
-       ORDER BY s.created_at DESC LIMIT $2) y`, [f.scanner_id ?? null, f.limit])
+       WHERE s.kind = 'cash_in' AND (s.prev IS NULL OR s.prev = 'cash_out') AND ($1::uuid IS NULL OR s.scanner_id = $1) AND ($3::uuid IS NULL OR s.branch_id = $3)
+       ORDER BY s.created_at DESC LIMIT $2) y`, [f.scanner_id ?? null, f.limit, f.branch_id ?? null])
     : await many(c,
       `SELECT y.*, y.start_at::text AS start_ts, y.end_at::text AS end_ts FROM (
        SELECT s.id, s.scanner_id, u.name AS scanner_name, s.created_at AS start_at, s.status, s.mismatch,
               LEAST(
                 (SELECT min(x.created_at) FROM staff_reports x WHERE x.station = s.station AND x.scanner_id = s.scanner_id
                    AND x.kind = 'stock_count' AND x.status <> 'rejected' AND x.created_at > s.created_at),
-                (SELECT min(x.created_at) FROM staff_reports x WHERE x.station = s.station AND x.kind = 'shift_in'
+                (SELECT min(x.created_at) FROM staff_reports x WHERE x.station = s.station AND x.branch_id = s.branch_id AND x.kind = 'shift_in'
                    AND x.status <> 'rejected' AND x.created_at > s.created_at)) AS end_at
        FROM staff_reports s JOIN users u ON u.id = s.scanner_id
-       WHERE s.station = $1 AND s.kind = 'shift_in' AND s.status <> 'rejected' AND ($2::uuid IS NULL OR s.scanner_id = $2)
-       ORDER BY s.created_at DESC LIMIT $3) y`, [f.station, f.scanner_id ?? null, f.limit]);
+       WHERE s.station = $1 AND s.kind = 'shift_in' AND s.status <> 'rejected' AND ($2::uuid IS NULL OR s.scanner_id = $2) AND ($4::uuid IS NULL OR s.branch_id = $4)
+       ORDER BY s.created_at DESC LIMIT $3) y`, [f.station, f.scanner_id ?? null, f.limit, f.branch_id ?? null]);
   return rows.map((r) => ({
     id: r.id as string, scanner_id: r.scanner_id as string, scanner_name: r.scanner_name as string,
     start_at: r.start_at as Date, end_at: (r.end_at ?? null) as Date | null, open: !r.end_at, status: r.status as string,
@@ -74,30 +75,32 @@ export const analysisFilter = z.object({
   shift_id: uuid,
   /** Period mode: only this cashier's sales (food and drinks) or cash (gate). */
   scanner_id: uuid,
+  /** The branch whose counter it is (the route fills it). */
+  branch_id: z.string().uuid(),
 });
 
 /** from/to: shown; fromTs/toTs: the same moments as exact database text, used in the queries. */
-interface Window { from: Date; to: Date; fromTs: string; toTs: string; open: boolean; scanner_id: string | null; scanner_name: string | null; shift_id: string | null }
+interface Window { from: Date; to: Date; fromTs: string; toTs: string; open: boolean; scanner_id: string | null; scanner_name: string | null; shift_id: string | null; branch_id: string }
 
 export async function shiftAnalysis(c: Db, f: z.infer<typeof analysisFilter>) {
   let win: Window | null;
   if (f.mode === 'shift') {
-    const shifts = await listShifts(c, { station: f.station, limit: 200 });
+    const shifts = await listShifts(c, { station: f.station, branch_id: f.branch_id, limit: 200 });
     const s = f.shift_id ? shifts.find((x) => x.id === f.shift_id) : shifts[0];
     if (f.shift_id && !s) throw new DomainError('NOT_FOUND');
     const now = s && !s.end_ts ? await one(c, `SELECT now() AS at, now()::text AS ts`) : null;
     win = s ? {
       from: s.start_at, to: s.end_at ?? now.at, fromTs: s.start_ts, toTs: s.end_ts ?? now.ts,
-      open: s.open, scanner_id: s.scanner_id, scanner_name: s.scanner_name, shift_id: s.id,
+      open: s.open, scanner_id: s.scanner_id, scanner_name: s.scanner_name, shift_id: s.id, branch_id: f.branch_id,
     } : null;
   } else {
     const b = await bounds(c, f);
     const who = f.scanner_id ? await one(c, `SELECT name FROM users WHERE id = $1 AND role = 'scanner'`, [f.scanner_id]) : null;
     if (f.scanner_id && !who) throw new DomainError('NOT_FOUND');
-    win = { from: b.from, to: b.to, fromTs: new Date(b.from).toISOString(), toTs: new Date(b.to).toISOString(), open: false, scanner_id: f.scanner_id ?? null, scanner_name: who?.name ?? null, shift_id: null };
+    win = { from: b.from, to: b.to, fromTs: new Date(b.from).toISOString(), toTs: new Date(b.to).toISOString(), open: false, scanner_id: f.scanner_id ?? null, scanner_name: who?.name ?? null, shift_id: null, branch_id: f.branch_id };
   }
   if (!win) return { station: f.station, mode: f.mode, window: null };
-  const { fromTs: _f, toTs: _t, ...shown } = win;
+  const { fromTs: _f, toTs: _t, branch_id: _b, ...shown } = win;
   return f.station === 'gate'
     ? { station: f.station, mode: f.mode, window: shown, cash: await cashPart(c, win) }
     : { station: f.station, mode: f.mode, window: shown, ...(await stockPart(c, f.station, f.mode, win)) };
@@ -114,7 +117,7 @@ async function stockPart(c: Db, station: Exclude<Station, 'gate'>, mode: 'shift'
   // The two counts that bound the materials, and the stretch between them (exact database times).
   type Count = { id: string; at: Date; ts: string };
   const pick = (sql: string, params: unknown[]) => one(c, `SELECT id, created_at AS at, created_at::text AS ts FROM staff_reports
-    WHERE station = $1 AND kind IN ${COUNTS} AND ${sql}`, params) as Promise<Count | null>;
+    WHERE station = $1 AND branch_id = '${win.branch_id}'::uuid AND kind IN ${COUNTS} AND ${sql}`, params) as Promise<Count | null>;
   let start: Count | null = null;
   let end: Count | null = null;
   if (mode === 'shift') {
@@ -130,15 +133,16 @@ async function stockPart(c: Db, station: Exclude<Station, 'gate'>, mode: 'shift'
   const mTo = end?.ts ?? win.toTs;
 
   const mats = await many(c,
-    `SELECT m.id, m.name_ar, m.measure, m.unit_ar, m.active FROM stock_materials m WHERE m.station = $1 ORDER BY m.sort, m.name_ar`, [station]);
+    `SELECT m.id, m.name_ar, m.measure, m.unit_ar, m.active FROM stock_materials m
+     WHERE m.station = $1 AND (m.branch_ids = '{}' OR $2::uuid = ANY(m.branch_ids)) ORDER BY m.sort, m.name_ar`, [station, win.branch_id]);
   const opening = start ? await countLines(c, start.id) : new Map<string, number>();
   const closing = end ? await countLines(c, end.id) : new Map<string, number>();
   const ins = await many(c,
     `SELECT l.material_id, r.status, sum(l.qty) AS q FROM staff_report_lines l JOIN staff_reports r ON r.id = l.report_id
-     WHERE r.station = $1 AND r.kind = 'stock_in' AND r.status <> 'rejected' AND r.created_at > $2 AND r.created_at <= $3
-     GROUP BY l.material_id, r.status`, [station, mFrom, mTo]);
+     WHERE r.station = $1 AND r.branch_id = $4 AND r.kind = 'stock_in' AND r.status <> 'rejected' AND r.created_at > $2 AND r.created_at <= $3
+     GROUP BY l.material_id, r.status`, [station, mFrom, mTo, win.branch_id]);
   const insOf = (id: string, status: string) => Number(ins.find((x) => x.material_id === id && x.status === status)?.q ?? 0);
-  const expected = await expectedUse(c, mats.map((m) => m.id), mFrom, mTo);
+  const expected = await expectedUse(c, mats.map((m) => m.id), mFrom, mTo, win.branch_id);
   const pct = (await getRest(c)).settings.recipeVariancePct;
 
   const materials = mats.flatMap((m) => {
@@ -175,8 +179,8 @@ async function stockPart(c: Db, station: Exclude<Station, 'gate'>, mode: 'shift'
        count(DISTINCT o.id)::int AS orders,
        (SELECT count(*) FROM recipe_lines rl WHERE rl.item_id = i.item_id)::int AS recipe_lines
      FROM order_items i JOIN orders o ON o.id = i.order_id JOIN users u ON u.id = o.scanner_id JOIN catalog_items ci ON ci.id = i.item_id
-     WHERE o.status = 'paid' AND u.station = $1 AND o.occurred_at > $2 AND o.occurred_at <= $3 AND ($4::uuid IS NULL OR o.scanner_id = $4)
-     GROUP BY i.item_id, ci.name_ar ORDER BY sum(i.qty) DESC, ci.name_ar`, [station, pFrom, win.toTs, scanner]);
+     WHERE o.status = 'paid' AND u.station = $1 AND o.branch_id = $5 AND o.occurred_at > $2 AND o.occurred_at <= $3 AND ($4::uuid IS NULL OR o.scanner_id = $4)
+     GROUP BY i.item_id, ci.name_ar ORDER BY sum(i.qty) DESC, ci.name_ar`, [station, pFrom, win.toTs, scanner, win.branch_id]);
   const made = items.map((r) => ({
     item_id: r.item_id, name_ar: r.name_ar, qty: r.qty, qty_food: r.qty_food, qty_extra: r.qty_extra, qty_egp: r.qty_egp,
     egp_minor: Number(r.egp_minor), qty_points: r.qty_points, points: Number(r.points), has_recipe: r.recipe_lines > 0,
@@ -184,8 +188,8 @@ async function stockPart(c: Db, station: Exclude<Station, 'gate'>, mode: 'shift'
   const sum = (k: keyof (typeof made)[number]) => made.reduce((s, r) => s + Number(r[k]), 0);
   const orders = await one(c,
     `SELECT count(*)::int AS n FROM orders o JOIN users u ON u.id = o.scanner_id
-     WHERE o.status = 'paid' AND u.station = $1 AND o.occurred_at > $2 AND o.occurred_at <= $3 AND ($4::uuid IS NULL OR o.scanner_id = $4)`,
-    [station, pFrom, win.toTs, scanner]);
+     WHERE o.status = 'paid' AND u.station = $1 AND o.branch_id = $5 AND o.occurred_at > $2 AND o.occurred_at <= $3 AND ($4::uuid IS NULL OR o.scanner_id = $4)`,
+    [station, pFrom, win.toTs, scanner, win.branch_id]);
 
   return {
     variance_alert_pct: pct,

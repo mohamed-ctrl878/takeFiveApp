@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, CheckCircle2, ClipboardList, Coins, HandCoins, Package, ShoppingBag, Star, UtensilsCrossed, Wallet } from 'lucide-react';
 import { Empty, ErrorBox, Field, fmtDateTime, fmtMoney, fmtNum, ic, Notice, PageHead, Spinner, useLive, useLoad } from '@tf/web-common';
 import { api } from '../lib';
+import { BranchSelect } from '../BranchPick';
 import { Filters, Kpi, PeriodBar, periodOf, query, Select, useParams } from './Activity';
 
 const STATIONS: [string, string][] = [['food', 'الطعام'], ['drinks', 'المشروبات'], ['gate', 'النقدية (البوابة)']];
@@ -19,15 +20,15 @@ export function ShiftAnalysis() {
   const mode = p.get('mode', 'shift');
   const staff = useLoad(() => api.get<any[]>('/v1/admin/staff'));
   const cashiers = (staff.data ?? []).filter((s) => s.role === 'scanner' && s.station === station).map((s): [string, string] => [s.id, s.name]);
-  const list = useLoad(() => api.get<any[]>(`/v1/admin/shift-analysis/shifts?${query({ station, scanner_id: p.get('scanner_id') })}`), [station, p.get('scanner_id')]);
+  const list = useLoad(() => api.get<any[]>(`/v1/admin/shift-analysis/shifts?${query({ station, scanner_id: p.get('scanner_id'), branch_id: p.get('branch_id') })}`), [station, p.get('scanner_id'), p.get('branch_id')]);
 
   // A shift: the chosen one, else the latest (of the chosen cashier, when one is chosen).
   const shiftId = mode === 'shift' ? (p.get('shift_id') || list.data?.[0]?.id) : undefined;
   const ready = mode === 'period' || !!list.data;
   const noShift = mode === 'shift' && !!list.data && !shiftId;
   const f = mode === 'shift'
-    ? { station, mode, shift_id: shiftId }
-    : { station, mode, ...periodOf(p), scanner_id: p.get('scanner_id') };
+    ? { station, mode, shift_id: shiftId, branch_id: p.get('branch_id') }
+    : { station, mode, ...periodOf(p), scanner_id: p.get('scanner_id'), branch_id: p.get('branch_id') };
   const data = useLoad(() => (ready && !noShift
     ? api.get<any>(`/v1/admin/shift-analysis?${query(f as Record<string, string | undefined>)}`)
     : Promise.resolve(null)), [JSON.stringify(f), ready, noShift]);
@@ -50,6 +51,7 @@ export function ShiftAnalysis() {
       {mode === 'shift' ? (
         <div className="card">
           <div className="toolbar" style={{ margin: 0 }}>
+            <BranchSelect p={p} />
             <Select p={p} k="scanner_id" label="الكاشير" options={cashiers} all="كل الكاشيرات" />
             <Field label="الوردية">
               <select value={p.get('shift_id')} onChange={(e) => p.set({ shift_id: e.target.value || undefined })}>
@@ -63,7 +65,7 @@ export function ShiftAnalysis() {
         </div>
       ) : <>
         <PeriodBar p={p} />
-        <Filters p={p}><Select p={p} k="scanner_id" label={station === 'gate' ? 'موظف الإكرامية' : 'مبيعات كاشير معيّن'} options={cashiers} /></Filters>
+        <Filters p={p}><BranchSelect p={p} /><Select p={p} k="scanner_id" label={station === 'gate' ? 'موظف الإكرامية' : 'مبيعات كاشير معيّن'} options={cashiers} /></Filters>
       </>}
 
       <ErrorBox error={list.error ?? data.error} />

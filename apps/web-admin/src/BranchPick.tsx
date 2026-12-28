@@ -1,5 +1,6 @@
 import { Field, useLive, useLoad } from '@tf/web-common';
-import { api, type Branch } from './lib';
+import { api, myBranch, type Branch } from './lib';
+import { Select, type P } from './pages/Activity';
 
 /** The open branches, once per page and when they change. */
 export function useBranches() {
@@ -31,3 +32,14 @@ export function BranchPick({ value, onChange, label = 'يُستخدم في', hin
 
 /** «كل الفروع» or the names, for a summary line. */
 export const whereText = (names?: string[] | null) => (names?.length ? names.join('، ') : 'كل الفروع');
+
+/**
+ * For what is kept per branch (stock, counters): which branch to show. Hidden with one branch and for a branch manager
+ * (the server shows their own). Empty = the main branch, listed first.
+ */
+export function BranchSelect({ p }: { p: P }) {
+  const branches = useBranches();
+  if (branches.length < 2 || myBranch()) return null;
+  const sorted = [...branches].sort((a, b) => Number(b.main) - Number(a.main));
+  return <Select p={p} k="branch_id" label="الفرع" all={null} options={sorted.map((b): [string, string] => [b.id, b.name_ar])} />;
+}
