@@ -3,6 +3,7 @@ import { Building2, MapPin, Pencil, Phone, Plus } from 'lucide-react';
 import { ActionButton, askText, Empty, ErrorBox, Field, fmtNum, ic, PageHead, Spinner, toast, useLive, useLoad } from '@tf/web-common';
 import { api, type Branch } from '../lib';
 import { BranchSettings } from './BranchSettings';
+import { BranchRewards } from './BranchRewards';
 
 /**
  * Branches of the rest (owner only). Each cashier and tablet works in one branch, and what they record belongs to it.
@@ -70,7 +71,7 @@ export function Branches() {
                     {b.active ? 'إيقاف' : 'تشغيل'}</ActionButton>
                 </div></td>
               </tr>
-              {open === b.id && <tr><td colSpan={7}><BranchSettings branchId={b.id} name={b.name_ar} /></td></tr>}
+              {open === b.id && <tr><td colSpan={7}><div className="stack"><BranchSettings branchId={b.id} name={b.name_ar} /><BranchRewards branchId={b.id} /></div></td></tr>}
               </Fragment>
             ))}</tbody>
           </table></div>

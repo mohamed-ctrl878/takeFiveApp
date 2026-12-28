@@ -16,7 +16,14 @@ import { branchSet } from '../ledger/ledger.js';
 export interface FoodGrant { kind_id: string; name_ar: string; qty: number }
 
 /** What one visit with this vehicle or companion row gives (active kinds only). */
-export async function allowanceFor(c: Db, vehicleClassId: string): Promise<FoodGrant[]> {
+/** The visit meal of a vehicle or companion type in a branch: the branch's own list where it set one, else the shared one. */
+export async function allowanceFor(c: Db, vehicleClassId: string, at: string | null = null): Promise<FoodGrant[]> {
+  const own = at ? await one(c, `SELECT items FROM branch_meals WHERE branch_id = $1 AND vehicle_class_id = $2`, [at, vehicleClassId]) : null;
+  if (own) {
+    return many(c,
+      `SELECT k.id AS kind_id, k.name_ar, (x->>'qty')::int AS qty FROM jsonb_array_elements($1::jsonb) x JOIN food_kinds k ON k.id = (x->>'food_kind_id')::uuid
+       WHERE k.active ORDER BY k.sort, k.name_ar`, [JSON.stringify(own.items)]);
+  }
   return many(c,
     `SELECT k.id AS kind_id, k.name_ar, a.qty FROM vehicle_food_allowances a JOIN food_kinds k ON k.id = a.food_kind_id
      WHERE a.vehicle_class_id = $1 AND k.active ORDER BY k.sort, k.name_ar`, [vehicleClassId]);

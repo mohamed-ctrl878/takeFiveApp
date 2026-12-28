@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { BRANCH_SETTING_KEYS, COMPANION_TYPES, isCompanion, MEMBER_TYPES, DomainError, mergeSettings, REASON_CONTEXTS, withBranch } from '@tf/domain';
 import { many, one, pool, tx, type Db } from '../db.js';
@@ -469,18 +469,24 @@ const materialSchema = z.object({
   food_kind_id: z.string().uuid().nullable().default(null),
   sort: z.number().int().min(0).max(999).default(0),
   active: z.boolean().default(true),
+  /** Branches where it is kept; none = every branch. */
+  branch_ids: z.array(z.string().uuid()).max(50).optional(),
 });
 adminRouter.get('/stock-materials', h(async (_req, res) => {
   res.json(await many(pool,
-    `SELECT m.*, k.name_ar AS food_kind FROM stock_materials m LEFT JOIN food_kinds k ON k.id = m.food_kind_id ORDER BY m.station, m.sort, m.name_ar`));
+    `SELECT m.*, m.branch_ids::text[] AS branch_ids, k.name_ar AS food_kind,
+       ARRAY(SELECT b.name_ar FROM branches b WHERE b.id = ANY(m.branch_ids) ORDER BY b.sort, b.created_at) AS branch_names
+     FROM stock_materials m LEFT JOIN food_kinds k ON k.id = m.food_kind_id ORDER BY m.station, m.sort, m.name_ar`));
 }));
 adminRouter.post('/stock-materials', allBranches, h(async (req, res) => {
   const b = materialSchema.parse(req.body);
   const row = await tx(async (c) => {
     if (await one(c, `SELECT 1 FROM stock_materials WHERE station = $1 AND name_ar = $2`, [b.station, b.name_ar])) throw new DomainError('DUPLICATE', 'Name already used at this counter', { field: 'name_ar' });
+    const where = await assertBranches(c, b.branch_ids ?? []);
     const r = await one(c,
-      `INSERT INTO stock_materials (name_ar, station, measure, unit_ar, food_kind_id, sort, active) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [b.name_ar, b.station, b.measure, b.measure === 'weight' ? 'كجم' : b.unit_ar, b.food_kind_id, b.sort, b.active]);
+      `INSERT INTO stock_materials (name_ar, station, measure, unit_ar, food_kind_id, sort, active, branch_ids) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::uuid[])
+       RETURNING *, branch_ids::text[] AS branch_ids`,
+      [b.name_ar, b.station, b.measure, b.measure === 'weight' ? 'كجم' : b.unit_ar, b.food_kind_id, b.sort, b.active, where]);
     await audit(c, actorOf(req), 'stock_material.create', 'stock_material', r.id, b);
     return r;
   });
@@ -498,9 +504,11 @@ adminRouter.patch('/stock-materials/:id', allBranches, h(async (req, res) => {
     }
     const r = await one(c,
       `UPDATE stock_materials SET name_ar = COALESCE($2, name_ar), unit_ar = CASE WHEN measure = 'weight' THEN unit_ar ELSE COALESCE($3, unit_ar) END,
-         food_kind_id = CASE WHEN $4 THEN $5::uuid ELSE food_kind_id END, sort = COALESCE($6, sort), active = COALESCE($7, active)
-       WHERE id = $1 RETURNING *`,
-      [id, b.name_ar ?? null, b.unit_ar ?? null, b.food_kind_id !== undefined, b.food_kind_id ?? null, b.sort ?? null, b.active ?? null]);
+         food_kind_id = CASE WHEN $4 THEN $5::uuid ELSE food_kind_id END, sort = COALESCE($6, sort), active = COALESCE($7, active),
+         branch_ids = COALESCE($8::uuid[], branch_ids)
+       WHERE id = $1 RETURNING *, branch_ids::text[] AS branch_ids`,
+      [id, b.name_ar ?? null, b.unit_ar ?? null, b.food_kind_id !== undefined, b.food_kind_id ?? null, b.sort ?? null, b.active ?? null,
+        b.branch_ids ? await assertBranches(c, b.branch_ids) : null]);
     await audit(c, actorOf(req), 'stock_material.update', 'stock_material', id, { before, after: r });
     return r;
   });
@@ -519,21 +527,28 @@ adminRouter.get('/staff-reports/cash', h(async (req, res) => {
     res.json({ ...(await cashSummary(c, f)), ...(f.scanner_id ? { movements: await cashMovements(c, f.scanner_id, f) } : {}) });
   } finally { c.release(); }
 }));
+/** Counters and stock are per branch: a branch manager's own, else the one asked for, else the main branch. */
+async function stockBranch(c: Db, req: Request, asked?: string): Promise<string> {
+  const mine = scopeOf(req);
+  if (mine) return mine;
+  if (asked) return asked;
+  return (await one(c, `SELECT main_branch() AS id`)).id;
+}
 adminRouter.get('/staff-reports/stock', h(async (req, res) => {
   const f = stockFilter.parse(req.query);
   const c = await pool.connect();
-  try { res.json(await stockSummary(c, f)); } finally { c.release(); }
+  try { res.json(await stockSummary(c, { ...f, branch_id: await stockBranch(c, req, f.branch_id) })); } finally { c.release(); }
 }));
 // Shift analysis: materials received, made and left at a counter, or the cash at the gate, by shift or by period.
 adminRouter.get('/shift-analysis/shifts', h(async (req, res) => {
   const f = shiftsFilter.parse(req.query);
   const c = await pool.connect();
-  try { res.json(await listShifts(c, f)); } finally { c.release(); }
+  try { res.json(await listShifts(c, { ...f, branch_id: await stockBranch(c, req, f.branch_id) })); } finally { c.release(); }
 }));
 adminRouter.get('/shift-analysis', h(async (req, res) => {
-  const f = analysisFilter.parse(req.query);
+  const f = analysisFilter.omit({ branch_id: true }).extend({ branch_id: z.string().uuid().optional() }).parse(req.query);
   const c = await pool.connect();
-  try { res.json(await shiftAnalysis(c, f)); } finally { c.release(); }
+  try { res.json(await shiftAnalysis(c, { ...f, branch_id: await stockBranch(c, req, f.branch_id) })); } finally { c.release(); }
 }));
 for (const action of ['approve', 'reject'] as const) {
   adminRouter.post(`/staff-reports/:id/${action}`, h(async (req, res) => {
@@ -1050,6 +1065,99 @@ adminRouter.patch('/settings', allBranches, ownerOnly, h(async (req, res) => {
     return getRest(c);
   });
   res.json(out);
+}));
+
+// ───────── A branch's own reward amounts and visit meal: no row = the shared table ─────────
+const branchParam = async (c: Db, req: Request) => {
+  const id = uuidParam(req);
+  const mine = scopeOf(req);
+  if (mine && mine !== id) throw new DomainError('OTHER_BRANCH', 'Not your branch');
+  const b = await one(c, `SELECT id, name_ar FROM branches WHERE id = $1`, [id]);
+  if (!b) throw new DomainError('NOT_FOUND');
+  return b as { id: string; name_ar: string };
+};
+async function branchRewards(c: Db, branchId: string) {
+  const vehicles = await many(c,
+    `SELECT vc.id, vc.name_ar, vc.member_type, vc.active, vc.reward_points, vc.extra_points_max,
+       o.reward_points AS own_points, o.extra_points_max AS own_extra,
+       COALESCE((SELECT json_agg(json_build_object('food_kind_id', a.food_kind_id, 'qty', a.qty)) FROM vehicle_food_allowances a WHERE a.vehicle_class_id = vc.id), '[]') AS meal,
+       m.items AS own_meal
+     FROM vehicle_classes vc LEFT JOIN branch_vehicle_rewards o ON o.branch_id = $1 AND o.vehicle_class_id = vc.id
+     LEFT JOIN branch_meals m ON m.branch_id = $1 AND m.vehicle_class_id = vc.id
+     WHERE vc.member_type <> 'worker' ORDER BY vc.member_type <> 'driver', vc.name_ar`, [branchId]);
+  const rates = await many(c,
+    `SELECT r.vehicle_class_id, r.nationality_id, vc.name_ar AS vehicle, n.name_ar AS nationality, r.active AND n.active AND vc.active AS active,
+       r.cash_minor, r.extra_cash_max_minor, o.cash_minor AS own_cash, o.extra_cash_max_minor AS own_extra
+     FROM vehicle_nationality_rates r JOIN vehicle_classes vc ON vc.id = r.vehicle_class_id JOIN nationalities n ON n.id = r.nationality_id
+     LEFT JOIN branch_trip_rates o ON o.branch_id = $1 AND o.vehicle_class_id = r.vehicle_class_id AND o.nationality_id = r.nationality_id
+     ORDER BY vc.name_ar, n.name_ar`, [branchId]);
+  return { vehicles, rates };
+}
+adminRouter.get('/branches/:id/rewards', h(async (req, res) => {
+  res.json(await withClient(async (c) => { const b = await branchParam(c, req); return { branch_id: b.id, name_ar: b.name_ar, ...(await branchRewards(c, b.id)) }; }));
+}));
+/** A vehicle's own points in a branch; reward_points null = back to the shared amount. */
+adminRouter.put('/branches/:id/vehicles/:vc', ownerOnly, h(async (req, res) => {
+  const vcId = z.string().uuid().parse(req.params.vc);
+  const v = z.object({ reward_points: z.number().int().min(0).max(100_000).nullable(), extra_points_max: z.number().int().min(0).max(100_000).nullish() }).parse(req.body);
+  res.json(await tx(async (c) => {
+    const b = await branchParam(c, req);
+    if (!(await one(c, `SELECT 1 FROM vehicle_classes WHERE id = $1 AND member_type <> 'worker'`, [vcId]))) throw new DomainError('NOT_FOUND');
+    const before = await one(c, `SELECT reward_points, extra_points_max FROM branch_vehicle_rewards WHERE branch_id = $1 AND vehicle_class_id = $2`, [b.id, vcId]);
+    if (v.reward_points === null) await c.query(`DELETE FROM branch_vehicle_rewards WHERE branch_id = $1 AND vehicle_class_id = $2`, [b.id, vcId]);
+    else await c.query(
+      `INSERT INTO branch_vehicle_rewards (branch_id, vehicle_class_id, reward_points, extra_points_max) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (branch_id, vehicle_class_id) DO UPDATE SET reward_points = EXCLUDED.reward_points, extra_points_max = EXCLUDED.extra_points_max, updated_at = now()`,
+      [b.id, vcId, v.reward_points, v.extra_points_max ?? null]);
+    await snapshotRules(c, auth(req).userId);
+    await audit(c, actorOf(req), 'branch.reward', 'branch', b.id, { vehicle_class_id: vcId, before, after: v.reward_points === null ? null : v });
+    return { branch_id: b.id, name_ar: b.name_ar, ...(await branchRewards(c, b.id)) };
+  }));
+}));
+/** A trip's own cash in a branch; cash_minor null = back to the shared amount. */
+adminRouter.put('/branches/:id/trip-rates', ownerOnly, h(async (req, res) => {
+  const v = z.object({
+    vehicle_class_id: z.string().uuid(), nationality_id: z.string().uuid(),
+    cash_minor: z.number().int().min(1).max(10_000_000).nullable(), extra_cash_max_minor: z.number().int().min(0).max(10_000_000).nullish(),
+  }).parse(req.body);
+  res.json(await tx(async (c) => {
+    const b = await branchParam(c, req);
+    if (!(await one(c, `SELECT 1 FROM vehicle_nationality_rates WHERE vehicle_class_id = $1 AND nationality_id = $2`, [v.vehicle_class_id, v.nationality_id]))) {
+      throw new DomainError('RATE_NOT_SET', 'Set the shared price of this vehicle and nationality first');
+    }
+    const key = [b.id, v.vehicle_class_id, v.nationality_id];
+    const before = await one(c, `SELECT cash_minor, extra_cash_max_minor FROM branch_trip_rates WHERE branch_id = $1 AND vehicle_class_id = $2 AND nationality_id = $3`, key);
+    if (v.cash_minor === null) await c.query(`DELETE FROM branch_trip_rates WHERE branch_id = $1 AND vehicle_class_id = $2 AND nationality_id = $3`, key);
+    else await c.query(
+      `INSERT INTO branch_trip_rates (branch_id, vehicle_class_id, nationality_id, cash_minor, extra_cash_max_minor) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (branch_id, vehicle_class_id, nationality_id) DO UPDATE SET cash_minor = EXCLUDED.cash_minor, extra_cash_max_minor = EXCLUDED.extra_cash_max_minor, updated_at = now()`,
+      [...key, v.cash_minor, v.extra_cash_max_minor ?? null]);
+    await snapshotRules(c, auth(req).userId);
+    await audit(c, actorOf(req), 'branch.trip_rate', 'branch', b.id, { ...v, before });
+    return { branch_id: b.id, name_ar: b.name_ar, ...(await branchRewards(c, b.id)) };
+  }));
+}));
+/** A vehicle's own visit meal in a branch (the whole list, empty = no meal); items null = back to the shared meal. */
+adminRouter.put('/branches/:id/vehicles/:vc/meal', ownerOnly, h(async (req, res) => {
+  const vcId = z.string().uuid().parse(req.params.vc);
+  const v = z.object({ items: z.array(z.object({ food_kind_id: z.string().uuid(), qty: z.number().int().min(1).max(20) })).max(30).nullable() }).parse(req.body);
+  res.json(await tx(async (c) => {
+    const b = await branchParam(c, req);
+    if (!(await one(c, `SELECT 1 FROM vehicle_classes WHERE id = $1 AND member_type <> 'worker'`, [vcId]))) throw new DomainError('NOT_FOUND');
+    if (v.items) {
+      const ids = [...new Set(v.items.map((i) => i.food_kind_id))];
+      if (ids.length !== v.items.length) throw new DomainError('VALIDATION_FAILED', 'Each kind once', { field: 'items' });
+      const n = (await one(c, `SELECT count(*)::int AS n FROM food_kinds WHERE id = ANY($1::uuid[])`, [ids])).n;
+      if (n !== ids.length) throw new DomainError('VALIDATION_FAILED', 'Unknown food kind', { field: 'food_kind_id' });
+    }
+    const before = await one(c, `SELECT items FROM branch_meals WHERE branch_id = $1 AND vehicle_class_id = $2`, [b.id, vcId]);
+    if (v.items === null) await c.query(`DELETE FROM branch_meals WHERE branch_id = $1 AND vehicle_class_id = $2`, [b.id, vcId]);
+    else await c.query(
+      `INSERT INTO branch_meals (branch_id, vehicle_class_id, items) VALUES ($1,$2,$3)
+       ON CONFLICT (branch_id, vehicle_class_id) DO UPDATE SET items = EXCLUDED.items, updated_at = now()`, [b.id, vcId, JSON.stringify(v.items)]);
+    await audit(c, actorOf(req), 'branch.meal', 'branch', b.id, { vehicle_class_id: vcId, before: before?.items ?? null, after: v.items });
+    return { branch_id: b.id, name_ar: b.name_ar, ...(await branchRewards(c, b.id)) };
+  }));
 }));
 
 // ───────── A branch's own settings: what it leaves out is the shared value ─────────

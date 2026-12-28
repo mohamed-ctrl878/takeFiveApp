@@ -130,7 +130,7 @@ scannerRouter.get('/reports/form', h(async (req, res) => {
     else {
       res.json({
         station: a.station,
-        materials: (await stationMaterials(c, a.station as 'food' | 'drinks')).map((m) => ({ ...m, last_count: m.last_count && { ...m.last_count, qty: Number(m.last_count.qty) } })),
+        materials: (await stationMaterials(c, a.station as 'food' | 'drinks', a.branchId!)).map((m) => ({ ...m, last_count: m.last_count && { ...m.last_count, qty: Number(m.last_count.qty) } })),
         handover: await openHandover(c, a.station as Station, a.userId),
       });
     }

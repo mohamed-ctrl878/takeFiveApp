@@ -5,7 +5,7 @@ import { balances, lockDriverWallets, post } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
 import { allowanceFor, foodText, grantFood, type FoodGrant } from './food.js';
-import { tripRate } from './reward-table.js';
+import { tripRate, vehicleReward } from './reward-table.js';
 import { getRest, restFor } from './settings.js';
 import { gateExtraLeft, requestGrant } from './grant-requests.js';
 import { assertReason } from './reasons.js';
@@ -86,14 +86,15 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
   const withCash = input.outcome === 'POINTS_AND_CASH';
   const classId: string | null = companion ? prof.vehicle_class_id : input.vehicleClassId ?? null;
   if (!classId && input.outcome !== 'NONE') throw new DomainError('VALIDATION_FAILED', 'Choose the vehicle', { field: 'vehicle_class_id' });
-  const vc = classId && await one(c,
-    `SELECT id, reward_points, reward_cash_minor, extra_points_max, active FROM vehicle_classes WHERE id = $1 AND member_type = $2`, [classId, prof.member_type]);
+  // What this visit gives belongs to the cashier's branch: its own amounts and meal, and its wait between visits.
+  const branchId = await branchOf(c, input.scannerId);
+  const vc = classId && await vehicleReward(c, classId, prof.member_type, branchId);
   if (classId && !vc) throw new DomainError('VALIDATION_FAILED', 'Unknown vehicle', { field: 'vehicle_class_id' });
 
   let cash = 0;
   let extraCashMax = 0;
   if (withCash) {
-    const rate = input.nationalityId ? await tripRate(c, vc.id, input.nationalityId) : undefined;
+    const rate = input.nationalityId ? await tripRate(c, vc.id, input.nationalityId, branchId) : undefined;
     if (rate && (rate.active || input.skipChecks)) { cash = rate.cash_minor; extraCashMax = Number(rate.extra_cash_max_minor); }
     // Recorded offline before nationalities existed: only an admin can approve it, at the vehicle's old amount.
     else if (!input.nationalityId && input.skipChecks && vc.reward_cash_minor > 0) cash = vc.reward_cash_minor;
@@ -125,10 +126,8 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     amounts.cashMinor += given.cashMinor;
   }
   const rewarding = amounts.points > 0 || amounts.cashMinor > 0;
-  // What this visit gives belongs to the cashier's branch, and the wait between visits is counted per branch.
-  const branchId = await branchOf(c, input.scannerId);
   // Food comes with any rewarded arrival (not with a visit recorded without a reward).
-  const food = vc && input.outcome !== 'NONE' ? await allowanceFor(c, vc.id) : [];
+  const food = vc && input.outcome !== 'NONE' ? await allowanceFor(c, vc.id, branchId) : [];
   const meta: Record<string, unknown> = { source: input.source, ...(input.extraMeta ?? {}) };
 
   if ((rewarding || food.length) && !input.skipChecks) {
@@ -160,8 +159,10 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
   // Offline: note if the scanner applied an older reward table (doc 06 §7: server amounts win).
   if (input.rulesVersion !== undefined && vc) {
     const rv = await one(c, `SELECT snapshot FROM rules_versions WHERE version = $1`, [input.rulesVersion]);
-    const points = rv?.snapshot?.[vc.id]?.reward_points;
-    const oldCash = nationalityId ? rv?.snapshot?.rates?.[`${vc.id}:${nationalityId}`]?.cash_minor : undefined;
+    // The tablet had its branch's amounts where the branch set its own.
+    const own = rv?.snapshot?.branches?.[branchId];
+    const points = own?.points?.[vc.id] ?? rv?.snapshot?.[vc.id]?.reward_points;
+    const oldCash = nationalityId ? own?.rates?.[`${vc.id}:${nationalityId}`] ?? rv?.snapshot?.rates?.[`${vc.id}:${nationalityId}`]?.cash_minor : undefined;
     if ((points !== undefined && points !== vc.reward_points) || (oldCash !== undefined && oldCash !== cash)) {
       meta.rules_version_mismatch = { scanner_version: input.rulesVersion, scanner_amounts: { reward_points: points, cash_minor: oldCash } };
     }
