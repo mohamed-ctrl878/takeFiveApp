@@ -30,6 +30,11 @@ export interface RunState {
   gate: Cashier;
   kitchen: Cashier;
   driver: { phone: string; name: string; plate: string; license: string };
+  /**
+   * What the driver app may show, as the target had it at the start (Settings → what the driver sees). Staging keeps
+   * the owner's choice and the test admin there may not change it, so checks of a hidden part expect it hidden.
+   */
+  view: { points: boolean; cash: boolean; food: boolean; rank: boolean; rankList: boolean };
 }
 
 const STATE = join(dirname(fileURLToPath(import.meta.url)), '..', '.state', 'run.json');
