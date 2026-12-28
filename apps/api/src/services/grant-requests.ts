@@ -4,7 +4,7 @@ import { balances, post } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
 import { assertReason } from './reasons.js';
-import { getRest } from './settings.js';
+import { getRest, restFor } from './settings.js';
 import { branchOf } from './branches.js';
 
 type Asset = 'POINTS' | 'EGP';
@@ -52,7 +52,7 @@ export async function gateExtraUsedToday(c: Db, scannerId: string): Promise<{ po
 
 /** What is left of the gate cashier's daily extra without approval. */
 export async function gateExtraLeft(c: Db, scannerId: string): Promise<{ points: number; cash_minor: number }> {
-  const { settings } = await getRest(c);
+  const { settings } = await restFor(c, scannerId);
   const used = await gateExtraUsedToday(c, scannerId);
   return {
     points: Math.max(0, settings.gateDailyExtraCap.points - used.points),
@@ -62,7 +62,7 @@ export async function gateExtraLeft(c: Db, scannerId: string): Promise<{ points:
 
 /** What is left of the gate cashier's daily deductions without approval (settings.gateDeductNoApproval). */
 export async function gateDeductLeft(c: Db, scannerId: string): Promise<{ points: number; cash_minor: number }> {
-  const { settings, timezone } = await getRest(c);
+  const { settings, timezone } = await restFor(c, scannerId);
   const r = await one(c,
     `SELECT COALESCE(sum(amount) FILTER (WHERE asset = 'POINTS'), 0) AS points, COALESCE(sum(amount) FILTER (WHERE asset = 'EGP'), 0) AS cash
      FROM grant_requests WHERE requested_by = $1 AND auto_approved AND direction = 'deduct'
@@ -113,7 +113,7 @@ export async function requestGrant(c: Db, a: {
       return { request: await one(c, `${SELECT} WHERE g.id = $1`, [r.id]), replayed: false, realtime };
     }
   } else if (!a.visitId) {
-    const { settings } = await getRest(c);
+    const { settings } = await restFor(c, a.scannerId);
     const limit = a.asset === 'POINTS' ? settings.grantNoApproval.points : settings.grantNoApproval.cashMinor;
     const left = await gateExtraLeft(c, a.scannerId);
     if (limit > 0 && a.amount <= limit && a.amount <= (a.asset === 'POINTS' ? left.points : left.cash_minor)) {

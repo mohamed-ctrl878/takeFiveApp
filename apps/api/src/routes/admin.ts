@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { COMPANION_TYPES, isCompanion, MEMBER_TYPES, DomainError, mergeSettings, REASON_CONTEXTS } from '@tf/domain';
+import { BRANCH_SETTING_KEYS, COMPANION_TYPES, isCompanion, MEMBER_TYPES, DomainError, mergeSettings, REASON_CONTEXTS, withBranch } from '@tf/domain';
 import { many, one, pool, tx, type Db } from '../db.js';
 import { h } from '../http/async.js';
 import { actorOf, idempotencyKey, uuidParam } from '../http/ctx.js';
@@ -284,9 +284,12 @@ const itemSchema = z.object({
   price_cash_minor: z.number().int().positive().nullable().optional(),
   active: z.boolean().default(true),
   food_kind_id: z.string().uuid().nullable().optional(),
+  /** Branches where it is sold; none = every branch. */
+  branch_ids: z.array(z.string().uuid()).max(50).optional(),
 });
 adminRouter.get('/catalog-items', h(async (_req, res) => {
-  res.json(await many(pool, `SELECT i.*, (SELECT count(*) FROM recipe_lines r WHERE r.item_id = i.id)::int AS recipe_count
+  res.json(await many(pool, `SELECT i.*, i.branch_ids::text[] AS branch_ids, (SELECT count(*) FROM recipe_lines r WHERE r.item_id = i.id)::int AS recipe_count,
+      ARRAY(SELECT b.name_ar FROM branches b WHERE b.id = ANY(i.branch_ids) ORDER BY b.sort, b.created_at) AS branch_names
     FROM catalog_items i ORDER BY i.category, i.name_ar`));
 }));
 // Standard recipe of an item: what one unit takes from the counter's materials (grams by weight, pieces by number).
@@ -299,11 +302,12 @@ adminRouter.post('/catalog-items', allBranches, h(async (req, res) => {
   const b = itemSchema.parse(req.body);
   if (b.price_points == null && b.price_cash_minor == null && !b.food_kind_id) throw new DomainError('VALIDATION_FAILED', 'A price is required, unless the item is a meal option');
   const row = await tx(async (c) => {
+    const where = await assertBranches(c, b.branch_ids ?? []);
     const r = await one(c,
-      `INSERT INTO catalog_items (name_ar, name_en, category, price_points, price_cash_minor, active, food_kind_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [b.name_ar, b.name_en ?? null, b.category, b.price_points ?? null, b.price_cash_minor ?? null, b.active, b.food_kind_id ?? null]);
-    await audit(c, actorOf(req), 'catalog_item.create', 'catalog_item', r.id, b);
+      `INSERT INTO catalog_items (name_ar, name_en, category, price_points, price_cash_minor, active, food_kind_id, branch_ids)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::uuid[]) RETURNING *, branch_ids::text[] AS branch_ids`,
+      [b.name_ar, b.name_en ?? null, b.category, b.price_points ?? null, b.price_cash_minor ?? null, b.active, b.food_kind_id ?? null, where]);
+    await audit(c, actorOf(req), 'catalog_item.create', 'catalog_item', r.id, { ...b, branch_ids: where });
     return r;
   });
   res.status(201).json(row);
@@ -312,14 +316,15 @@ adminRouter.patch('/catalog-items/:id', allBranches, h(async (req, res) => {
   const b = itemSchema.partial().parse(req.body);
   const id = uuidParam(req);
   const row = await tx(async (c) => {
-    const before = await one(c, `SELECT * FROM catalog_items WHERE id = $1 FOR UPDATE`, [id]);
+    const before = await one(c, `SELECT *, branch_ids::text[] AS branch_ids FROM catalog_items WHERE id = $1 FOR UPDATE`, [id]);
     if (!before) throw new DomainError('NOT_FOUND');
     const next = { ...before, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined)) };
+    if (b.branch_ids) next.branch_ids = await assertBranches(c, b.branch_ids);
     if (next.price_points == null && next.price_cash_minor == null && !next.food_kind_id) throw new DomainError('VALIDATION_FAILED', 'A price is required, unless the item is a meal option');
     const r = await one(c,
-      `UPDATE catalog_items SET name_ar=$2, name_en=$3, category=$4, price_points=$5, price_cash_minor=$6, active=$7, food_kind_id=$8
-       WHERE id=$1 RETURNING *`,
-      [id, next.name_ar, next.name_en, next.category, next.price_points, next.price_cash_minor, next.active, next.food_kind_id ?? null]);
+      `UPDATE catalog_items SET name_ar=$2, name_en=$3, category=$4, price_points=$5, price_cash_minor=$6, active=$7, food_kind_id=$8, branch_ids=$9::uuid[]
+       WHERE id=$1 RETURNING *, branch_ids::text[] AS branch_ids`,
+      [id, next.name_ar, next.name_en, next.category, next.price_points, next.price_cash_minor, next.active, next.food_kind_id ?? null, next.branch_ids]);
     await audit(c, actorOf(req), 'catalog_item.update', 'catalog_item', id, { before, after: r });
     return r;
   });
@@ -1045,6 +1050,34 @@ adminRouter.patch('/settings', allBranches, ownerOnly, h(async (req, res) => {
     return getRest(c);
   });
   res.json(out);
+}));
+
+// ───────── A branch's own settings: what it leaves out is the shared value ─────────
+const branchSettingsSchema = settingsSchema.pick(Object.fromEntries(BRANCH_SETTING_KEYS.map((k) => [k, true])) as { [K in (typeof BRANCH_SETTING_KEYS)[number]]: true }).strict();
+
+adminRouter.get('/branches/:id/settings', h(async (req, res) => {
+  const id = uuidParam(req);
+  const mine = scopeOf(req);
+  if (mine && mine !== id) throw new DomainError('OTHER_BRANCH', 'Not your branch');
+  res.json(await withClient(async (c) => {
+    const b = await one(c, `SELECT id, name_ar, settings FROM branches WHERE id = $1`, [id]);
+    if (!b) throw new DomainError('NOT_FOUND');
+    const shared = (await getRest(c)).settings;
+    return { branch_id: b.id, name_ar: b.name_ar, keys: BRANCH_SETTING_KEYS, own: b.settings, shared, settings: withBranch(shared, b.settings) };
+  }));
+}));
+/** Replaces the branch's own values: a key left out follows the shared settings again. */
+adminRouter.put('/branches/:id/settings', ownerOnly, h(async (req, res) => {
+  const id = uuidParam(req);
+  const own = branchSettingsSchema.parse(req.body?.settings ?? {});
+  res.json(await tx(async (c) => {
+    const before = await one(c, `SELECT id, name_ar, settings FROM branches WHERE id = $1 FOR UPDATE`, [id]);
+    if (!before) throw new DomainError('NOT_FOUND');
+    await c.query(`UPDATE branches SET settings = $2 WHERE id = $1`, [id, JSON.stringify(own)]);
+    await audit(c, actorOf(req), 'branch.settings', 'branch', id, { before: before.settings, after: own });
+    const shared = (await getRest(c)).settings;
+    return { branch_id: id, name_ar: before.name_ar, keys: BRANCH_SETTING_KEYS, own, shared, settings: withBranch(shared, own) };
+  }));
 }));
 
 // ───────── Printed cards ─────────

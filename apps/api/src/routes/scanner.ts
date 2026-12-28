@@ -303,9 +303,11 @@ scannerRouter.post('/grant-requests', h(async (req, res) => {
 }));
 
 
-scannerRouter.get('/catalog', h(async (_req, res) => {
+scannerRouter.get('/catalog', h(async (req, res) => {
+  // Only what is sold in the cashier's branch.
   res.json(await many(pool, `SELECT id, name_ar, name_en, category, price_points, price_cash_minor FROM catalog_items
-    WHERE active AND (price_points IS NOT NULL OR price_cash_minor IS NOT NULL) ORDER BY category, name_ar`));
+    WHERE active AND (price_points IS NOT NULL OR price_cash_minor IS NOT NULL) AND ($1::uuid IS NULL OR branch_ids = '{}' OR $1::uuid = ANY(branch_ids))
+    ORDER BY category, name_ar`, [auth(req).branchId ?? null]));
 }));
 
 /** FR-10: create an order; the driver confirms on their phone. A printed card pays at once: its owner may have no phone. */

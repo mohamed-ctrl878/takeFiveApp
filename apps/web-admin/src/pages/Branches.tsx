@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Building2, MapPin, Pencil, Phone, Plus } from 'lucide-react';
 import { ActionButton, askText, Empty, ErrorBox, Field, fmtNum, ic, PageHead, Spinner, toast, useLive, useLoad } from '@tf/web-common';
 import { api, type Branch } from '../lib';
+import { BranchSettings } from './BranchSettings';
 
 /**
  * Branches of the rest (owner only). Each cashier and tablet works in one branch, and what they record belongs to it.
@@ -13,6 +14,7 @@ export function Branches() {
   const blank = { name_ar: '', address: '', phone: '' };
   const [f, setF] = useState(blank);
   const [error, setError] = useState<unknown>();
+  const [open, setOpen] = useState<string | null>(null);
 
   const edit = async (b: Branch, key: 'name_ar' | 'address' | 'phone', label: string) => {
     const v = await askText(`${label}: ${b.name_ar}`, { label, value: b[key] ?? '', confirmText: 'حفظ', minLength: key === 'name_ar' ? 2 : 0 });
@@ -45,7 +47,8 @@ export function Branches() {
           <div className="table-wrap"><table data-testid="branch-list">
             <thead><tr><th>الفرع</th><th>العنوان والهاتف</th><th className="num">كاشيرات</th><th className="num">مديرون</th><th className="num">أجهزة</th><th>الحالة</th><th /></tr></thead>
             <tbody>{list.data.map((b) => (
-              <tr key={b.id}>
+              <Fragment key={b.id}>
+              <tr>
                 <td><b>{b.name_ar}</b>{b.main && <div className="muted small">فيه كل ما سُجّل قبل الفروع</div>}</td>
                 <td className="small">
                   {b.address && <div><MapPin {...ic} /> {b.address}</div>}
@@ -58,6 +61,7 @@ export function Branches() {
                   <button type="button" className="btn small secondary" onClick={() => edit(b, 'name_ar', 'اسم الفرع')}><Pencil {...ic} />الاسم</button>
                   <button type="button" className="btn small secondary" onClick={() => edit(b, 'address', 'العنوان')}>العنوان</button>
                   <button type="button" className="btn small secondary" onClick={() => edit(b, 'phone', 'الهاتف')}>الهاتف</button>
+                  <button type="button" className={`btn small ${open === b.id ? '' : 'secondary'}`} aria-expanded={open === b.id} onClick={() => setOpen(open === b.id ? null : b.id)}>الإعدادات</button>
                   <ActionButton className={`btn small ${b.active ? 'danger' : 'secondary'}`}
                     confirm={b.active ? `إيقاف «${b.name_ar}»؟` : undefined}
                     confirmBody="يتوقف كاشيرات هذا الفرع وأجهزته فوراً حتى تعيد تشغيله. لا يُحذف شيء من سجلاته."
@@ -66,6 +70,8 @@ export function Branches() {
                     {b.active ? 'إيقاف' : 'تشغيل'}</ActionButton>
                 </div></td>
               </tr>
+              {open === b.id && <tr><td colSpan={7}><BranchSettings branchId={b.id} name={b.name_ar} /></td></tr>}
+              </Fragment>
             ))}</tbody>
           </table></div>
         )}

@@ -123,3 +123,27 @@ export function mergeSettings(partial: unknown): RestSettings {
     driverView: { ...DEFAULT_SETTINGS.driverView, ...(p.driverView ?? {}) },
   };
 }
+
+/**
+ * The settings a branch may set for itself; the rest are shared by every branch (what drivers see, how they are paid,
+ * the QR, buying with points...). Nested ones are overridden as a whole group.
+ */
+export const BRANCH_SETTING_KEYS = [
+  'cooldownMinutes', 'rewardOverrideMaxPct', 'scannerDailyGrantCap', 'scannerDailyCashCapMinor', 'requirePlatePhotoForCash',
+  'foodValidHours', 'kitchenDailyExtraCap', 'gateDailyExtraCap', 'grantNoApproval', 'gateDeductNoApproval', 'manualIdentify',
+  'offline',
+] as const satisfies readonly (keyof RestSettings)[];
+export type BranchSettingKey = (typeof BRANCH_SETTING_KEYS)[number];
+export type BranchSettings = Partial<Pick<RestSettings, BranchSettingKey>>;
+
+/** The shared settings with a branch's own values on top (only the keys a branch may set). */
+export function withBranch(shared: RestSettings, own: unknown): RestSettings {
+  const o = (own && typeof own === 'object' ? own : {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = { ...shared };
+  for (const k of BRANCH_SETTING_KEYS) {
+    const v = o[k];
+    if (v === undefined || v === null) continue;
+    out[k] = typeof v === 'object' && !Array.isArray(v) ? { ...(shared[k] as object), ...(v as object) } : v;
+  }
+  return out as unknown as RestSettings;
+}

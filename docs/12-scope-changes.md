@@ -493,3 +493,25 @@ The browser journey gives a one-time bonus to the test driver by name and checks
 - the meal and a food bonus per branch.
 
 Every test ends with a ledger reconcile.
+
+## Branches, stage 3a: a branch's own settings and products per branch (migration 025)
+
+**Request:** settings are shared, and a branch changes only what differs. Each branch has its own products.
+
+**How it works:**
+
+| Item | How it works |
+|---|---|
+| A branch's own settings | «الفروع» → «الإعدادات» on a branch (owner changes, branch manager sees their own). Each box shows the shared value faintly; an empty box follows the shared settings, so a later shared change reaches that branch. |
+| What a branch may set | Wait between visits, cashier daily reward and cash limits, manual change of a reward amount, gate extra and deductions without approval, manual additions approved at once, food validity, kitchen extra per day, phone identifications per day, offline limits per tablet. |
+| What stays shared | What the driver app shows, withdrawal methods and minimum, the QR, buying with points, reason lists, place workers' day, stock variance (stock per branch comes in stage 3b). |
+| Where it applies | Everything a cashier does follows their branch's settings: rewards, the card after a scan, food, additions and deductions, phone identification, offline sales and sync. An offline tablet gets its branch's settings. |
+| Products | «يُباع في» on a product: none = every branch. A cashier sees and sells only their branch's products (sales, kitchen and offline list). A sale of another branch's product is refused with «الصنف غير متاح». |
+
+**Next (stage 3b):** reward amounts per vehicle, the visit meal and stock materials per branch.
+
+**Tests:** `apps/api/test/branch-settings.test.ts` covers:
+- a branch's wait and deduction limit, and clearing them back to the shared values;
+- which keys a branch may set, owner-only changes, and the branch manager's view;
+- an offline tablet getting its branch's settings;
+- a product sold in one branch only (menu, sale, offline list).

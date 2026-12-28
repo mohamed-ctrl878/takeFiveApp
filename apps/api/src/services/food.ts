@@ -2,7 +2,7 @@ import { DomainError } from '@tf/domain';
 import { many, one, type Db } from '../db.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
-import { getRest } from './settings.js';
+import { getRest, restFor } from './settings.js';
 import { assertReason } from './reasons.js';
 import { branchSet } from '../ledger/ledger.js';
 
@@ -28,7 +28,7 @@ export const foodText = (g: { name_ar: string; qty: number }[]) => g.map((x) => 
 /** `branchId`: the visit's branch; the meal is received there only. */
 export async function grantFood(c: Db, a: { driverId: string; visitId: string; occurredAt: Date; grants: FoodGrant[]; actor: AuditActor; deviceId: string | null; branchId: string }) {
   if (!a.grants.length) return;
-  const { settings } = await getRest(c);
+  const { settings } = await getRest(c, a.branchId);
   const expiresAt = new Date(a.occurredAt.getTime() + settings.foodValidHours * 3600_000);
   const over = expiresAt <= new Date(); // synced after its time: recorded, then closed at once
   for (const g of a.grants) {
@@ -103,7 +103,8 @@ export async function foodWallet(c: Db, userId: string, station?: 'food' | 'drin
        COALESCE((SELECT sum(remaining) FROM food_lots l WHERE l.user_id = $1 AND l.kind_id = k.id AND l.closed_at IS NULL AND l.expires_at > now() AND ${LOT_AT(4)}), 0)::int AS available,
        (SELECT min(expires_at) FROM food_lots l WHERE l.user_id = $1 AND l.kind_id = k.id AND l.remaining > 0 AND l.closed_at IS NULL AND l.expires_at > now() AND ${LOT_AT(4)}) AS expires_at,
        COALESCE((SELECT -sum(e.qty) FROM food_entries e WHERE e.user_id = $1 AND e.kind_id = k.id AND e.reason = 'extra' AND e.created_at >= $2), 0)::int AS extra_used,
-       COALESCE((SELECT json_agg(json_build_object('id', i.id, 'name_ar', i.name_ar) ORDER BY i.name_ar) FROM catalog_items i WHERE i.food_kind_id = k.id AND i.active), '[]') AS items
+       COALESCE((SELECT json_agg(json_build_object('id', i.id, 'name_ar', i.name_ar) ORDER BY i.name_ar) FROM catalog_items i WHERE i.food_kind_id = k.id AND i.active
+         AND ($4::uuid IS NULL OR i.branch_ids = '{}' OR $4::uuid = ANY(i.branch_ids))), '[]') AS items
      FROM food_kinds k WHERE k.active AND ($3::text IS NULL OR k.station = $3) ORDER BY k.sort, k.name_ar`,
     [userId, visit?.occurred_at ?? new Date(), station ?? null, at ?? null]);
   // A place worker has no visit: the day's lots end together.
@@ -114,7 +115,7 @@ export async function foodWallet(c: Db, userId: string, station?: 'food' | 'drin
 
 /** Units of extra this kitchen cashier still may give today (rest's day). */
 export async function cashierExtraLeft(c: Db, scannerId: string): Promise<number> {
-  const { settings, timezone } = await getRest(c);
+  const { settings, timezone } = await restFor(c, scannerId);
   const r = await one(c,
     `SELECT COALESCE(-sum(e.qty), 0)::int AS n FROM food_entries e
      WHERE e.reason = 'extra' AND e.request_id IS NULL AND e.actor_id = $1 AND (e.created_at AT TIME ZONE $2)::date = (now() AT TIME ZONE $2)::date`,
@@ -135,8 +136,9 @@ async function plan(c: Db, driverId: string, input: FoodLineInput[], station: 'f
   const ids = [...new Set(input.map((l) => l.itemId))];
   if (ids.length !== input.length) throw new DomainError('VALIDATION_FAILED', 'Each item once', { field: 'lines' });
   const items = await many(c,
-    `SELECT i.id, i.name_ar, i.active, i.food_kind_id, k.name_ar AS kind_name, k.active AS kind_active, k.extra_max, k.station
-     FROM catalog_items i LEFT JOIN food_kinds k ON k.id = i.food_kind_id WHERE i.id = ANY($1::uuid[])`, [ids]);
+    `SELECT i.id, i.name_ar, i.active AND ($2::uuid IS NULL OR i.branch_ids = '{}' OR $2::uuid = ANY(i.branch_ids)) AS active,
+       i.food_kind_id, k.name_ar AS kind_name, k.active AS kind_active, k.extra_max, k.station
+     FROM catalog_items i LEFT JOIN food_kinds k ON k.id = i.food_kind_id WHERE i.id = ANY($1::uuid[])`, [ids, at]);
   await c.query(`SELECT id FROM food_lots WHERE user_id = $1 AND closed_at IS NULL AND remaining > 0 ORDER BY id FOR UPDATE`, [driverId]);
   const wallet = await foodWallet(c, driverId, undefined, at);
   const kinds: Planned['kinds'] = new Map();
@@ -243,7 +245,7 @@ export async function requestExtra(c: Db, a: {
   const p = await plan(c, a.driverId, a.lines, a.station, a.at);
   if (!p.extra) throw new DomainError('VALIDATION_FAILED', 'The balance covers this order: hand it out directly');
   a = { ...a, reason: await assertReason(c, 'food_extra', a.reason) };
-  const { settings } = await getRest(c);
+  const { settings } = await restFor(c, a.scannerId);
   const r = await one(c,
     `INSERT INTO food_extra_requests (client_key, driver_id, scanner_id, device_id, lines, reason, expires_at)
      VALUES ($1,$2,$3,$4,$5,$6, now() + make_interval(hours => $7)) RETURNING *`,
@@ -303,7 +305,7 @@ export async function adjustFood(c: Db, a: { driverId: string; kindId: string; q
   if (!k) throw new DomainError('NOT_FOUND');
   await c.query(`SELECT id FROM food_lots WHERE user_id = $1 AND closed_at IS NULL ORDER BY id FOR UPDATE`, [a.driverId]);
   if (a.qty > 0) {
-    const { settings } = await getRest(c);
+    const { settings } = await getRest(c, a.branches?.length === 1 ? a.branches[0] : null);
     const lot = await one(c,
       `INSERT INTO food_lots (user_id, kind_id, qty, remaining, expires_at, branches) VALUES ($1,$2,$3,$3, now() + make_interval(hours => $4), $5::uuid[]) RETURNING id`,
       [a.driverId, a.kindId, a.qty, settings.foodValidHours, branchSet(a.branches)]);
