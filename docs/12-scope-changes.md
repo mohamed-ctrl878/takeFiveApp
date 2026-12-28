@@ -418,3 +418,20 @@ The browser journey gives a one-time bonus to the test driver by name and checks
 | Records | `bonuses.food_kind_id` and `food_valid_hours`; `bonus_payouts.food_lot_id` instead of a ledger transaction; `food_entries.reason = 'bonus'`. |
 
 **Tests:** `apps/api/test/bonuses.test.ts` adds a food test: the lot and its validity, the notification and history, the kitchen giving it, place workers, and the checks. The browser journey gives a 3-day food bonus by name and sees it in the driver's meal card.
+
+## Kitchen and cafe consumption page
+
+**Request:** a page for what left the kitchen and the cafe: finished items (bottles of water, cups of coffee), not raw materials. It shows how many, to whom, who gave them and when, with a food / drinks filter.
+
+| Item | How it works |
+|---|---|
+| Page | «استهلاك المطبخ والكافيه» in the admin menu (`/consumption`). The default period is today. Periods are the same as on the other report pages. |
+| What counts | Every paid order line, however it was given: from the meal, extra above the meal, points or cash. A line belongs to the counter of its item's food kind; an item with no food kind belongs to the counter of the cashier who gave it. Lines given at the gate without a food kind are not counted. |
+| Filters | Counter (all / food / drinks), item, cashier, how it was given, and a search by person (name, phone, plate or receipt number). Clicking a name or an item in a table filters by it. Filters live in the address, so a view can be shared or reloaded. |
+| Indicators | Pieces out, food, drinks, people, times given, extra above the meal. |
+| Charts | Stacked columns over time, food and drinks: hourly for a day, daily for a month. A chart of busy hours. Bars per item. Every number in a chart is also in a table. |
+| Tables | Items (meal / extra / points / cash, how many people, last time); who gave them (per cashier, with extras); who got them (top 100, with what each got); and the log of every line (time, item, count, how, person, cashier, receipt), last 200. |
+| Updates | The page refreshes by itself when an order is recorded. |
+| API | `GET /v1/admin/reports/consumption` with `from`, `to`, `station`, `item_id`, `scanner_id`, `driver_id`, `how`, `q`, `bucket`, `limit`. |
+
+**Tests:** `apps/api/test/consumption.test.ts` covers counts per item, counter, cashier and person, plus every filter and staff access being refused. The browser journey opens the page after the kitchen gives the meal, finds the item, the person and the cashier, and checks the counter filter. The page is also part of the screen and accessibility check.

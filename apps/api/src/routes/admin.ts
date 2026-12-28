@@ -28,6 +28,7 @@ import { getRecipe, recipeInput, setRecipe } from '../services/recipes.js';
 import { cashFilter, cashMovements, cashSummary, decideReport, listReports, reportFilter, stockFilter, stockSummary } from '../services/staff-reports.js';
 import { analysisFilter, listShifts, shiftAnalysis, shiftsFilter } from '../services/shift-analysis.js';
 import { timezone } from '../services/reports.js';
+import { consumption, consumptionFilter } from '../services/consumption.js';
 
 /** Cashier stations. 'kitchen' is the old single kitchen counter: older screens may still send it, it means food. */
 const STATION = z.enum(['gate', 'food', 'drinks', 'kitchen']).transform((s) => (s === 'kitchen' ? 'food' : s));
@@ -749,6 +750,8 @@ adminRouter.get('/orders', h(async (req, res) => { res.json(await listOrders(ord
 adminRouter.get('/reports/visits', h(async (req, res) => { res.json(await visitSummary(visitFilter.parse(req.query))); }));
 adminRouter.get('/reports/sales', h(async (req, res) => { res.json(await salesSummary(orderFilter.parse(req.query))); }));
 adminRouter.get('/reports/flow', h(async (req, res) => { res.json(await driverFlow(flowFilter.parse(req.query))); }));
+/** What left the kitchen and the cafe: finished items, who got them, who gave them, when. */
+adminRouter.get('/reports/consumption', h(async (req, res) => { res.json(await consumption(consumptionFilter.parse(req.query))); }));
 adminRouter.get('/reports/driver-rank', h(async (req, res) => { res.json(await driverRank(rankFilter.parse(req.query))); }));
 
 // ───────── Admin grants (owner and admins) ─────────
