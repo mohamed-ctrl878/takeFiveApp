@@ -51,7 +51,8 @@ scannerRouter.post('/kitchen/scan', requireStation('kitchen'), h(async (req, res
   const b = z.object({ qr: z.string().max(1024) }).parse(req.body);
   const a = auth(req);
   const r = await tx(async (c) => {
-    const p = await scanDriverQr(c, b.qr, a.userId);
+    // The same cashier may scan the same code again while finishing (the app re-reads the wallet after a refused hand-out).
+    const p = await useKitchenQr(c, b.qr, a.userId);
     const person = await one(c,
       `SELECT u.id AS driver_id, u.name, p.member_type, p.plate FROM users u JOIN driver_profiles p ON p.user_id = u.id
        WHERE u.id = $1 AND u.status = 'active' AND p.verification_status = 'approved'`, [p.mid]);
