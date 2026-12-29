@@ -5,6 +5,7 @@ import {
   Badge, Empty, ErrorBox, Field, fmtAsset, fmtDateTime, fmtMoney, fmtNum, fmtPoints, ic, MEMBER_TYPE_AR, MEMBER_TYPES, outcomeText,
   PageHead, Spinner, statusText, useLive, useLoad,
 } from '@tf/web-common';
+import { BranchFilter } from '../BranchPick';
 import { api } from '../lib';
 
 /** Filters live in the address, so a filtered view survives a reload and can be shared. */
@@ -47,13 +48,15 @@ export function periodOf(p: P, def = 'week'): { from?: string; to?: string } {
 
 export const query = (o: Record<string, string | undefined>) => new URLSearchParams(Object.entries(o).filter((e): e is [string, string] => !!e[1])).toString();
 
-export function PeriodBar({ p, def = 'week' }: { p: P; def?: string }) {
+/** `branch`: with a «الفرع» choice (all branches by default) for reports that cover every branch. */
+export function PeriodBar({ p, def = 'week', branch = false }: { p: P; def?: string; branch?: boolean }) {
   const period = p.get('period', def);
   return (
     <div className="card stack" style={{ gap: '.7rem' }}>
       <div className="seg" style={{ flexWrap: 'wrap' }}>
         {PRESETS.map(([k, label]) => <button key={k} className={period === k ? 'on' : ''} onClick={() => p.set({ period: k === def ? undefined : k })}>{label}</button>)}
       </div>
+      {branch && <div className="toolbar" style={{ margin: 0 }}><BranchFilter p={p} /></div>}
       {period === 'custom' && (
         <div className="toolbar" style={{ margin: 0 }}>
           <Field label="من يوم"><input type="date" value={p.get('from')} onChange={(e) => p.set({ from: e.target.value })} /></Field>
@@ -118,7 +121,7 @@ function useLists() {
 }
 
 const TABS: [string, string][] = [['visits', 'الزيارات'], ['sales', 'المبيعات'], ['rank', 'ترتيب السائقين']];
-const KEEP = ['tab', 'period', 'from', 'to', 'from_time', 'to_time'];
+const KEEP = ['tab', 'period', 'from', 'to', 'from_time', 'to_time', 'branch_id'];
 
 export function Activity() {
   const p = useParams();
@@ -133,7 +136,7 @@ export function Activity() {
           {TABS.map(([k, label]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => p.set({ tab: k === 'visits' ? undefined : k, ...Object.fromEntries([...p.sp.keys()].filter((x) => !KEEP.includes(x)).map((x) => [x, undefined])) })}>{label}</button>)}
         </div>
       </PageHead>
-      <PeriodBar p={p} />
+      <PeriodBar p={p} branch />
       {extra.length > 0 && tab !== 'rank' && <div><button className="btn small ghost" onClick={clear}><X {...ic} />مسح الفلاتر ({fmtNum(extra.length)})</button></div>}
       {tab === 'visits' && <Visits p={p} lists={lists} />}
       {tab === 'sales' && <Sales p={p} lists={lists} />}
@@ -147,7 +150,7 @@ type Lists = ReturnType<typeof useLists>;
 function Visits({ p, lists }: { p: P; lists: Lists }) {
   const per = periodOf(p);
   const f = { ...per, kind: p.get('kind'), vehicle_class_id: p.get('vehicle'), nationality_id: p.get('nationality'), scanner_id: p.get('cashier'),
-    member_type: p.get('member'), source: p.get('source'), q: p.get('q') };
+    member_type: p.get('member'), source: p.get('source'), q: p.get('q'), branch_id: p.get('branch_id') };
   const q = query(f);
   const limit = p.get('limit', '100');
   const sum = useLoad(() => api.get(`/v1/admin/reports/visits?${q}`), [q]);
@@ -244,7 +247,7 @@ function Sales({ p, lists }: { p: P; lists: Lists }) {
   const per = periodOf(p);
   const status = p.get('status', 'paid');
   const f = { ...per, status: status === 'all' ? undefined : status, pay_asset: p.get('asset'), item_id: p.get('item'), category: p.get('category'),
-    station: p.get('station'), scanner_id: p.get('cashier'), q: p.get('q'), food: p.get('food') };
+    station: p.get('station'), scanner_id: p.get('cashier'), q: p.get('q'), food: p.get('food'), branch_id: p.get('branch_id') };
   const q = query(f);
   const limit = p.get('limit', '100');
   const sum = useLoad(() => api.get(`/v1/admin/reports/sales?${q}`), [q]);
@@ -356,7 +359,7 @@ const RANK_HINT = {
 
 function RankTable({ p, kind }: { p: P; kind: 'with_passengers' | 'alone' }) {
   const per = periodOf(p);
-  const q = query({ ...per, kind, limit: '100' });
+  const q = query({ ...per, kind, limit: '100', branch_id: p.get('branch_id') });
   const r = useLoad(() => api.get(`/v1/admin/reports/driver-rank?${q}`), [q]);
   useLive(api.live, ['visits'], r.reload, { delay: 800 });
   // Equal counts share a place.

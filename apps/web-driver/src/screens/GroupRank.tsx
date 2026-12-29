@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Medal, Trophy } from 'lucide-react';
 import { fmtNum, ic, useLive, useLoad } from '@tf/web-common';
 import { api } from '../lib';
@@ -9,6 +10,8 @@ interface Rank {
   drivers: number;
   top: { place: number; name: string; count: number; me: boolean }[];
   me: { place: number; count: number } | null;
+  /** With more than one branch: the ranking can be for one branch. */
+  branches: { id: string; name: string }[];
 }
 
 const MEDAL = ['#d4a017', '#9aa3ad', '#b0703c'];
@@ -16,7 +19,8 @@ const monthAr = (m: string) => new Intl.DateTimeFormat('ar-EG', { month: 'long',
 
 /** Drivers only: this month's ranking by arrivals with passengers. */
 export function GroupRank() {
-  const r = useLoad(() => api.get<Rank>('/v1/driver/rank'));
+  const [branch, setBranch] = useState('');
+  const r = useLoad(() => api.get<Rank>(`/v1/driver/rank${branch ? `?branch_id=${branch}` : ''}`), [branch]);
   useLive(api.live, ['wallet'], r.reload, { delay: 800 }); // a reward changes the ranking
   useLive(api.live, ['view'], r.reload);
   const d = r.data;
@@ -28,6 +32,13 @@ export function GroupRank() {
         <b className="row" style={{ gap: 6 }}><Trophy {...ic} color="var(--red)" />ترتيب الوصول مع وفد</b>
         <span className="muted small">{monthAr(d.month)}</span>
       </div>
+      {d.branches?.length > 0 && (
+        <div className="seg" role="group" aria-label="الفرع" style={{ display: 'flex', flexWrap: 'wrap' }}>
+          {[{ id: '', name: 'كل الفروع' }, ...d.branches].map((b) => (
+            <button key={b.id} type="button" className={branch === b.id ? 'on' : ''} onClick={() => setBranch(b.id)}>{b.name}</button>
+          ))}
+        </div>
+      )}
       {!d.show.me ? null : d.me ? (
         <div className="row" style={{ gap: 6 }}>
           <span>مركزك:</span><b style={{ fontSize: '1.3rem' }} className="nums">{fmtNum(d.me.place)}</b>

@@ -536,3 +536,23 @@ Every test ends with a ledger reconcile.
 - owner-only changes and the branch manager's view;
 - a branch's own meal, an empty meal, and back to the shared one;
 - materials kept per branch, handovers within a branch, and the stock summary and shifts per branch.
+
+## Branches, stage 4: reports per branch (migration 027)
+
+**Request:** every report can show one branch or all of them; a branch manager sees their own branch only; the driver ranking per branch.
+
+**How it works:**
+
+| Item | How it works |
+|---|---|
+| Branch choice | A «الفرع» choice next to the period on: visits, sales, driver ranking, driver flow, kitchen consumption, staff reports, gate cash, and the dashboard. The default is «كل الفروع». It is hidden when there is one branch. |
+| Branch manager | No choice: every report shows their branch. Asking for another branch is refused («هذا يخص فرعاً آخر»). |
+| Dashboard | Given, spent and paid out per branch, the cashiers of the branch, and its pending work. Driver balances for a branch = what drivers can spend there, including pockets usable in other branches too, so the branches do not add up to the total. |
+| Where a money transaction happened | Every transaction now records its branch: a reward, sale or withdrawal = the counter's branch; something the administration gives for one branch = that branch; for several branches or all = none (it counts under «كل الفروع» only). Older transactions follow their visit, order or cashier; before branches, the main branch. |
+| Driver ranking (driver app) | With more than one branch, the ranking card has a choice: «كل الفروع» or one branch. |
+| Not split by branch | Alerts (they concern a driver, not a counter). |
+
+**Tests:** `apps/api/test/branch-reports.test.ts` covers:
+- visits, flow, ranking, the dashboard and gate cash for one branch and for all;
+- the driver's ranking per branch;
+- a branch manager kept to their own branch on every report.

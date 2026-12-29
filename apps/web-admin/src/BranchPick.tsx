@@ -1,6 +1,6 @@
 import { Field, useLive, useLoad } from '@tf/web-common';
 import { api, myBranch, type Branch } from './lib';
-import { Select, type P } from './pages/Activity';
+import type { P } from './pages/Activity';
 
 /** The open branches, once per page and when they change. */
 export function useBranches() {
@@ -38,8 +38,28 @@ export const whereText = (names?: string[] | null) => (names?.length ? names.joi
  * (the server shows their own). Empty = the main branch, listed first.
  */
 export function BranchSelect({ p }: { p: P }) {
+  return <BranchChoice value={p.get('branch_id')} onChange={(v) => p.set({ branch_id: v || undefined })} all={null} />;
+}
+
+/**
+ * For reports: one branch or all of them («كل الفروع», the default). Hidden with one branch and for a branch manager
+ * (the server shows their own).
+ */
+export function BranchFilter({ p }: { p: P }) {
+  return <BranchChoice value={p.get('branch_id')} onChange={(v) => p.set({ branch_id: v || undefined })} all="كل الفروع" />;
+}
+
+/** The branch list as a select; `all` null = no «all» option (the first, main, branch is the default). */
+export function BranchChoice({ value, onChange, all }: { value: string; onChange: (id: string) => void; all: string | null }) {
   const branches = useBranches();
   if (branches.length < 2 || myBranch()) return null;
   const sorted = [...branches].sort((a, b) => Number(b.main) - Number(a.main));
-  return <Select p={p} k="branch_id" label="الفرع" all={null} options={sorted.map((b): [string, string] => [b.id, b.name_ar])} />;
+  return (
+    <Field label="الفرع">
+      <select value={value} onChange={(e) => onChange(e.target.value)} data-testid="branch-filter">
+        {all !== null && <option value="">{all}</option>}
+        {sorted.map((b) => <option key={b.id} value={b.id}>{b.name_ar}</option>)}
+      </select>
+    </Field>
+  );
 }

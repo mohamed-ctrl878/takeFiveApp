@@ -51,7 +51,7 @@ const Dot = ({ s }: { s: Station }) => <span aria-hidden style={{ width: 10, hei
 export function Consumption() {
   const p = useParams();
   const station = p.get('station') as Station | '';
-  const f = { ...periodOf(p, 'today'), station: station || undefined, item_id: p.get('item_id'), scanner_id: p.get('scanner_id'), driver_id: p.get('driver_id'), how: p.get('how'), q: p.get('q') };
+  const f = { ...periodOf(p, 'today'), station: station || undefined, item_id: p.get('item_id'), scanner_id: p.get('scanner_id'), driver_id: p.get('driver_id'), how: p.get('how'), q: p.get('q'), branch_id: p.get('branch_id') };
   const q = query(f);
   const r = useLoad(() => api.get<Report>(`/v1/admin/reports/consumption?${q}`), [q]);
   const staff = useLoad(() => api.get<{ id: string; name: string; station: string }[]>('/v1/admin/staff'));
@@ -65,7 +65,7 @@ export function Consumption() {
     <>
       <PageHead title="استهلاك المطبخ والكافيه" sub="المنتجات التي خرجت (وليس الخامات): كم خرج من كل صنف، لمن، ومن أخرجه، ومتى." />
       <div className="stack">
-        <PeriodBar p={p} def="today" />
+        <PeriodBar p={p} def="today" branch />
         <div className="card stack" style={{ gap: '.7rem' }} data-testid="consumption-filters">
           <div className="seg" role="group" aria-label="المكان" style={{ display: 'flex', maxWidth: 420 }}>
             {([['', 'الكل'], ['food', 'الطعام'], ['drinks', 'المشروبات']] as const).map(([k, t]) => (
