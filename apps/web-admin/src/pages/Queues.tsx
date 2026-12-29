@@ -210,13 +210,13 @@ export function IdentifyRequests() {
   };
   return (
     <div>
-      <PageHead title="خدمة بدون هاتف" sub="سائق أو مرافق جاء بدون هاتف وبدون كارت. بالرقم السري يُخدم مباشرة، وبدونه ينتظر الكاشير موافقتك هنا" />
+      <PageHead title="خدمة بدون هاتف" sub="سائق أو مرافق جاء بدون هاتف وبدون كارت. الكاشير يبحث برقم هاتفه ويقارن الصورة ويخدمه مباشرة، حتى العدد اليومي في «الحدود»؛ بعده ينتظر موافقتك هنا" />
       <div className="toolbar">
         <Field label="الحالة"><select value={status} onChange={(e) => setStatus(e.target.value)}>
           {['pending', 'active', 'ended', 'rejected', 'expired', 'all'].map((s) => <option key={s} value={s}>{s === 'all' ? 'الكل' : IDENTIFY_STATUS[s]}</option>)}
         </select></Field>
         <Field label="الطريقة"><select value={method} onChange={(e) => setMethod(e.target.value)}>
-          <option value="">الكل</option><option value="pin">بالرقم السري</option><option value="approval">بموافقة الإدارة</option>
+          <option value="">الكل</option><option value="direct">مباشرة من الكاشير</option><option value="pin">بالرقم السري</option><option value="approval">بموافقة الإدارة</option>
         </select></Field>
       </div>
       <ErrorBox error={list.error} />
@@ -227,7 +227,7 @@ export function IdentifyRequests() {
             <tr key={g.id}>
               <td><b>{g.cashier_name}</b><BranchOf name={g.branch_name} /></td>
               <td><Link to={`/drivers/${g.driver_id}`}>{g.driver_name}</Link><div className="muted small ltr">{g.driver_phone}</div></td>
-              <td>{g.method === 'pin' ? 'بالرقم السري' : 'بموافقة الإدارة'}</td>
+              <td>{g.method === 'direct' ? 'مباشرة من الكاشير' : g.method === 'pin' ? 'بالرقم السري' : 'بموافقة الإدارة'}</td>
               <td>{g.reason ?? '—'}</td>
               <td><span className="chip">{IDENTIFY_STATUS[g.status] ?? g.status}</span>{g.decided_by_name && <div className="muted small">{g.decided_by_name}{g.reject_reason ? `: ${g.reject_reason}` : ''}</div>}</td>
               <td>{fmtDateTime(g.created_at)}</td>

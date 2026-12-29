@@ -101,7 +101,7 @@ function visitWhere(f: VisitFilter, tz: string) {
 export async function listVisits(f: VisitFilter) {
   const w = visitWhere(f, await timezone());
   return many(pool,
-    `SELECT v.id, v.occurred_at, v.outcome, v.has_passengers, v.points, v.cash_minor, v.source, v.evidence_key IS NOT NULL AS has_evidence, v.manual_id IS NOT NULL AS manual,
+    `SELECT v.id, v.occurred_at, v.outcome, v.has_passengers, v.points, v.cash_minor, v.extra_points, v.extra_cash_minor, v.reduced_points, v.reduced_cash_minor, v.source, v.evidence_key IS NOT NULL AS has_evidence, v.manual_id IS NOT NULL AS manual,
        v.driver_id, d.name AS driver_name, dp.member_type, dp.plate, s.name AS scanner_name, sd.name AS device_name, v.branch_id, (SELECT name_ar FROM branches WHERE id = v.branch_id) AS branch_name,
        vc.name_ar AS vehicle, n.name_ar AS nationality
      ${VISIT_FROM} ${w.sql} ORDER BY v.occurred_at DESC LIMIT ${w.p(f.limit)}`, w.params);

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Hourglass, KeyRound, Phone, Search, Send } from 'lucide-react';
-import { ApiError, ErrorBox, Field, fmtTime, ic, Notice, playSound, ReasonPicker, useLive, useOnline } from '@tf/web-common';
+import { ArrowRight, CheckCircle2, Hourglass, Phone, Search, Send } from 'lucide-react';
+import { ApiError, ErrorBox, Field, ic, Notice, playSound, ReasonPicker, useLive, useOnline } from '@tf/web-common';
 import { useReasons } from '../lib/reasons';
 import { api } from '../lib/session';
 
@@ -17,15 +17,14 @@ function newToken() {
 }
 
 /**
- * A driver or companion who came without phone and without the printed card: full phone number → their card with the
- * license photo → the driver types their own PIN. Forgotten PIN: a request; the administration approves it.
- * `onToken` gets a token the screen uses exactly like a scanned code.
+ * A driver or companion who came without phone and without the printed card: full phone number → their name and license
+ * photo → the cashier confirms it is them → served like a scan. Above the cashier's daily count: a request the
+ * administration approves. `onToken` gets a token the screen uses exactly like a scanned code.
  */
 export function NoPhone({ onToken, onCancel }: { onToken: (token: string) => void; onCancel: () => void }) {
   const online = useOnline();
   const [phone, setPhone] = useState('');
   const [person, setPerson] = useState<Person | null>(null);
-  const [pin, setPin] = useState('');
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState('');
   const [waiting, setWaiting] = useState<Waiting | null>(null);
@@ -37,18 +36,18 @@ export function NoPhone({ onToken, onCancel }: { onToken: (token: string) => voi
     setBusy(true); setError(undefined);
     try { await f(); } catch (e) {
       setError(e);
-      // No PIN, locked, or over the day's count: the only way left is the administration.
-      if (e instanceof ApiError && ['PIN_NOT_SET', 'PIN_LOCKED', 'MANUAL_ID_LIMIT'].includes(e.code)) setAsking(true);
+      // Over the day's count: the only way left is the administration.
+      if (e instanceof ApiError && e.code === 'MANUAL_ID_LIMIT') setAsking(true);
     } finally { setBusy(false); }
   };
   const find = () => run(async () => {
     const p = await api.post<Person>('/v1/scanner/manual/lookup', { phone: phone.trim() });
-    setPerson(p); setPin(''); setAsking(!p.has_pin || !!p.pin_locked_until);
+    setPerson(p); setAsking(false);
   });
-  const identify = () => run(async () => {
-    const r = await api.post<{ token: string }>('/v1/scanner/manual/identify', { driver_id: person!.driver_id, pin });
+  const confirm = () => run(async () => {
+    const r = await api.post<{ token: string }>('/v1/scanner/manual/direct', { driver_id: person!.driver_id });
     onToken(r.token);
-  }).finally(() => setPin(''));
+  });
   const ask = () => run(async () => {
     const token = waiting?.token ?? newToken();
     const r = await api.post<{ id: string; status: string }>('/v1/scanner/manual/requests', { client_key: crypto.randomUUID(), token, driver_id: person!.driver_id, reason });
@@ -86,12 +85,9 @@ export function NoPhone({ onToken, onCancel }: { onToken: (token: string) => voi
     <div className="stack" data-testid="no-phone">
       <div className="card tight">
         <h2 style={{ margin: 0 }}><Phone {...ic} /> سائق بدون هاتف أو كارت</h2>
-        <p className="muted small" style={{ margin: '.3rem 0 0' }}>اكتب رقم هاتفه كاملاً، وقارن الصورة بوجهه، ثم يكتب هو رقمه السري.</p>
+        <p className="muted small" style={{ margin: '.3rem 0 0' }}>اكتب رقم هاتفه كاملاً، وقارن الاسم وصورة الرخصة بالشخص الذي أمامك، ثم اضغط «تأكيد».</p>
       </div>
       <ErrorBox error={error} />
-      {error instanceof ApiError && error.code === 'PIN_WRONG' && typeof error.body.attempts_left === 'number' && (
-        <p className="muted small" style={{ margin: 0 }}>باقي {error.body.attempts_left} محاولات قبل قفل الرقم السري.</p>
-      )}
       {!person ? (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); void find(); }}>
           <Field label="رقم هاتف السائق">
@@ -111,21 +107,13 @@ export function NoPhone({ onToken, onCancel }: { onToken: (token: string) => voi
               {person.plate && <div className="ltr">{person.plate}</div>}
             </div>
           </div>
-          <Notice kind="warn">تأكد أن الشخص أمامك هو صاحب الصورة.</Notice>
-          {person.pin_locked_until && <Notice kind="warn">الرقم السري مقفول حتى {fmtTime(person.pin_locked_until)} بعد محاولات خاطئة.</Notice>}
-          {person.has_pin && !person.pin_locked_until && (
-            <form className="stack" onSubmit={(e) => { e.preventDefault(); void identify(); }}>
-              <Field label="الرقم السري (يكتبه السائق بنفسه)">
-                <input className="ltr" type="password" inputMode="numeric" autoComplete="off" maxLength={4} pattern="\d{4}" value={pin}
-                  onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} style={{ fontSize: '1.6rem', letterSpacing: '.6rem', textAlign: 'center' }} />
-              </Field>
-              <button className="btn huge brand" disabled={busy || pin.length !== 4}><KeyRound {...ic} />تأكيد</button>
-            </form>
+          <Notice kind="warn">تأكد أن الشخص أمامك هو صاحب الاسم والصورة. الخدمة تُسجَّل باسمك.</Notice>
+          {!asking && (
+            <button className="btn huge brand" disabled={busy} onClick={() => void confirm()} data-testid="no-phone-confirm"><CheckCircle2 {...ic} />تأكيد، هذا هو</button>
           )}
-          {!asking && person.has_pin && <button className="btn ghost block" disabled={busy} onClick={() => setAsking(true)}>نسي الرقم السري؟ اطلب موافقة الإدارة</button>}
           {asking && (
             <div className="card stack" data-testid="no-phone-ask">
-              <div className="muted small">{person.has_pin ? 'بدون الرقم السري' : 'هذا الحساب ليس له رقم سري بعد'}: تُكمل الخدمة بعد موافقة الإدارة فقط.</div>
+              <div className="muted small">وصلت لعدد خدمة السائقين بدون هاتف المسموح لك اليوم: تُكمل الخدمة بعد موافقة الإدارة فقط.</div>
               {reasons && <ReasonPicker choices={reasons} onChange={setReason} label="سبب الطلب" id="identify-reason" />}
               <button className="btn block" disabled={busy || !reason} onClick={() => void ask()}><Send {...ic} />اطلب موافقة الإدارة</button>
             </div>
