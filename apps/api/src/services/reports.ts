@@ -44,6 +44,7 @@ export type OrderFilter = z.infer<typeof orderFilter>;
 export const rankFilter = z.object({
   ...period,
   kind: z.enum(['with_passengers', 'alone']).default('with_passengers'),
+  branch_id: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
 
@@ -198,6 +199,7 @@ export async function driverRank(f: z.infer<typeof rankFilter>) {
   w.add(`v.txn_id IS NOT NULL`);
   w.add(`v.outcome IN ('POINTS', 'POINTS_AND_CASH')`);
   w.period('v.occurred_at', await timezone(), f);
+  if (f.branch_id) w.add(`v.branch_id = ${w.p(f.branch_id)}`);
   const sort = f.kind === 'with_passengers' ? 'with_passengers' : 'alone';
   return many(pool,
     `SELECT * FROM (
@@ -225,8 +227,8 @@ const RANK_TOP = 10;
  * What a driver sees on the home screen: this month's ranking by arrivals with passengers (rewarded, drivers only),
  * the top ten with short names, and the driver's own place even outside the top ten. Equal counts share a place.
  */
-/** `driverId` null: the list only, with nobody marked as the asker (their own place is hidden). */
-export async function myGroupRank(driverId: string | null) {
+/** `driverId` null: the list only, with nobody marked as the asker (their own place is hidden). `branchId`: arrivals there only. */
+export async function myGroupRank(driverId: string | null, branchId: string | null = null) {
   const tz = await timezone();
   const rows = await many<{ driver_id: string; name: string; count: number; place: number }>(pool,
     `WITH m AS (SELECT date_trunc('month', now() AT TIME ZONE $1) AS start),
@@ -234,10 +236,10 @@ export async function myGroupRank(driverId: string | null) {
        SELECT v.driver_id, d.name, count(*)::int AS count, max(v.occurred_at) AS last_at
        FROM visits v JOIN users d ON d.id = v.driver_id JOIN driver_profiles dp ON dp.user_id = v.driver_id, m
        WHERE dp.member_type = 'driver' AND v.txn_id IS NOT NULL AND v.outcome = 'POINTS_AND_CASH'
-         AND v.occurred_at >= (m.start AT TIME ZONE $1)
+         AND v.occurred_at >= (m.start AT TIME ZONE $1) AND ($2::uuid IS NULL OR v.branch_id = $2)
        GROUP BY v.driver_id, d.name)
      SELECT driver_id, name, count, (rank() OVER (ORDER BY count DESC))::int AS place
-     FROM r ORDER BY count DESC, last_at ASC`, [tz]);
+     FROM r ORDER BY count DESC, last_at ASC`, [tz, branchId]);
   const mine = rows.find((x) => x.driver_id === driverId);
   const month = (await one(pool, `SELECT to_char(now() AT TIME ZONE $1, 'YYYY-MM') AS m`, [tz])).m as string;
   return {
@@ -262,6 +264,7 @@ export const flowFilter = z.object({
     .transform((s) => (s ? [...new Set(s.split(',').map((x) => x.trim()).filter(Boolean))] : []))
     .pipe(z.array(z.string().uuid()).max(50)),
   bucket: z.enum(['auto', ...BUCKETS]).default('auto'),
+  branch_id: z.string().uuid().optional(),
 });
 export type FlowFilter = z.infer<typeof flowFilter>;
 
@@ -285,6 +288,7 @@ export async function driverFlow(f: FlowFilter) {
   w.add(`v.outcome IN ('POINTS', 'POINTS_AND_CASH')`);
   w.period('v.occurred_at', tz, f);
   if (f.driver_ids.length) w.add(`v.driver_id = ANY(${w.p(f.driver_ids)}::uuid[])`);
+  if (f.branch_id) w.add(`v.branch_id = ${w.p(f.branch_id)}`);
   const base = `SELECT (v.occurred_at AT TIME ZONE ${t}) AS lt, v.outcome, v.driver_id
     FROM visits v JOIN driver_profiles dp ON dp.user_id = v.driver_id ${w.sql}`;
   const wp = `count(*) FILTER (WHERE outcome = 'POINTS_AND_CASH')::int AS with_passengers, count(*) FILTER (WHERE outcome = 'POINTS')::int AS alone`;

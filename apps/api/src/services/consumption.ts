@@ -14,6 +14,7 @@ export const consumptionFilter = z.object({
   item_id: z.string().uuid().optional(),
   scanner_id: z.string().uuid().optional(),
   driver_id: z.string().uuid().optional(),
+  branch_id: z.string().uuid().optional(),
   /** meal = from the food wallet (without the extra), extra = above the meal, points / cash = sold. */
   how: z.enum(['meal', 'extra', 'points', 'cash']).optional(),
   q: z.string().trim().max(50).optional().transform((s) => s || undefined),
@@ -43,6 +44,7 @@ export async function consumption(f: ConsumptionFilter) {
   if (f.item_id) w.add(`i.item_id = ${w.p(f.item_id)}`);
   if (f.scanner_id) w.add(`o.scanner_id = ${w.p(f.scanner_id)}`);
   if (f.driver_id) w.add(`o.driver_id = ${w.p(f.driver_id)}`);
+  if (f.branch_id) w.add(`o.branch_id = ${w.p(f.branch_id)}`);
   if (f.how) w.add(`(${UNITS[f.how]}) > 0`);
   if (f.q) {
     const q = w.p(f.q);

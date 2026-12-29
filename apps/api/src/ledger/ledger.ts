@@ -32,6 +32,8 @@ export interface PostInput {
   occurredAt: Date;
   meta?: Record<string, unknown>;
   legs: Leg[];
+  /** Where it happened. Missing: the branch it is spent in or given for (one branch only), else the actor's branch, else none. */
+  branchId?: string | null;
 }
 
 export interface PostResult { txnId: string; replayed: boolean }
@@ -73,6 +75,16 @@ function spendable(pockets: Pocket[], user: string, code: string, at: string | n
  * Idempotent on idempotencyKey; overdraft impossible via conditional UPDATE + CHECK;
  * the deferred trigger verifies legs sum to zero per asset at COMMIT.
  */
+/** The one branch a transaction's driver legs point at: where it is spent, or the single branch it is given for. */
+function branchOfLegs(legs: Leg[]): string | null {
+  const d = legs.filter((l): l is DriverLeg => 'driver' in l);
+  const at = d.find((l) => l.amount < 0 && l.at)?.at;
+  if (at) return at;
+  const given = new Set(d.filter((l) => l.amount > 0 && !l.undo).map((l) => branchSet(l.branches).join(',')));
+  const [only] = [...given];
+  return given.size === 1 && only && !only.includes(',') ? only : null;
+}
+
 export async function post(c: Db, input: PostInput): Promise<PostResult> {
   const legs = input.legs.filter((l) => l.amount !== 0);
   if (legs.length < 2) throw new Error('A ledger transaction needs at least two non-zero legs');
@@ -82,11 +94,11 @@ export async function post(c: Db, input: PostInput): Promise<PostResult> {
   for (const [asset, s] of sums) if (s !== 0) throw new Error(`Unbalanced legs for ${asset}`);
 
   const ins = await one(c,
-    `INSERT INTO ledger_transactions (kind, idempotency_key, actor_id, device_id, source_type, source_id, occurred_at, meta)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+    `INSERT INTO ledger_transactions (kind, idempotency_key, actor_id, device_id, source_type, source_id, occurred_at, meta, branch_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
      ON CONFLICT (idempotency_key) DO NOTHING RETURNING id`,
     [input.kind, input.idempotencyKey, input.actorId ?? null, input.deviceId ?? null, input.sourceType ?? null,
-     input.sourceId ?? null, input.occurredAt, JSON.stringify(input.meta ?? {})]);
+     input.sourceId ?? null, input.occurredAt, JSON.stringify(input.meta ?? {}), input.branchId ?? branchOfLegs(legs)]);
   if (!ins) {
     const ex = await one(c, `SELECT id FROM ledger_transactions WHERE idempotency_key = $1`, [input.idempotencyKey]);
     return { txnId: ex.id, replayed: true };

@@ -142,16 +142,18 @@ driverRouter.get('/food/history', active, h(async (req, res) => {
   try { res.json((await driverView(c)).food ? await foodHistory(c, auth(req).userId) : []); } finally { c.release(); }
 }));
 
-/** This month's ranking by arrivals with passengers. Drivers only: companions are not ranked. */
+/** This month's ranking by arrivals with passengers, in every branch or in one. Drivers only: companions are not ranked. */
 driverRouter.get('/rank', active, h(async (req, res) => {
   const a = auth(req);
+  const branch = z.object({ branch_id: z.string().uuid().optional() }).parse(req.query).branch_id ?? null;
   const t = await one(pool, `SELECT member_type FROM driver_profiles WHERE user_id = $1`, [a.userId]);
   if (isCompanion(t?.member_type ?? 'driver')) throw new DomainError('FORBIDDEN', 'Companions are not ranked');
   const v = await driverView(pool);
   const show = { me: v.rank, list: v.rankList };
   if (!show.me && !show.list) { res.json({ month: null, drivers: 0, top: [], me: null, show }); return; }
-  const r = await myGroupRank(show.me ? a.userId : null);
-  res.json({ ...r, top: show.list ? r.top : [], show });
+  const r = await myGroupRank(show.me ? a.userId : null, branch);
+  const open = await many(pool, `SELECT id, name_ar AS name FROM branches WHERE active ORDER BY id = main_branch() DESC, sort, created_at`);
+  res.json({ ...r, top: show.list ? r.top : [], show, branch_id: branch, branches: open.length > 1 ? open : [] });
 }));
 
 /** The PIN the driver types at the cashier when they come without phone or card. Never returned, only whether it is set. */

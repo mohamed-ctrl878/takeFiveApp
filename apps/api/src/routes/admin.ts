@@ -522,6 +522,7 @@ adminRouter.get('/staff-reports', h(async (req, res) => {
 }));
 adminRouter.get('/staff-reports/cash', h(async (req, res) => {
   const f = cashFilter.parse(req.query);
+  f.branch_id = listBranch(req, f.branch_id) ?? undefined;
   const c = await pool.connect();
   try {
     res.json({ ...(await cashSummary(c, f)), ...(f.scanner_id ? { movements: await cashMovements(c, f.scanner_id, f) } : {}) });
@@ -791,13 +792,14 @@ adminRouter.post('/flagged-events/:id/resolve', h(async (req, res) => {
 
 // ───────── Reports (FR-17) ─────────
 adminRouter.get('/reports/summary', h(async (req, res) => {
-  const q = z.object({ from: z.string().date().optional(), to: z.string().date().optional() }).parse(req.query);
+  const q = z.object({ from: z.string().date().optional(), to: z.string().date().optional(), branch_id: z.string().uuid().optional() }).parse(req.query);
+  const branch = listBranch(req, q.branch_id);
   const out = await tx(async (c) => {
     const { timezone } = await getRest(c);
     const today: string = (await one(c, `SELECT to_char((now() AT TIME ZONE $1)::date, 'YYYY-MM-DD') AS d`, [timezone])).d;
     const from = q.from ?? new Date(Date.parse(today) - 6 * 86400_000).toISOString().slice(0, 10);
     const to = q.to ?? today;
-    const range = `(t.occurred_at AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
+    const range = `(t.occurred_at AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date AND ($4::uuid IS NULL OR t.branch_id = $4)`;
     const sums = `
       COALESCE(SUM(-e.amount) FILTER (WHERE w.code = 'ISSUANCE_POINTS'), 0)::bigint AS issued_points,
       COALESCE(SUM(-e.amount) FILTER (WHERE w.code = 'ISSUANCE_EGP'), 0)::bigint AS issued_cash_minor,
@@ -806,10 +808,10 @@ adminRouter.get('/reports/summary', h(async (req, res) => {
       COALESCE(SUM(e.amount) FILTER (WHERE w.code = 'PAYOUTS_EGP'), 0)::bigint AS paid_out_minor`;
     const base = `FROM ledger_entries e JOIN wallets w ON w.id = e.wallet_id JOIN ledger_transactions t ON t.id = e.txn_id
                   WHERE w.kind = 'system' AND ${range}`;
-    const totals = await one(c, `SELECT ${sums} ${base}`, [timezone, from, to]);
+    const totals = await one(c, `SELECT ${sums} ${base}`, [timezone, from, to, branch]);
     const daily = await many(c,
       `SELECT to_char((t.occurred_at AT TIME ZONE $1)::date, 'YYYY-MM-DD') AS day, ${sums} ${base} GROUP BY 1 ORDER BY 1`,
-      [timezone, from, to]);
+      [timezone, from, to, branch]);
     const perScanner = await many(c,
       `SELECT u.id, u.name,
          count(*) FILTER (WHERE v.txn_id IS NOT NULL)::int AS grants,
@@ -818,13 +820,13 @@ adminRouter.get('/reports/summary', h(async (req, res) => {
          COALESCE(SUM(v.cash_minor), 0)::bigint AS cash_minor,
          count(*) FILTER (WHERE v.source = 'offline')::int AS offline_grants
        FROM visits v JOIN users u ON u.id = v.scanner_id
-       WHERE (v.occurred_at AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date
-       GROUP BY u.id ORDER BY grants DESC`, [timezone, from, to]);
+       WHERE (v.occurred_at AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date AND ($4::uuid IS NULL OR v.branch_id = $4)
+       GROUP BY u.id ORDER BY grants DESC`, [timezone, from, to, branch]);
     const pending = await one(c,
       `SELECT (SELECT count(*) FROM driver_profiles WHERE verification_status = 'pending')::int AS drivers,
               (SELECT count(*) FROM driver_devices d JOIN driver_profiles p ON p.user_id = d.user_id
                 WHERE d.status = 'pending' AND p.verification_status = 'approved')::int AS devices,
-              (SELECT count(*) FROM withdrawals WHERE status IN ('pending','approved'))::int AS withdrawals,
+              (SELECT count(*) FROM withdrawals WHERE status IN ('pending','approved') AND ($1::uuid IS NULL OR branch_id = $1))::int AS withdrawals,
               (SELECT count(*) FROM grant_requests WHERE status = 'pending' AND ($1::uuid IS NULL OR branch_id = $1))::int AS grant_requests,
               (SELECT count(*) FROM food_extra_requests WHERE status = 'pending' AND expires_at > now() AND ($1::uuid IS NULL OR branch_id = $1))::int AS food_requests,
               (SELECT count(*) FROM manual_identifications WHERE status = 'pending' AND created_at > now() - interval '120 minutes' AND ($1::uuid IS NULL OR branch_id = $1))::int AS identify_requests,
@@ -832,14 +834,15 @@ adminRouter.get('/reports/summary', h(async (req, res) => {
               (SELECT count(*) FROM staff_reports r WHERE r.status = 'pending' AND ($1::uuid IS NULL OR r.branch_id = $1)
                 AND NOT (r.kind = 'stock_count' AND NOT EXISTS (SELECT 1 FROM staff_reports g WHERE g.handover_id = r.id)))::int AS staff_reports,
               (SELECT count(*) FROM flagged_events WHERE status = 'open' AND ($1::uuid IS NULL OR branch_id = $1))::int AS flagged,
-              (SELECT count(*) FROM anomaly_alerts WHERE status = 'open')::int AS alerts`, [scopeOf(req)]);
+              (SELECT count(*) FROM anomaly_alerts WHERE status = 'open')::int AS alerts`, [branch]);
+    // For one branch: what drivers can spend there (their pockets of that branch, and those usable in every branch or in it with others).
     const liabilities = await one(c,
       `SELECT COALESCE(SUM(balance) FILTER (WHERE code='POINTS'),0)::bigint AS points_outstanding,
               COALESCE(SUM(balance) FILTER (WHERE code='EGP'),0)::bigint AS cash_outstanding_minor
-       FROM wallets WHERE kind = 'driver'`);
-    const held = await one(c, `SELECT COALESCE(SUM(amount_minor),0)::bigint AS s FROM withdrawals WHERE status IN ('pending','approved')`);
+       FROM wallets WHERE kind = 'driver' AND ($1::uuid IS NULL OR branches = '{}' OR $1 = ANY(branches))`, [branch]);
+    const held = await one(c, `SELECT COALESCE(SUM(amount_minor),0)::bigint AS s FROM withdrawals WHERE status IN ('pending','approved') AND ($1::uuid IS NULL OR branch_id = $1)`, [branch]);
     return {
-      from, to, totals, daily, per_scanner: perScanner, pending, otp_on_screen: config.otp.provider === 'screen',
+      from, to, branch_id: branch, totals, daily, per_scanner: perScanner, pending, otp_on_screen: config.otp.provider === 'screen',
       liabilities: { ...liabilities, cash_held_for_withdrawals_minor: held.s },
     };
   });
@@ -851,10 +854,10 @@ adminRouter.get('/orders', h(async (req, res) => { const f = orderFilter.parse(r
 /** Counts for the visits and sales page: same filters as the lists, without their row limit. */
 adminRouter.get('/reports/visits', h(async (req, res) => { const f = visitFilter.parse(req.query); res.json(await visitSummary({ ...f, branch_id: listBranch(req, f.branch_id) ?? undefined })); }));
 adminRouter.get('/reports/sales', h(async (req, res) => { const f = orderFilter.parse(req.query); res.json(await salesSummary({ ...f, branch_id: listBranch(req, f.branch_id) ?? undefined })); }));
-adminRouter.get('/reports/flow', h(async (req, res) => { res.json(await driverFlow(flowFilter.parse(req.query))); }));
+adminRouter.get('/reports/flow', h(async (req, res) => { const f = flowFilter.parse(req.query); res.json(await driverFlow({ ...f, branch_id: listBranch(req, f.branch_id) ?? undefined })); }));
 /** What left the kitchen and the cafe: finished items, who got them, who gave them, when. */
-adminRouter.get('/reports/consumption', h(async (req, res) => { res.json(await consumption(consumptionFilter.parse(req.query))); }));
-adminRouter.get('/reports/driver-rank', h(async (req, res) => { res.json(await driverRank(rankFilter.parse(req.query))); }));
+adminRouter.get('/reports/consumption', h(async (req, res) => { const f = consumptionFilter.parse(req.query); res.json(await consumption({ ...f, branch_id: listBranch(req, f.branch_id) ?? undefined })); }));
+adminRouter.get('/reports/driver-rank', h(async (req, res) => { const f = rankFilter.parse(req.query); res.json(await driverRank({ ...f, branch_id: listBranch(req, f.branch_id) ?? undefined })); }));
 
 // ───────── Admin grants (owner and admins) ─────────
 /**

@@ -4,7 +4,7 @@ import {
   ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, fmtNum, ic, Notice, PageHead, Spinner, toast, useLive, useLoad,
 } from '@tf/web-common';
 import { api } from '../lib';
-import { BranchPick, BranchSelect, useBranches, whereText } from '../BranchPick';
+import { BranchFilter, BranchPick, BranchSelect, useBranches, whereText } from '../BranchPick';
 import { Filters, Kpi, PeriodBar, periodOf, query, Select, useParams, type P } from './Activity';
 
 const KIND_AR: Record<string, string> = {
@@ -47,7 +47,7 @@ function useMaterials() {
 function Log({ p }: { p: P }) {
   const cashiers = useCashiers();
   const materials = useMaterials();
-  const f = { ...periodOf(p), kind: p.get('kind'), status: p.get('status'), station: p.get('station'), scanner_id: p.get('scanner_id'), material_id: p.get('material_id') };
+  const f = { ...periodOf(p), kind: p.get('kind'), status: p.get('status'), station: p.get('station'), scanner_id: p.get('scanner_id'), material_id: p.get('material_id'), branch_id: p.get('branch_id') };
   const list = useLoad(() => api.get<any>(`/v1/admin/staff-reports?${query({ ...f, limit: '300' })}`), [JSON.stringify(f)]);
   useLive(api.live, ['staff_reports'], list.reload);
   const t = list.data?.totals;
@@ -63,6 +63,7 @@ function Log({ p }: { p: P }) {
   return <>
     <PeriodBar p={p} />
     <Filters p={p}>
+      <BranchFilter p={p} />
       <Select p={p} k="status" label="الحالة" options={[['pending', 'بانتظار المراجعة'], ['approved', 'معتمد'], ['rejected', 'مرفوض']]} />
       <Select p={p} k="kind" label="النوع" options={[['cash', 'كل النقدية'], ['cash_in', 'استلام نقدية'], ['cash_out', 'تسليم نقدية'], ['stock', 'كل الخامات'], ['stock_in', 'استلام خامات من الإدارة'], ['stock_count', 'تسليم وردية'], ['shift_in', 'استلام وردية'], ['mismatch', 'عدم مطابقة فقط']]} />
       <Select p={p} k="station" label="المكان" options={[['gate', 'البوابة'], ['food', 'الطعام'], ['drinks', 'المشروبات']]} />
@@ -116,14 +117,14 @@ function Log({ p }: { p: P }) {
 
 function Cash({ p }: { p: P }) {
   const cashiers = useCashiers();
-  const f = { ...periodOf(p), scanner_id: p.get('scanner_id') };
+  const f = { ...periodOf(p), scanner_id: p.get('scanner_id'), branch_id: p.get('branch_id') };
   const data = useLoad(() => api.get<any>(`/v1/admin/staff-reports/cash?${query(f)}`), [JSON.stringify(f)]);
   useLive(api.live, ['staff_reports', 'withdrawals'], data.reload);
   const t = data.data?.totals;
   const one = f.scanner_id && data.data?.cashiers[0];
   return <>
     <PeriodBar p={p} />
-    <Filters p={p}><Select p={p} k="scanner_id" label="موظف الإكرامية" options={cashiers} /></Filters>
+    <Filters p={p}><BranchFilter p={p} /><Select p={p} k="scanner_id" label="موظف الإكرامية" options={cashiers} /></Filters>
     <Notice>النقدية مع موظف الإكرامية = ما استلمه من الإدارة − ما سلّمه لها − ما صرفه للسائقين نقداً (السحوبات بطريقة «نقدي» فقط). التقارير غير المعتمدة لا تدخل في الحساب.</Notice>
     <ErrorBox error={data.error} />
     {!data.data ? <Spinner /> : !data.data.cashiers.length ? <Empty>لا يوجد موظف إكرامية</Empty> : <>

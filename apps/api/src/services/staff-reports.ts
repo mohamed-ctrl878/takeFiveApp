@@ -87,7 +87,7 @@ export async function bounds(c: Db, f: { from?: string; to?: string }) {
   return { from: r.from_ts as Date, to: r.to_ts as Date };
 }
 
-export const cashFilter = z.object({ ...period, scanner_id: z.string().uuid().optional() });
+export const cashFilter = z.object({ ...period, scanner_id: z.string().uuid().optional(), branch_id: z.string().uuid().optional() });
 
 /** Per gate cashier for a period: opening, received, handed back, paid to drivers in cash, closing. */
 export async function cashSummary(c: Db, f: z.infer<typeof cashFilter>) {
@@ -103,7 +103,8 @@ export async function cashSummary(c: Db, f: z.infer<typeof cashFilter>) {
        (SELECT count(*) FROM staff_reports p WHERE p.scanner_id = u.id AND p.status = 'pending' AND p.kind IN ('cash_in','cash_out'))::int AS pending
      FROM users u LEFT JOIN (${CASH_EVENTS}) e ON e.uid = u.id
      WHERE u.role = 'scanner' AND (u.station = 'gate' OR e.uid IS NOT NULL) AND ($3::uuid IS NULL OR u.id = $3)
-     GROUP BY u.id ORDER BY u.name`, [b.from, b.to, f.scanner_id ?? null]);
+       AND ($4::uuid IS NULL OR u.branch_id = $4)
+     GROUP BY u.id ORDER BY u.name`, [b.from, b.to, f.scanner_id ?? null, f.branch_id ?? null]);
   const n = (k: string) => rows.reduce((s, r) => s + Number(r[k]), 0);
   const cashiers = rows.map((r) => ({
     scanner_id: r.scanner_id, name: r.name, station: r.station, status: r.status, pending: r.pending, paid_count: r.paid_count,

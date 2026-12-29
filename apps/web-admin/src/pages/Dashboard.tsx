@@ -3,12 +3,13 @@ import { Link } from 'react-router-dom';
 import { Banknote, BarChart3, Coins, Flag, Gift, Landmark, ShieldAlert, ShoppingBag, Smartphone, UserCheck, Users, Wallet } from 'lucide-react';
 import { Empty, ErrorBox, Field, fmtMoney, fmtNum, fmtPoints, ic, PageHead, Spinner, useLive, useLoad } from '@tf/web-common';
 import { api } from '../lib';
+import { BranchChoice } from '../BranchPick';
 
 const shortDay = (d: string) => new Date(d).toLocaleDateString('ar-EG', { day: 'numeric', month: 'numeric' });
 
 /** FR-17: issued vs spent, per-scanner activity, outstanding liabilities, pending work. */
 export function Dashboard() {
-  const [range, setRange] = useState({ from: '', to: '' });
+  const [range, setRange] = useState({ from: '', to: '', branch_id: '' });
   const q = new URLSearchParams(Object.entries(range).filter(([, v]) => v)).toString();
   const r = useLoad(() => api.get(`/v1/admin/reports/summary${q ? `?${q}` : ''}`), [q]);
   useLive(api.live, [...['drivers', 'devices', 'withdrawals', 'grant_requests', 'flagged', 'alerts'], 'visits', 'orders', 'wallets'], r.reload, { delay: 1000 });
@@ -28,6 +29,7 @@ export function Dashboard() {
         <div className="toolbar" style={{ margin: 0 }}>
           <Field label="من"><input type="date" value={range.from || d.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></Field>
           <Field label="إلى"><input type="date" value={range.to || d.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field>
+          <BranchChoice value={range.branch_id} onChange={(branch_id) => setRange({ ...range, branch_id })} all="كل الفروع" />
         </div>
       </PageHead>
 
@@ -65,7 +67,7 @@ export function Dashboard() {
         </div>
         <div className="card">
           <div className="card-head"><h2><Wallet {...ic} />الالتزامات الحالية</h2></div>
-          <p className="muted small" style={{ marginTop: 0 }}>ما تدين به الاستراحة للسائقين الآن.</p>
+          <p className="muted small" style={{ marginTop: 0 }}>{d.branch_id ? 'ما يستطيع السائقون صرفه في هذا الفرع الآن (ومنه ما يُصرف في فروع أخرى أيضاً).' : 'ما تدين به الاستراحة للسائقين الآن.'}</p>
           <dl className="kv">
             <dt>نقاط في محافظ السائقين</dt><dd>{fmtPoints(d.liabilities.points_outstanding)}</dd>
             <dt>نقدي في محافظ السائقين</dt><dd>{fmtMoney(d.liabilities.cash_outstanding_minor)}</dd>

@@ -250,7 +250,7 @@ export function Analytics() {
   const ids = p.get('drivers').split(',').filter(Boolean);
   const bucket = p.get('bucket', 'auto');
   const mode = (p.get('mode', 'count') === 'share' ? 'share' : 'count') as 'count' | 'share';
-  const q = query({ ...per, driver_ids: ids.join(',') || undefined, bucket: bucket === 'auto' ? undefined : bucket });
+  const q = query({ ...per, driver_ids: ids.join(',') || undefined, bucket: bucket === 'auto' ? undefined : bucket, branch_id: p.get('branch_id') });
   const flow = useLoad(() => api.get<Flow>(`/v1/admin/reports/flow?${q}`), [q]);
   useLive(api.live, ['visits'], flow.reload, { delay: 1000 });
   const f = flow.data;
@@ -269,7 +269,7 @@ export function Analytics() {
   return (
     <div className="stack">
       <PageHead title="تحليل حركة السائقين" sub="متى يصل السائقون، ومن يأتي ومعه ركاب ومن يأتي فارغاً، لكل السائقين أو لسائق أو مجموعة تختارها" />
-      <PeriodBar p={p} />
+      <PeriodBar p={p} branch />
       <div className="card">
         <div className="toolbar" style={{ margin: 0, alignItems: 'flex-end' }}>
           <DriverPicker ids={ids} selected={f?.selected ?? []} onChange={(n) => p.set({ drivers: n.join(',') || undefined })} />
