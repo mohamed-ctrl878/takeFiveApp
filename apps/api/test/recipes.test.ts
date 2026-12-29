@@ -79,4 +79,39 @@ describe('standard recipes: expected use against the counts', () => {
     // Clearing the recipe leaves the item without one.
     expect((await put([])).body.lines).toEqual([]);
   });
+
+  it('shows each item against its recipe: exact for a material in one item, split by the expected when shared', async () => {
+    const hot = (await api().get('/v1/admin/catalog-items').set(bearer(boss.token))).body.find((i: any) => i.id === tea).food_kind_id;
+    const coffee = (await api().post('/v1/admin/catalog-items').set(bearer(boss.token)).send({ name_ar: 'قهوة', price_points: 10, food_kind_id: hot }).expect(201)).body.id;
+    const recipe = (item: string, lines: object[]) => api().put(`/v1/admin/catalog-items/${item}/recipe`).set(bearer(boss.token)).send({ lines }).expect(200);
+    await recipe(tea, [{ material_id: sugar, qty: 10 }, { material_id: bag, qty: 1 }]);
+    await recipe(coffee, [{ material_id: sugar, qty: 20 }]);
+
+    await report(a, { kind: 'stock_count', lines: [{ material_id: sugar, qty: 2 }, { material_id: bag, qty: 50 }] }).then((r) => expect(r.status).toBe(201));
+    await report(b, { kind: 'shift_in', lines: [{ material_id: sugar, qty: 2 }, { material_id: bag, qty: 50 }] }).then((r) => expect(r.body.status).toBe('approved'));
+    // 10 teas (100 g sugar, 10 bags) and 5 coffees (100 g sugar).
+    const driver = await makeDriver(boss.token);
+    await api().post(`/v1/admin/drivers/${driver.id}/grants`).set(bearer(boss.token)).set('Idempotency-Key', uuid()).send({ asset: 'POINTS', amount: 200 }).expect(201);
+    await api().post('/v1/scanner/kitchen/sales').set(bearer(b.token))
+      .send({ client_event_id: uuid(), qr: await driver.qr(), items: [{ item_id: tea, qty: 10 }, { item_id: coffee, qty: 5 }], expected_total: 150 }).expect(201);
+    // 300 g of sugar used (200 g expected: +50%), 12 bags (10 expected).
+    await report(b, { kind: 'stock_count', lines: [{ material_id: sugar, qty: 1.7 }, { material_id: bag, qty: 38 }] }).then((r) => expect(r.status).toBe(201));
+    await report(a, { kind: 'shift_in', lines: [{ material_id: sugar, qty: 1.7 }, { material_id: bag, qty: 38 }] }).then((r) => expect(r.body.status).toBe('approved'));
+
+    const check = (byItem: any[]) => Object.fromEntries(byItem.map((u) => [u.name_ar, [u.units, u.recipe_per_unit, u.expected, u.used, u.used_per_unit, u.diff_pct, u.exact]]));
+    const stock = (await api().get('/v1/admin/staff-reports/stock?station=drinks').set(bearer(boss.token))).body;
+    const of = (id: string) => stock.materials.find((m: any) => m.material_id === id).use;
+    // Sugar: each item takes half of the 300 g, as each should have taken half.
+    expect(check(of(sugar).by_item)).toEqual({ 'شاي': [10, 10, 0.1, 0.15, 15, 50, false], 'قهوة': [5, 20, 0.1, 0.15, 30, 50, false] });
+    // Bags: tea only, so measured exactly.
+    expect(check(of(bag).by_item)).toEqual({ 'شاي': [10, 1, 10, 12, 1.2, 20, true] });
+
+    // The evening shift shows the same.
+    const list = (await api().get('/v1/admin/shift-analysis/shifts?station=drinks').set(bearer(boss.token))).body;
+    const evening = list.find((x: any) => x.scanner_name === 'وردية المساء').id;
+    const shift = (await api().get(`/v1/admin/shift-analysis?station=drinks&shift_id=${evening}`).set(bearer(boss.token))).body;
+    const sh = (id: string) => shift.materials.find((m: any) => m.material_id === id).by_item;
+    expect(check(sh(sugar))).toEqual(check(of(sugar).by_item));
+    expect(check(sh(bag))).toEqual(check(of(bag).by_item));
+  });
 });

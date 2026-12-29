@@ -1,5 +1,6 @@
 import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, CheckCircle2, ClipboardList, Coins, HandCoins, Package, ShoppingBag, Star, UtensilsCrossed, Wallet } from 'lucide-react';
 import { Empty, ErrorBox, Field, fmtDateTime, fmtMoney, fmtNum, ic, Notice, PageHead, Spinner, useLive, useLoad } from '@tf/web-common';
+import { ByProduct, FromItems } from './RecipeCheck';
 import { api } from '../lib';
 import { BranchSelect } from '../BranchPick';
 import { Filters, Kpi, PeriodBar, periodOf, query, Select, useParams } from './Activity';
@@ -147,7 +148,7 @@ function Stock({ d }: { d: any }) {
               <td><b>{m.name_ar}</b></td>
               <td>{qty(m.opening, m)}</td>
               <td>{qty(m.received, m)}{m.pending_received > 0 && <div className="muted small">+ {qty(m.pending_received, m)} بانتظار الاعتماد</div>}</td>
-              <td>{m.expected_use === null ? <span className="muted small">لا تدخل في وصفة</span> : qty(m.expected_use, m)}</td>
+              <td>{m.expected_use === null ? <span className="muted small">لا تدخل في وصفة</span> : qty(m.expected_use, m)}<FromItems items={m.by_item} /></td>
               <td><b>{qty(m.should_be_left, m)}</b></td>
               <td>{qty(m.left, m)}</td>
               <td>{qty(m.used, m)}</td>
@@ -157,6 +158,8 @@ function Stock({ d }: { d: any }) {
         </table></div>
       )}
     </div>
+
+    {d.materials.length > 0 && <ByProduct materials={d.materials} pct={d.variance_alert_pct} />}
 
     <div className="card">
       <div className="card-head"><h2><ShoppingBag {...ic} />ما تم إنتاجه</h2></div>

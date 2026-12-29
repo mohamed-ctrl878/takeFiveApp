@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, CheckCircle2, Clipboar
 import {
   ActionButton, askText, Badge, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, fmtNum, ic, Notice, PageHead, Spinner, toast, useLive, useLoad,
 } from '@tf/web-common';
+import { ByProduct, FromItems } from './RecipeCheck';
 import { api } from '../lib';
 import { BranchFilter, BranchPick, BranchSelect, useBranches, whereText } from '../BranchPick';
 import { Filters, Kpi, PeriodBar, periodOf, query, Select, useParams, type P } from './Activity';
@@ -198,7 +199,7 @@ function Stock({ p }: { p: P }) {
             </> : <span className="muted">يحتاج جردين معتمدين</span>}</td>
             <td>{m.use ? <b style={{ color: m.use.used < 0 ? 'var(--red)' : undefined }}>{qtyText(m.use.used, m.measure, m.unit_ar)}</b> : '—'}
               {m.use && m.use.used < 0 && <div className="small" style={{ color: 'var(--red)' }}>الجرد أكبر من المتوقع: استلام لم يُسجَّل؟</div>}</td>
-            <td>{m.use?.expected != null ? qtyText(m.use.expected, m.measure, m.unit_ar) : <span className="muted small">{m.use ? 'لا تدخل في وصفة' : '—'}</span>}</td>
+            <td>{m.use?.expected != null ? <>{qtyText(m.use.expected, m.measure, m.unit_ar)}<FromItems items={m.use.by_item} /></> : <span className="muted small">{m.use ? 'لا تدخل في وصفة' : '—'}</span>}</td>
             <td data-testid={`variance-${m.name_ar}`}>{m.use?.variance != null ? (() => {
               const over = m.use.variance > 0 && (m.use.variance_pct === null || m.use.variance_pct > (data.data.variance_alert_pct || Infinity));
               return <b style={{ color: over ? 'var(--red)' : undefined }}>
@@ -210,6 +211,9 @@ function Stock({ p }: { p: P }) {
           </tr>
         ))}</tbody>
       </table></div>
+    )}
+    {data.data?.materials.length > 0 && (
+      <ByProduct materials={data.data.materials.map((m: any) => ({ ...m, by_item: m.use?.by_item }))} pct={data.data.variance_alert_pct} />
     )}
   </>;
 }
