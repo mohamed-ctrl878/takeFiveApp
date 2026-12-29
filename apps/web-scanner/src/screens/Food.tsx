@@ -106,7 +106,7 @@ export function FoodCounter() {
           ? <span className="badge s-active">{worker ? 'حصة اليوم حتى' : 'صالحة حتى'} {fmtTime(scan.wallet.valid_until!)}</span>
           : <span className="badge s-suspended">{worker ? 'لا توجد حصة اليوم' : 'لا توجد وجبة سارية'}</span>}
       </div>
-      {scan.manual && <Notice kind="info">خدمة بدون هاتف (بالرقم السري أو بموافقة الإدارة).</Notice>}
+      {scan.manual && <Notice kind="info">خدمة بدون هاتف: بحث برقم الهاتف.</Notice>}
       {!visitValid && <Notice kind="warn">{worker
         ? 'لم تحدد الإدارة حصة يومية للعامل في المكان بعد. أي صرف له يحتاج موافقة الإدارة.'
         : 'لم يُسجَّل له وصول تُصرف به وجبة الآن (أو انتهى وقتها). أي صرف له يحتاج موافقة الإدارة.'}</Notice>}

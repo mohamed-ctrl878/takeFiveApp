@@ -182,4 +182,41 @@ describe('driver without phone or card', () => {
     expect((await w.lookup()).body.code).toBe('MANUAL_ID_OFF');
     expect((await w.identify('4826', w.gate2.token)).body.code).toBe('MANUAL_ID_OFF');
   });
+
+  it('direct: the cashier finds them, confirms, and serves them like a scan, no PIN and no administration', async () => {
+    const direct = (token = w.gate.token, id = w.d.id) => api().post('/v1/scanner/manual/direct').set(bearer(token)).send({ driver_id: id });
+    expect((await w.lookup()).status).toBe(200);
+    const r = await direct();
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({ status: 'active' });
+    const card = await api().post('/v1/scanner/scan').set(bearer(w.gate.token)).send({ qr: r.body.token });
+    expect(card.body).toMatchObject({ driver_id: w.d.id, manual: true });
+    const g = await w.reward(r.body.token);
+    expect(g.status, JSON.stringify(g.body)).toBe(201);
+    expect(g.body.granted).toEqual({ points: 50, cash_minor: 20000 });
+    // Only for this cashier, only for giving.
+    expect((await w.reward(r.body.token, w.gate2.token)).body.code).toBe('MANUAL_ID_EXPIRED');
+    expect((await api().post('/v1/scanner/cash-outs').set(bearer(w.gate.token)).send({ client_event_id: uuid(), qr: r.body.token, amount_minor: 100, method: 'cash' })).status).toBeGreaterThanOrEqual(400);
+    // Recorded and listed for the administration as direct.
+    const list = (await api().get('/v1/admin/identify-requests?method=direct&status=active').set(bearer(w.boss.token))).body;
+    expect(list.map((x: any) => x.method)).toEqual(['direct']);
+    // Not for an unknown or suspended account.
+    expect((await direct(w.gate.token, uuid())).status).toBe(404);
+    await api().post(`/v1/admin/drivers/${w.d.id}/suspend`).set(bearer(w.boss.token)).send({ reason: 'اختبار' }).expect(200);
+    expect((await direct()).body.code).toBe('DRIVER_NOT_ACTIVE');
+  });
+
+  it('direct counts in the daily count with the PIN; above it the administration approves; off means off', async () => {
+    const direct = (token = w.gate.token) => api().post('/v1/scanner/manual/direct').set(bearer(token)).send({ driver_id: w.d.id });
+    await w.setPin('4826');
+    await setSettings({ cooldownMinutes: 0, manualIdentify: { dailyCap: 2 } });
+    expect((await direct()).status).toBe(201);
+    expect((await w.identify('4826')).status).toBe(201);
+    expect((await direct()).body.code).toBe('MANUAL_ID_LIMIT');
+    expect((await direct(w.gate2.token)).status).toBe(201); // per cashier
+    const t = w.token();
+    expect((await w.ask(t, 'وصل للحد اليومي')).status).toBe(201); // the way left
+    await setSettings({ cooldownMinutes: 0, manualIdentify: { enabled: false, dailyCap: 2 } });
+    expect((await direct(w.gate2.token)).body.code).toBe('MANUAL_ID_OFF');
+  });
 });

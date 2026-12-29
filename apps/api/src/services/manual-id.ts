@@ -118,22 +118,36 @@ async function activeDriver(c: Db, driverId: string) {
   return d;
 }
 
-/** Correct PIN identifications by this cashier today (the administration's daily count). */
+/** Identifications this cashier made today without the administration (PIN or direct): the daily count. */
 export async function manualUsedToday(c: Db, scannerId: string): Promise<number> {
   const { timezone } = await getRest(c);
   const r = await one(c,
-    `SELECT count(*)::int AS n FROM manual_identifications WHERE scanner_id = $1 AND method = 'pin'
+    `SELECT count(*)::int AS n FROM manual_identifications WHERE scanner_id = $1 AND method IN ('pin','direct')
        AND (created_at AT TIME ZONE $2)::date = (now() AT TIME ZONE $2)::date`, [scannerId, timezone]);
   return r.n as number;
 }
 
 async function newIdentification(c: Db, a: {
-  token: string; clientKey?: string; driverId: string; scannerId: string; deviceId: string | null; method: 'pin' | 'approval'; reason?: string;
+  token: string; clientKey?: string; driverId: string; scannerId: string; deviceId: string | null; method: 'pin' | 'approval' | 'direct'; reason?: string;
 }) {
   return one(c,
     `INSERT INTO manual_identifications (token_hash, client_key, driver_id, scanner_id, device_id, method, status, reason, expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $6 = 'pin' THEN now() + make_interval(secs => $9) END) RETURNING id, status, expires_at`,
-    [sha256(a.token), a.clientKey ?? null, a.driverId, a.scannerId, a.deviceId, a.method, a.method === 'pin' ? 'active' : 'pending', a.reason ?? null, MANUAL_ID_SEC]);
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $6 IN ('pin','direct') THEN now() + make_interval(secs => $9) END) RETURNING id, status, expires_at`,
+    [sha256(a.token), a.clientKey ?? null, a.driverId, a.scannerId, a.deviceId, a.method, a.method === 'approval' ? 'pending' : 'active', a.reason ?? null, MANUAL_ID_SEC]);
+}
+
+/**
+ * The cashier found the person by phone number and compared the license photo with them: served at once, like a scan,
+ * within the cashier's daily count (MANUAL_ID_LIMIT above it: then the administration approves).
+ */
+export async function identifyDirect(c: Db, a: { driverId: string; scannerId: string; deviceId: string | null; actor: AuditActor }) {
+  const cfg = await assertEnabled(c, a.scannerId);
+  await activeDriver(c, a.driverId);
+  if ((await manualUsedToday(c, a.scannerId)) >= cfg.dailyCap) throw new DomainError('MANUAL_ID_LIMIT', 'Daily manual identifications reached', { cap: cfg.dailyCap });
+  const token = MANUAL_PREFIX + randomToken(32);
+  const m = await newIdentification(c, { token, driverId: a.driverId, scannerId: a.scannerId, deviceId: a.deviceId, method: 'direct' });
+  await audit(c, a.actor, 'driver.manual_identify', 'manual_identification', m.id, { driver_id: a.driverId, method: 'direct' });
+  return { token, id: m.id as string, status: 'active' as const, expires_at: m.expires_at };
 }
 
 /** The driver typed their PIN on the cashier's device. Returns the token the cashier uses in place of a scanned code. */

@@ -421,7 +421,7 @@ for (const action of ['approve', 'reject'] as const) {
 }
 // ───────── Drivers without phone or card: identification requests (forgotten PIN), and clearing a PIN ─────────
 adminRouter.get('/identify-requests', h(async (req, res) => {
-  const q = z.object({ status: z.enum(['pending', 'active', 'ended', 'rejected', 'expired']).optional(), method: z.enum(['pin', 'approval']).optional(), branch_id: z.string().uuid().optional() }).parse(req.query);
+  const q = z.object({ status: z.enum(['pending', 'active', 'ended', 'rejected', 'expired']).optional(), method: z.enum(['pin', 'approval', 'direct']).optional(), branch_id: z.string().uuid().optional() }).parse(req.query);
   res.json(await many(pool,
     `${IDENTIFY_SELECT} WHERE ($1::text IS NULL OR ${IDENTIFY_STATUS} = $1) AND ($2::text IS NULL OR m.method = $2) AND ($3::uuid IS NULL OR m.branch_id = $3) ORDER BY m.created_at DESC LIMIT 200`,
     [q.status ?? null, q.method ?? null, listBranch(req, q.branch_id)]));

@@ -12,7 +12,7 @@ import { cancelOrder, createOnlineOrder, orderReceipt, orderView, sellByQr } fro
 import { grantReward } from '../services/rewards.js';
 import { gateDeductLeft, gateExtraLeft, listGrantRequests, requestGrant } from '../services/grant-requests.js';
 import { reasonChoices } from '../services/reasons.js';
-import { identificationStatus, identifyByPin, lookupByPhone, requestIdentify } from '../services/manual-id.js';
+import { identificationStatus, identifyByPin, identifyDirect, lookupByPhone, requestIdentify } from '../services/manual-id.js';
 import { counterWithdrawal } from '../services/withdrawals.js';
 import { balances } from '../ledger/ledger.js';
 import { cashierExtraLeft, ensureWorkerDay, foodWallet, redeemFood, requestExtra } from '../services/food.js';
@@ -175,6 +175,12 @@ scannerRouter.post('/manual/identify', h(async (req, res) => {
   const { error: _e, ...body } = r;
   res.status(201).json(body);
 }));
+/** The cashier found the person and compared the license photo: served at once, within the day's count. */
+scannerRouter.post('/manual/direct', h(async (req, res) => {
+  const b = z.object({ driver_id: z.string().uuid() }).parse(req.body);
+  const a = auth(req);
+  res.status(201).json(await tx((c) => identifyDirect(c, { driverId: b.driver_id, scannerId: a.userId, deviceId: a.deviceId ?? null, actor: actorOf(req) })));
+}));
 /** Forgotten PIN (or over the daily count): the administration approves; then the same token works. */
 scannerRouter.post('/manual/requests', h(async (req, res) => {
   const b = z.object({ client_key: z.string().uuid(), token: z.string().max(80), driver_id: z.string().uuid(), reason: z.string().trim().min(1).max(300) }).parse(req.body);
@@ -221,6 +227,11 @@ scannerRouter.post('/rewards', h(async (req, res) => {
       cash_minor: z.number().int().min(0).max(10_000_000).default(0),
       reason: z.string().trim().max(300).optional(),
     }).optional(),
+    /** Taken off this visit's reward by the cashier (not off the driver's balance). */
+    reduce: z.object({
+      points: z.number().int().min(0).max(1_000_000).default(0),
+      cash_minor: z.number().int().min(0).max(10_000_000).default(0),
+    }).optional(),
     evidence_key: z.string().max(200).optional(),
     /** «إضافة رصيد وسحبه»: the cash of this reward is handed to the driver at once, in the same transaction. */
     cash_out: z.boolean().optional(),
@@ -234,6 +245,7 @@ scannerRouter.post('/rewards', h(async (req, res) => {
       driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, outcome: b.outcome, vehicleClassId: b.vehicle_class_id, nationalityId: b.nationality_id,
       override: b.override ? { points: b.override.points, cashMinor: b.override.cash_minor } : undefined,
       extra: b.extra ? { points: b.extra.points, cashMinor: b.extra.cash_minor, reason: b.extra.reason } : undefined,
+      reduce: b.reduce ? { points: b.reduce.points, cashMinor: b.reduce.cash_minor } : undefined,
       occurredAt: new Date(), clientEventId: b.client_event_id, source: 'online', evidenceKey: b.evidence_key, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
     });
     if (!b.cash_out) return g;

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ArrowRight, Banknote, Car, CheckCircle2, PlusCircle, User, Users } from 'lucide-react';
+import { ArrowRight, Banknote, Car, CheckCircle2, MinusCircle, PlusCircle, User, Users } from 'lucide-react';
 import { ActionButton, Field, fmtMoney, fmtPoints, ic, latinNumber, Notice, ReasonPicker, toMinor } from '@tf/web-common';
 import type { RewardOptions, Trip } from '../lib/actions';
 import { useReasons } from '../lib/reasons';
@@ -23,6 +23,10 @@ export function TripReward({ options, busy, photo, onGive, extraLeft, cashOut }:
   const [extraPoints, setExtraPoints] = useState('');
   const [extraCash, setExtraCash] = useState('');
   const [reason, setReason] = useState('');
+  // Lowering this visit's reward (not the driver's balance): online, no approval, not together with an extra.
+  const [cutOpen, setCutOpen] = useState(false);
+  const [cutPoints, setCutPoints] = useState('');
+  const [cutCash, setCutCash] = useState('');
   const reasons = useReasons('reward_extra');
   const [people, setPeople] = useState<boolean | null>(null);
   const [vehicleId, setVehicleId] = useState('');
@@ -31,15 +35,22 @@ export function TripReward({ options, busy, photo, onGive, extraLeft, cashOut }:
   const rates = options.rates.filter((r) => r.vehicle_class_id === vehicleId);
   const rate = people ? rates.find((r) => r.nationality_id === nationalityId) : undefined;
   const nationality = rate && options.nationalities.find((n) => n.id === nationalityId);
-  const choose = (p: boolean | null) => { setPeople(p); setVehicleId(''); setNationalityId(''); setExtraPoints(''); setExtraCash(''); setExtraOpen(false); };
+  const closeCut = () => { setCutOpen(false); setCutPoints(''); setCutCash(''); };
+  const choose = (p: boolean | null) => { setPeople(p); setVehicleId(''); setNationalityId(''); setExtraPoints(''); setExtraCash(''); setExtraOpen(false); closeCut(); };
   // The extra and how it splits: within the vehicle's / trip's limit and the cashier's day now, the rest to the administration.
   const askP = extraOpen ? pointsOf(extraPoints) : 0, askC = extraOpen && people ? minorOf(extraCash) : 0;
   const nowP = Math.min(askP, vehicle?.extra_points_max ?? 0, extraLeft?.points ?? 0);
   const nowC = Math.min(askC, rate?.extra_cash_max_minor ?? 0, extraLeft?.cash_minor ?? 0);
   const laterP = askP - nowP, laterC = askC - nowC;
   const hasExtra = askP + askC > 0;
+  const tableP = vehicle?.reward_points ?? 0, tableC = rate?.cash_minor ?? 0;
+  const cutP = cutOpen ? pointsOf(cutPoints) : 0, cutC = cutOpen && people ? minorOf(cutCash) : 0;
+  const cutTooBig = cutP > tableP || cutC > tableC;
+  const hasCut = cutP + cutC > 0;
+  const finalP = tableP + nowP - cutP, finalC = tableC + nowC - cutC;
   const tripOf = (): Trip => ({
     vehicleId, ...(people ? { nationalityId } : {}), ...(hasExtra ? { extra: { points: askP, cash_minor: askC, reason } } : {}),
+    ...(hasCut ? { reduce: { points: cutP, cash_minor: cutC } } : {}),
   });
 
   if (!options.vehicles.length) return <Notice kind="warn">لم تضف الإدارة أي مركبات بعد.</Notice>;
@@ -91,10 +102,30 @@ export function TripReward({ options, busy, photo, onGive, extraLeft, cashOut }:
         <>
           <Notice kind="ok">
             {vehicle.name_ar}{nationality ? ` · ${nationality.name_ar}` : ''}<br />
-            <b>يحصل السائق على {fmtPoints(vehicle.reward_points + nowP)}{rate ? ` + ${fmtMoney(rate.cash_minor + nowC)}` : ''}</b>
+            <b>يحصل السائق على {fmtPoints(finalP)}{rate ? ` + ${fmtMoney(finalC)}` : ''}</b>
             {(nowP > 0 || nowC > 0) && <div className="small">منها زيادة: {[nowP ? fmtPoints(nowP) : '', nowC ? fmtMoney(nowC) : ''].filter(Boolean).join(' + ')}</div>}
+            {hasCut && !cutTooBig && <div className="small">بعد تخفيض: {[cutP ? fmtPoints(cutP) : '', cutC ? fmtMoney(cutC) : ''].filter(Boolean).join(' + ')} (المكافأة الأصلية {fmtPoints(tableP)}{rate ? ` + ${fmtMoney(tableC)}` : ''})</div>}
           </Notice>
-          {extraLeft && (!extraOpen ? (
+          {extraLeft && !extraOpen && !cutOpen && (
+            <button type="button" className="btn ghost block" disabled={busy} onClick={() => setCutOpen(true)} data-testid="reward-cut-open"><MinusCircle {...ic} />تخفيض المكافأة</button>
+          )}
+          {cutOpen && (
+            <div className="card stack" style={{ gap: 8 }} data-testid="reward-cut">
+              <b className="row"><MinusCircle {...ic} />تخفيض مكافأة هذه الزيارة</b>
+              <div className="muted small">يُخصم من المكافأة التي ستُعطى الآن فقط، وليس من رصيد السائق. لا يحتاج موافقة الإدارة ويُسجَّل باسمك.</div>
+              <Field label="نقاط تُخصم" hint={`حتى ${fmtPoints(tableP)}`}>
+                <input inputMode="numeric" value={cutPoints} onChange={(e) => setCutPoints(e.target.value)} />
+              </Field>
+              {people && rate && (
+                <Field label="مبلغ يُخصم (ج.م)" hint={`حتى ${fmtMoney(tableC)}`}>
+                  <input inputMode="decimal" value={cutCash} onChange={(e) => setCutCash(e.target.value)} />
+                </Field>
+              )}
+              {cutTooBig && <Notice kind="error">التخفيض أكبر من المكافأة.</Notice>}
+              <button type="button" className="btn small ghost" disabled={busy} onClick={closeCut}>إلغاء التخفيض</button>
+            </div>
+          )}
+          {extraLeft && !cutOpen && (!extraOpen ? (
             <button type="button" className="btn ghost block" disabled={busy} onClick={() => setExtraOpen(true)}><PlusCircle {...ic} />إضافة زيادة على المكافأة</button>
           ) : (
             <div className="card stack" style={{ gap: 8 }} data-testid="reward-extra">
@@ -117,21 +148,21 @@ export function TripReward({ options, busy, photo, onGive, extraLeft, cashOut }:
             </div>
           ))}
           {people && photo}
-          <button className="btn huge brand" disabled={busy || (hasExtra && !reason)}
+          <button className="btn huge brand" disabled={busy || (hasExtra && !reason) || cutTooBig}
             onClick={() => onGive(people ? 'POINTS_AND_CASH' : 'POINTS', tripOf())}>
             <CheckCircle2 {...ic} />{busy ? 'جارٍ التسجيل…' : 'تأكيد'}
           </button>
-          {people && rate && cashOut && rate.cash_minor + nowC > 0 && (
-            <ActionButton className="btn huge block" disabled={busy || (hasExtra && !reason)}
-              confirm={`إضافة رصيد ${fmtMoney(rate.cash_minor + nowC)} وسحبه نقداً لـ${cashOut.name}؟`}
+          {people && rate && cashOut && finalC > 0 && (
+            <ActionButton className="btn huge block" disabled={busy || (hasExtra && !reason) || cutTooBig}
+              confirm={`إضافة رصيد ${fmtMoney(finalC)} وسحبه نقداً لـ${cashOut.name}؟`}
               confirmBody={<div data-testid="cash-out-confirm">
-                رصيده الآن <b>{fmtMoney(cashOut.balance_minor)}</b>. يُضاف <b>{fmtMoney(rate.cash_minor + nowC)}</b> ثم يُسحب في نفس العملية،
+                رصيده الآن <b>{fmtMoney(cashOut.balance_minor)}</b>. يُضاف <b>{fmtMoney(finalC)}</b> ثم يُسحب في نفس العملية،
                 فيبقى رصيده <b>{fmtMoney(cashOut.balance_minor)}</b>{vehicle.reward_points + nowP > 0 ? ` ويحصل على ${fmtPoints(vehicle.reward_points + nowP)}` : ''}.<br />
-                سلّم <b>{fmtMoney(rate.cash_minor + nowC)}</b> للسائق نقداً. تُسجَّل باسمك ولا يمكن التراجع.
+                سلّم <b>{fmtMoney(finalC)}</b> للسائق نقداً. تُسجَّل باسمك ولا يمكن التراجع.
                 {laterC > 0 && <><br />الزيادة المرسلة للإدارة ({fmtMoney(laterC)}) تُضاف لرصيده بعد الموافقة ولا تُسحب الآن.</>}
               </div>}
               onClick={() => onGive('POINTS_AND_CASH', { ...tripOf(), cashOut: true })}>
-              <Banknote {...ic} />إضافة رصيد وسحبه نقداً ({fmtMoney(rate.cash_minor + nowC)})
+              <Banknote {...ic} />إضافة رصيد وسحبه نقداً ({fmtMoney(finalC)})
             </ActionButton>
           )}
         </>

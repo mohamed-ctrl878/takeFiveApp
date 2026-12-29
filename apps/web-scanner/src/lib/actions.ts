@@ -15,6 +15,8 @@ export interface Trip {
   vehicleId?: string; nationalityId?: string;
   /** Online only: on top of the table, with a reason from the list (the server splits it: within the limits now, the rest to the administration). */
   extra?: { points: number; cash_minor: number; reason: string };
+  /** Online only: taken off this visit's reward by the cashier (not off the driver's balance). */
+  reduce?: { points: number; cash_minor: number };
   /** Online only: «إضافة رصيد وسحبه» — the cash of this reward is handed to the driver at once, in the same operation. */
   cashOut?: boolean;
 }
@@ -167,14 +169,16 @@ export async function reward(card: DriverCard, outcome: RewardOutcome, trip: Tri
   // An extra is decided by the server (limits, the cashier's day, the administration): never queued offline.
   if (extra && (!navigator.onLine || card.offline)) throw new ApiError('NETWORK', 0, { detail: 'الزيادة تحتاج اتصالاً بالإنترنت' });
   // Money handed over must be on the server first: never queued offline.
+  const reduce = trip.reduce && (trip.reduce.points > 0 || trip.reduce.cash_minor > 0) ? trip.reduce : undefined;
+  if (reduce && (!navigator.onLine || card.offline)) throw new ApiError('NETWORK', 0, { detail: 'تخفيض المكافأة يحتاج اتصالاً بالإنترنت' });
   if (trip.cashOut && (!navigator.onLine || card.offline)) throw new ApiError('NETWORK', 0, { detail: 'إضافة الرصيد وسحبه تحتاج اتصالاً بالإنترنت' });
   if (navigator.onLine && !card.offline) {
     try {
       const r = await api.post('/v1/scanner/rewards', {
-        client_event_id: clientEventId, qr: card.qr, outcome, ...picked, ...(evidenceKey ? { evidence_key: evidenceKey } : {}), ...(extra ? { extra } : {}), ...(trip.cashOut ? { cash_out: true } : {}),
+        client_event_id: clientEventId, qr: card.qr, outcome, ...picked, ...(evidenceKey ? { evidence_key: evidenceKey } : {}), ...(extra ? { extra } : {}), ...(reduce ? { reduce } : {}), ...(trip.cashOut ? { cash_out: true } : {}),
       });
       return { granted: r.granted, queued: false, food: r.food, extra: r.extra, driver_balance: r.driver_balance, cash_out: r.cash_out };
-    } catch (e) { if (!isNetwork(e) || extra || trip.cashOut || card.manual) throw e; }
+    } catch (e) { if (!isNetwork(e) || extra || reduce || trip.cashOut || card.manual) throw e; }
   }
   if (card.manual) throw new ApiError('NETWORK', 0, { detail: 'الخدمة بدون هاتف تحتاج اتصالاً بالإنترنت' });
   const { payload, snapshot: s } = await verifyLocal(card.qr, 'REWARD');

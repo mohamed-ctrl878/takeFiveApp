@@ -571,3 +571,21 @@ Every test ends with a ledger reconcile.
 | Needs | Recipes on the items and two approved counts (shift handover and receipt count as counts). |
 
 **Tests:** `apps/api/test/recipes.test.ts`: tea and coffee sharing sugar (split), tea alone using tea bags (exact), the same in the stock summary and the shift analysis.
+
+## Lowering a visit's reward; serving a driver without phone directly (migration 028)
+
+**Request:**
+- The gate cashier may lower the reward of the visit being recorded (for example 250 EGP → 200 EGP), without the administration. It is not taken off what the driver already holds.
+- A driver without phone or card: after the cashier finds them by phone number and sees their name and license photo, «تأكيد» goes straight to the usual reward screen, without the administration.
+
+**How it works:**
+
+| Item | How it works |
+|---|---|
+| «تخفيض المكافأة» | On the reward screen, after the vehicle (and the nationality): points and/or cash to take off, up to the whole reward. Online only, not together with an extra. Works with «إضافة رصيد وسحبه» (the lowered amount is handed over). |
+| What is kept | The visit keeps the given amount and the cut. «الزيارات والمبيعات» shows «خُفّض ...» under the amount. |
+| Driver without phone | Phone number → name, vehicle, plate and license photo → «تأكيد، هذا هو» → the same screen as after a scan. Rewards only (no sale, no withdrawal), for this cashier, for 15 minutes. |
+| Daily count | «الحدود» → serving without phone: times per day per cashier without approval (default 10). Above it, the cashier asks the administration (as before). The PIN still works and counts in the same number. |
+| Records | Every direct service is in «خدمة بدون هاتف» (method «مباشرة من الكاشير») and the audit log. |
+
+**Tests:** `apps/api/test/reward-reduce.test.ts`, `apps/api/test/manual-id.test.ts` (direct service, daily count), E2E: the gate serves a driver without phone.

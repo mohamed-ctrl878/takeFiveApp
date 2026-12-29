@@ -132,7 +132,7 @@ export function Limits() {
               <td><LimitInput disabled={!owner} value={s.gateDeductNoApproval.points} label="نقاط الخصم اليومية بدون موافقة" onSave={(n) => setSettings({ gateDeductNoApproval: { points: n } })} /></td></tr>
             <tr><td>خصم من الرصيد: مبلغ يخصمه موظف الإكرامية في اليوم بدون موافقة (الأكثر يُرسل لك، 0 = كل خصم يحتاج موافقتك)</td>
               <td><LimitInput disabled={!owner} money value={s.gateDeductNoApproval.cashMinor} label="مبلغ الخصم اليومي بدون موافقة" onSave={(n) => setSettings({ gateDeductNoApproval: { cashMinor: n } })} /></td></tr>
-            <tr><td>خدمة سائق بدون هاتف بالرقم السري: مرات في اليوم لكل كاشير بدون موافقة</td>
+            <tr><td>خدمة سائق بدون هاتف أو كارت (بحث برقم الهاتف): مرات في اليوم لكل كاشير بدون موافقة</td>
               <td><LimitInput disabled={!owner} value={s.manualIdentify.dailyCap} label="مرات الخدمة بدون هاتف اليومية" onSave={(n) => setSettings({ manualIdentify: { dailyCap: n } })} /></td></tr>
             <tr><td>استهلاك خامات أكبر من الوصفات بهذه النسبة ٪ عند الجرد يصلك إشعاراً (0 = بدون إشعار)</td>
               <td><LimitInput disabled={!owner} value={s.recipeVariancePct} unit="٪" label="نسبة فرق الاستهلاك" onSave={(n) => setSettings({ recipeVariancePct: n })} /></td></tr>

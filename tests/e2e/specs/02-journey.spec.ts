@@ -193,7 +193,7 @@ test('driver\'s meal is used up, live', async () => {
   await expect.poll(async () => (await driver.locator('.card', { hasText: 'وجبتك' }).allInnerTexts()).join(' ').includes(s.food.kindName), { timeout: 15_000 }).toBe(false);
 });
 
-test('driver sets a cashier PIN; the gate serves them without phone: phone number, photo, PIN', async () => {
+test('the gate serves a driver without phone: phone number, name and photo, confirm, then the usual reward', async () => {
   const card = driver.getByTestId('cashier-pin');
   await card.getByRole('button', { name: /وضع رقم|تغيير/ }).click();
   const dlg = driver.getByRole('dialog', { name: 'الرقم السري للكاشير' });
@@ -207,20 +207,19 @@ test('driver sets a cashier PIN; the gate serves them without phone: phone numbe
   await gate.getByLabel('رقم هاتف السائق').fill(s.driver.phone);
   await btn(gate, 'بحث').click();
   await expect(gate.getByTestId('no-phone-person')).toContainText(s.driver.name);
-  await gate.getByLabel('الرقم السري (يكتبه السائق بنفسه)').fill('4826');
-  await btn(gate, 'تأكيد').click();
-  await expect(gate.getByText('خدمة بدون هاتف (بالرقم السري')).toBeVisible();
+  await btn(gate, 'تأكيد، هذا هو').click();
+  await expect(gate.getByText('خدمة بدون هاتف (بحث برقم الهاتف)')).toBeVisible();
   await expect(gate.getByText(s.driver.name).first()).toBeVisible();
   await expect(btn(gate, 'بيع من الاستراحة')).toHaveCount(0); // only giving without the phone
   await btn(gate, 'إنهاء').click();
-  const mine = await call<any[]>(s.token, 'GET', '/v1/admin/identify-requests?method=pin');
+  const mine = await call<any[]>(s.token, 'GET', '/v1/admin/identify-requests?method=direct');
   expect(mine.some((r) => r.driver_name === s.driver.name)).toBe(true);
 });
 
 test('admin sees the service without phone in its list', async () => {
   await admin.goto(`${URLS.admin}/identify-requests`);
   await admin.getByLabel('الحالة').selectOption('all');
-  await expect(admin.locator('tr', { hasText: s.driver.name }).first()).toContainText('بالرقم السري');
+  await expect(admin.locator('tr', { hasText: s.driver.name }).first()).toContainText('مباشرة من الكاشير');
 });
 
 test('admin: the arrival shows in the flow analysis for this driver (100% alone)', async () => {

@@ -116,7 +116,7 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
             </div>}
           </div>
           {worker ? <Notice kind="info">عامل في المكان: لا تُمنح له مكافآت ولا يُباع له من البوابة. يستلم حصته اليومية من الطعام والمشروبات بمسح رمزه عند كاشير الطعام أو المشروبات.</Notice> : <>
-          {card.manual && <Notice kind="info">خدمة بدون هاتف (بالرقم السري أو بموافقة الإدارة): المكافأة والإضافة فقط، بدون بيع أو سحب.</Notice>}
+          {card.manual && <Notice kind="info">خدمة بدون هاتف (بحث برقم الهاتف): المكافأة والإضافة فقط، بدون بيع أو سحب.</Notice>}
           {card.card_serial && <Notice kind="warn">كارت مطبوع رقم <b className="ltr">{String(card.card_serial).padStart(5, '0')}</b>. تأكد أن حامله هو <b>{card.name}</b>.</Notice>}
           {card.cooldown.active ? (
             <Notice kind="warn">حصل على مكافأة مؤخراً. متاح مرة أخرى الساعة <b>{fmtTime(card.cooldown.next_eligible_at!)}</b></Notice>

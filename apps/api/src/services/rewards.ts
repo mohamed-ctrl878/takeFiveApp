@@ -27,6 +27,11 @@ export interface GrantInput {
    * the rest becomes a grant request for the administration.
    */
   extra?: { points?: number; cashMinor?: number; reason?: string };
+  /**
+   * Online only: taken off this visit's reward (not off the driver's balance), without the administration.
+   * Up to the whole amount; not together with an extra.
+   */
+  reduce?: { points?: number; cashMinor?: number };
   occurredAt: Date;
   clientEventId: string;
   source: 'online' | 'offline' | 'admin';
@@ -111,6 +116,16 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     { id: vc.id, rewardPoints: vc.reward_points, rewardCashMinor: cash, active: vc.active || !!input.skipChecks },
     { override: input.override, overrideMaxPct: settings.rewardOverrideMaxPct },
   );
+  // Lowered by the cashier: this visit only.
+  const cutPoints = input.reduce?.points ?? 0, cutCash = input.reduce?.cashMinor ?? 0;
+  if (cutPoints + cutCash > 0) {
+    if (input.source !== 'online' || !vc || input.outcome === 'NONE') throw new DomainError('VALIDATION_FAILED', 'A reduction comes only with an online reward', { field: 'reduce' });
+    if ((input.extra?.points ?? 0) + (input.extra?.cashMinor ?? 0) > 0) throw new DomainError('VALIDATION_FAILED', 'Either an extra or a reduction', { field: 'reduce' });
+    if (cutPoints > amounts.points) throw new DomainError('VALIDATION_FAILED', 'More than the reward', { field: 'reduce.points', max: amounts.points });
+    if (cutCash > amounts.cashMinor) throw new DomainError('VALIDATION_FAILED', 'More than the reward', { field: 'reduce.cash_minor', max: amounts.cashMinor });
+    amounts.points -= cutPoints;
+    amounts.cashMinor -= cutCash;
+  }
   // Extra on top of the table (online, with a reason from the list).
   const askPoints = input.extra?.points ?? 0, askCash = input.extra?.cashMinor ?? 0;
   let extraReason: string | null = null;
@@ -170,11 +185,12 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
 
   const visit = await one(c,
     `INSERT INTO visits (driver_id, scanner_id, device_id, vehicle_class_id, outcome, has_passengers, points, cash_minor,
-       rules_version, source, occurred_at, client_event_id, evidence_key, nationality_id, extra_points, extra_cash_minor, extra_reason, manual_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
+       rules_version, source, occurred_at, client_event_id, evidence_key, nationality_id, extra_points, extra_cash_minor, extra_reason, manual_id,
+       reduced_points, reduced_cash_minor)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
     [input.driverId, input.scannerId, input.deviceId, vc?.id ?? null, input.outcome, withCash,
      amounts.points, amounts.cashMinor, input.rulesVersion ?? null, input.source, input.occurredAt, input.clientEventId,
-     input.evidenceKey ?? null, nationalityId, given.points, given.cashMinor, extraReason, input.actor.manualId ?? null]);
+     input.evidenceKey ?? null, nationalityId, given.points, given.cashMinor, extraReason, input.actor.manualId ?? null, cutPoints, cutCash]);
 
   let txnId: string | null = null;
   if (rewarding) {
