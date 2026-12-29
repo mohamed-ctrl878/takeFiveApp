@@ -178,7 +178,7 @@ export async function stockSummary(c: Db, f: z.infer<typeof stockFilter>) {
     const start = [...counts].reverse().find((x) => x.at <= b.from) ?? counts.find((x) => x.at > b.from);
     const end = counts.length ? counts[counts.length - 1] : undefined;
     let use: null | { from: Date; to: Date; start_qty: number; received: number; end_qty: number; used: number; served: number | null;
-      expected: number | null; variance: number | null; variance_pct: number | null } = null;
+      expected: number | null; variance: number | null; variance_pct: number | null; by_item: ItemUse[] } = null;
     if (start && end && end.at > start.at) {
       const between = ins.filter((l) => l.at > start.at && l.at <= end.at).reduce((s, l) => s + l.qty, 0);
       let served: number | null = null;
@@ -191,7 +191,8 @@ export async function stockSummary(c: Db, f: z.infer<typeof stockFilter>) {
       }
       const used = round3(start.qty + between - end.qty);
       const expected = (await expectedUse(c, [m.id], start.at, end.at, at)).get(m.id) ?? null;
-      use = { from: start.at, to: end.at, start_qty: start.qty, received: round3(between), end_qty: end.qty, used, served, ...varianceOf(used, expected) };
+      const byItem = splitUse((await usageByItem(c, [m.id], start.at, end.at, at)).get(m.id) ?? [], used, m.measure);
+      use = { from: start.at, to: end.at, start_qty: start.qty, received: round3(between), end_qty: end.qty, used, served, ...varianceOf(used, expected), by_item: byItem };
     }
     if (!m.active && !received && !use) continue;
     out.push({
@@ -223,6 +224,63 @@ export async function expectedUse(c: Db, materialIds: string[], from: Date | str
   for (const r of rows) out.set(r.id, round3(r.measure === 'weight' ? Number(r.q) / 1000 : Number(r.q)));
   return out;
 }
+/** One item's part in a material's use: units sold × its recipe, and (from the count) its share of what was really used. */
+export interface ItemUse {
+  item_id: string; name_ar: string; units: number;
+  /** The recipe for one unit: grams for a material counted by weight, pieces otherwise. */
+  recipe_per_unit: number;
+  /** units × recipe, in kilograms (weight) or pieces. */
+  expected: number;
+  /** Its share of the counted use, split by the expected; exact when it is the only item using the material. Null without a count. */
+  used: number | null;
+  /** What one unit really took (grams or pieces), from `used`. */
+  used_per_unit: number | null;
+  /** used − expected (kilograms or pieces); above the recipe = positive. */
+  diff: number | null;
+  diff_pct: number | null;
+  /** True when the material goes into this item only: the numbers are measured, not estimated. */
+  exact: boolean;
+}
+
+/** For each material: the items sold between two moments that use it, with their recipe and their expected use. */
+export async function usageByItem(c: Db, materialIds: string[], from: Date | string, to: Date | string, at: string) {
+  const out = new Map<string, Omit<ItemUse, 'used' | 'used_per_unit' | 'diff' | 'diff_pct' | 'exact'>[]>();
+  if (!materialIds.length) return out;
+  const rows = await many(c,
+    `SELECT rl.material_id, m.measure, rl.item_id, COALESCE(ci.name_ar, max(i.name_snapshot)) AS name_ar, rl.qty AS per_unit,
+       sum(i.qty)::int AS units
+     FROM recipe_lines rl JOIN stock_materials m ON m.id = rl.material_id
+     LEFT JOIN catalog_items ci ON ci.id = rl.item_id
+     JOIN order_items i ON i.item_id = rl.item_id
+     JOIN orders o ON o.id = i.order_id AND o.status = 'paid' AND o.branch_id = $4 AND o.occurred_at > $2 AND o.occurred_at <= $3
+     WHERE rl.material_id = ANY($1::uuid[])
+     GROUP BY rl.material_id, m.measure, rl.item_id, ci.name_ar, rl.qty
+     ORDER BY units DESC, name_ar`, [materialIds, from, to, at]);
+  for (const r of rows) {
+    const per = Number(r.per_unit);
+    const list = out.get(r.material_id) ?? [];
+    list.push({ item_id: r.item_id, name_ar: r.name_ar, units: r.units, recipe_per_unit: per,
+      expected: round3((r.measure === 'weight' ? per / 1000 : per) * r.units) });
+    out.set(r.material_id, list);
+  }
+  return out;
+}
+
+/** Splits the counted use of a material over its items by their expected use (weight: kilograms in, grams per unit out). */
+export function splitUse(items: Omit<ItemUse, 'used' | 'used_per_unit' | 'diff' | 'diff_pct' | 'exact'>[], used: number | null, measure: string): ItemUse[] {
+  const total = items.reduce((s, i) => s + i.expected, 0);
+  const exact = items.length === 1;
+  return items.map((i) => {
+    const share = used === null || total <= 0 ? null : round3((used * i.expected) / total);
+    const diff = share === null ? null : round3(share - i.expected);
+    return {
+      ...i, used: share, exact,
+      used_per_unit: share === null || !i.units ? null : round3(((measure === 'weight' ? share * 1000 : share) / i.units)),
+      diff, diff_pct: diff === null || !i.expected ? null : Math.round((diff / i.expected) * 100),
+    };
+  });
+}
+
 /** Use above the expected (positive) or below it; the percent is of the expected, null when nothing was expected. */
 function varianceOf(used: number, expected: number | null) {
   if (expected === null) return { expected: null, variance: null, variance_pct: null };

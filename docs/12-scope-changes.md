@@ -556,3 +556,18 @@ Every test ends with a ledger reconcile.
 - visits, flow, ranking, the dashboard and gate cash for one branch and for all;
 - the driver's ranking per branch;
 - a branch manager kept to their own branch on every report.
+
+## Each item against its recipe
+
+**Request:** see what each product really took against its recipe, not only per material.
+
+**How it works:**
+
+| Item | How it works |
+|---|---|
+| Where | «تحليل الورديات» (food or drinks) and «تقارير الكاشيرات» → «خامات الطعام والمشروبات»: a new table «كل صنف مقابل وصفته», and under each material's expected use the items it comes from («من: شاي × 40، قهوة × 10»). |
+| Per item | For every material in its recipe: the recipe for one unit, what one unit really took, the expected and real totals, and the difference (red above the variance percent in «الحدود»). |
+| Exact or estimate | A count is for the whole material. A material used by one item only gives that item's exact use («دقيق»). A material used by several items has its real use split over them by what each should have taken («تقديري»): it shows how big the gap is per item, not which item caused it. |
+| Needs | Recipes on the items and two approved counts (shift handover and receipt count as counts). |
+
+**Tests:** `apps/api/test/recipes.test.ts`: tea and coffee sharing sugar (split), tea alone using tea bags (exact), the same in the stock summary and the shift analysis.

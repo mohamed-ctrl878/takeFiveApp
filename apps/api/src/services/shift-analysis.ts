@@ -3,7 +3,7 @@ import { DomainError } from '@tf/domain';
 import { many, one, type Db } from '../db.js';
 import { period } from './reports.js';
 import { getRest } from './settings.js';
-import { bounds, CASH_EVENTS, expectedUse } from './staff-reports.js';
+import { bounds, CASH_EVENTS, expectedUse, splitUse, usageByItem } from './staff-reports.js';
 
 /**
  * Shift analysis: for a counter and a stretch of time, what came in and what should be left.
@@ -143,6 +143,7 @@ async function stockPart(c: Db, station: Exclude<Station, 'gate'>, mode: 'shift'
      GROUP BY l.material_id, r.status`, [station, mFrom, mTo, win.branch_id]);
   const insOf = (id: string, status: string) => Number(ins.find((x) => x.material_id === id && x.status === status)?.q ?? 0);
   const expected = await expectedUse(c, mats.map((m) => m.id), mFrom, mTo, win.branch_id);
+  const byItem = await usageByItem(c, mats.map((m) => m.id), mFrom, mTo, win.branch_id);
   const pct = (await getRest(c)).settings.recipeVariancePct;
 
   const materials = mats.flatMap((m) => {
@@ -161,6 +162,8 @@ async function stockPart(c: Db, station: Exclude<Station, 'gate'>, mode: 'shift'
       // Below what should be left = missing (negative); above = more than expected.
       diff, diff_pct: diff !== null && exp ? Math.round((diff / exp) * 100) : null,
       over_limit: diff !== null && diff < 0 && (exp ? -diff * 100 > exp * pct : true) && pct > 0,
+      // Which items the expected use comes from, and each one's share of what was really used.
+      by_item: splitUse(byItem.get(m.id) ?? [], used, m.measure),
     }];
   });
 
