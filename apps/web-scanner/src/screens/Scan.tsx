@@ -10,6 +10,7 @@ import { NoPhone } from './NoPhone';
 import { ManualDeduct, ManualGrant } from './ManualGrant';
 import { Sell } from './Sell';
 import { TripReward } from './TripReward';
+import { ManualReward } from './ManualReward';
 
 type Result = { kind: 'ok' | 'queued'; text: string } | null;
 
@@ -122,7 +123,13 @@ export function ScanScreen({ locked, cashOut }: { locked: boolean; cashOut?: boo
             <Notice kind="warn">حصل على مكافأة مؤخراً. متاح مرة أخرى الساعة <b>{fmtTime(card.cooldown.next_eligible_at!)}</b></Notice>
           ) : (
             <>
-              {card.options ? (
+              {card.options && card.gate?.mode === 'manual' ? (
+                <ManualReward options={card.options} max={card.gate.manual_max} busy={busy} onGive={doReward} offline={card.offline}
+                  cashOut={!card.offline && !card.manual && (!card.withdrawal_methods || card.withdrawal_methods.includes('cash')) ? { name: card.name, balance_minor: card.balance.cash_minor } : undefined} photo={needPhoto && (
+                  <label className="field"><span className="field-label">صورة لوحة المركبة (مطلوبة للنقدي)</span>
+                    <input type="file" accept="image/*" capture="environment" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} /></label>
+                )} />
+              ) : card.options ? (
                 <TripReward options={card.options} busy={busy} onGive={doReward} extraLeft={card.offline ? undefined : card.extra_left}
                   cashOut={!card.offline && !card.manual && (!card.withdrawal_methods || card.withdrawal_methods.includes('cash')) ? { name: card.name, balance_minor: card.balance.cash_minor } : undefined} photo={needPhoto && (
                   <label className="field"><span className="field-label">صورة لوحة المركبة (مطلوبة للنقدي)</span>

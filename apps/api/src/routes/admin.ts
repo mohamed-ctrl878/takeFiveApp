@@ -1044,6 +1044,8 @@ const settingsSchema = z.object({
   recipeVariancePct: z.number().int().min(0).max(1000),
   workerDayStartHour: z.number().int().min(0).max(23),
   driverView: z.object({ points: z.boolean(), cash: z.boolean(), food: z.boolean(), rank: z.boolean(), rankList: z.boolean() }).partial(),
+  gateMode: z.enum(['tables', 'manual']),
+  manualRewardMax: z.object({ points: z.number().int().min(0).max(10_000_000), cashMinor: z.number().int().min(0).max(100_000_000) }).partial(),
   offline: z.object({
     maxOfflineHours: z.number().int().min(1).max(168),
     maxGrantsPerDevice: z.number().int().min(0),
@@ -1069,6 +1071,7 @@ adminRouter.patch('/settings', allBranches, ownerOnly, h(async (req, res) => {
       gateDeductNoApproval: { ...before.settings.gateDeductNoApproval, ...(b.settings?.gateDeductNoApproval ?? {}) },
       manualIdentify: { ...before.settings.manualIdentify, ...(b.settings?.manualIdentify ?? {}) },
       driverView: { ...before.settings.driverView, ...(b.settings?.driverView ?? {}) },
+      manualRewardMax: { ...before.settings.manualRewardMax, ...(b.settings?.manualRewardMax ?? {}) },
     });
     await c.query(`UPDATE rest_settings SET settings = $1, name = COALESCE($2, name), updated_at = now() WHERE id = 1`,
       [JSON.stringify(merged), b.name ?? null]);

@@ -53,7 +53,19 @@ export interface RestSettings {
   workerDayStartHour: number;
   /** What the driver app shows. Seeing only: rewards, food and the ranking go on as before when a part is hidden. */
   driverView: DriverView;
+  /**
+   * How the gate rewards drivers (companions keep their fixed points either way):
+   * - 'tables': the administration's tables (vehicle → nationality → points and cash);
+   * - 'manual': alone = the vehicle's meal only; with passengers = points and cash the cashier types, up to `manualRewardMax`,
+   *   without approval (online only).
+   */
+  gateMode: GateMode;
+  /** 'manual' gate mode: the most a cashier may type for one visit. */
+  manualRewardMax: { points: number; cashMinor: number };
 }
+
+export const GATE_MODES = ['tables', 'manual'] as const;
+export type GateMode = (typeof GATE_MODES)[number];
 
 /** The parts of the driver app the administration can hide. */
 export const DRIVER_VIEW_PARTS = ['points', 'cash', 'food', 'rank', 'rankList'] as const;
@@ -106,6 +118,8 @@ export const DEFAULT_SETTINGS: RestSettings = {
   recipeVariancePct: 10,
   workerDayStartHour: 6,
   driverView: { points: true, cash: true, food: true, rank: true, rankList: true },
+  gateMode: 'tables',
+  manualRewardMax: { points: 100, cashMinor: 500_00 },
 };
 
 export function mergeSettings(partial: unknown): RestSettings {
@@ -121,6 +135,7 @@ export function mergeSettings(partial: unknown): RestSettings {
     gateDeductNoApproval: { ...DEFAULT_SETTINGS.gateDeductNoApproval, ...(p.gateDeductNoApproval ?? {}) },
     manualIdentify: { ...DEFAULT_SETTINGS.manualIdentify, ...(p.manualIdentify ?? {}) },
     driverView: { ...DEFAULT_SETTINGS.driverView, ...(p.driverView ?? {}) },
+    manualRewardMax: { ...DEFAULT_SETTINGS.manualRewardMax, ...(p.manualRewardMax ?? {}) },
   };
 }
 
@@ -131,7 +146,7 @@ export function mergeSettings(partial: unknown): RestSettings {
 export const BRANCH_SETTING_KEYS = [
   'cooldownMinutes', 'rewardOverrideMaxPct', 'scannerDailyGrantCap', 'scannerDailyCashCapMinor', 'requirePlatePhotoForCash',
   'foodValidHours', 'kitchenDailyExtraCap', 'gateDailyExtraCap', 'grantNoApproval', 'gateDeductNoApproval', 'manualIdentify',
-  'offline',
+  'offline', 'gateMode', 'manualRewardMax',
 ] as const satisfies readonly (keyof RestSettings)[];
 export type BranchSettingKey = (typeof BRANCH_SETTING_KEYS)[number];
 export type BranchSettings = Partial<Pick<RestSettings, BranchSettingKey>>;

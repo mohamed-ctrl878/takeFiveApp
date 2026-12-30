@@ -17,6 +17,8 @@ export interface Trip {
   extra?: { points: number; cash_minor: number; reason: string };
   /** Online only: taken off this visit's reward by the cashier (not off the driver's balance). */
   reduce?: { points: number; cash_minor: number };
+  /** The branch's «يدوي» gate mode, online only: with passengers, what the cashier typed. */
+  manual?: { points: number; cash_minor: number };
   /** Online only: «إضافة رصيد وسحبه» — the cash of this reward is handed to the driver at once, in the same operation. */
   cashOut?: boolean;
 }
@@ -31,6 +33,8 @@ export interface DriverCard {
   withdrawal_methods?: string[];
   /** Drivers: what the cashier picks from on this visit. */
   options: RewardOptions | null;
+  /** How this branch rewards drivers: the tables, or typed by the cashier («يدوي»). */
+  gate?: { mode: 'tables' | 'manual'; manual_max: { points: number; cash_minor: number } };
   cooldown: { active: boolean; next_eligible_at: string | null };
   balance: { points: number; cash_minor: number };
   /** true when built from the local cache (balances are "last known") */
@@ -118,6 +122,7 @@ async function cardFromCache(qr: string, d: CachedDriver): Promise<DriverCard> {
       vehicles: (await db.vehicleClasses.filter((v) => v.active && v.member_type === 'driver').toArray()).sort(byName),
       nationalities: (await db.nationalities.toArray()).sort(byName), rates: await db.rates.toArray(),
     },
+    gate: { mode: s.settings.gateMode ?? 'tables', manual_max: { points: s.settings.manualRewardMax?.points ?? 0, cash_minor: s.settings.manualRewardMax?.cashMinor ?? 0 } },
     cooldown: { active: next !== null && next > now(), next_eligible_at: next && next > now() ? new Date(next).toISOString() : null },
     balance: await localBalance(d.driver_id), offline: true, qr,
   };
@@ -171,14 +176,17 @@ export async function reward(card: DriverCard, outcome: RewardOutcome, trip: Tri
   // Money handed over must be on the server first: never queued offline.
   const reduce = trip.reduce && (trip.reduce.points > 0 || trip.reduce.cash_minor > 0) ? trip.reduce : undefined;
   if (reduce && (!navigator.onLine || card.offline)) throw new ApiError('NETWORK', 0, { detail: 'تخفيض المكافأة يحتاج اتصالاً بالإنترنت' });
+  // The «يدوي» gate mode is decided by the server only.
+  const manualMode = card.gate?.mode === 'manual' && !!card.options;
+  if (manualMode && (!navigator.onLine || card.offline)) throw new ApiError('NETWORK', 0, { detail: 'المكافأة اليدوية تحتاج اتصالاً بالإنترنت' });
   if (trip.cashOut && (!navigator.onLine || card.offline)) throw new ApiError('NETWORK', 0, { detail: 'إضافة الرصيد وسحبه تحتاج اتصالاً بالإنترنت' });
   if (navigator.onLine && !card.offline) {
     try {
       const r = await api.post('/v1/scanner/rewards', {
-        client_event_id: clientEventId, qr: card.qr, outcome, ...picked, ...(evidenceKey ? { evidence_key: evidenceKey } : {}), ...(extra ? { extra } : {}), ...(reduce ? { reduce } : {}), ...(trip.cashOut ? { cash_out: true } : {}),
+        client_event_id: clientEventId, qr: card.qr, outcome, ...picked, ...(evidenceKey ? { evidence_key: evidenceKey } : {}), ...(extra ? { extra } : {}), ...(reduce ? { reduce } : {}), ...(trip.manual ? { manual: trip.manual } : {}), ...(trip.cashOut ? { cash_out: true } : {}),
       });
       return { granted: r.granted, queued: false, food: r.food, extra: r.extra, driver_balance: r.driver_balance, cash_out: r.cash_out };
-    } catch (e) { if (!isNetwork(e) || extra || reduce || trip.cashOut || card.manual) throw e; }
+    } catch (e) { if (!isNetwork(e) || extra || reduce || trip.cashOut || card.manual || manualMode) throw e; }
   }
   if (card.manual) throw new ApiError('NETWORK', 0, { detail: 'الخدمة بدون هاتف تحتاج اتصالاً بالإنترنت' });
   const { payload, snapshot: s } = await verifyLocal(card.qr, 'REWARD');

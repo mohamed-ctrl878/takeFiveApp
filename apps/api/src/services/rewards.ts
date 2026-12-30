@@ -32,6 +32,11 @@ export interface GrantInput {
    * Up to the whole amount; not together with an extra.
    */
   reduce?: { points?: number; cashMinor?: number };
+  /**
+   * The branch's «يدوي» gate mode, online only: with passengers, the points and cash the cashier typed (up to the branch's
+   * manualRewardMax), without approval. Alone (outcome POINTS) gives the vehicle's meal only.
+   */
+  manual?: { points?: number; cashMinor?: number };
   occurredAt: Date;
   clientEventId: string;
   source: 'online' | 'offline' | 'admin';
@@ -89,6 +94,23 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     throw new DomainError('VALIDATION_FAILED', 'Companions earn points only', { field: 'outcome' });
   }
   const withCash = input.outcome === 'POINTS_AND_CASH';
+  // «يدوي» gate mode (per branch): drivers only; companions keep their fixed points.
+  const manualMode = settings.gateMode === 'manual' && !companion;
+  const typed = { points: input.manual?.points ?? 0, cashMinor: input.manual?.cashMinor ?? 0 };
+  if (input.manual && !manualMode) throw new DomainError('VALIDATION_FAILED', 'Typed amounts are for the manual gate mode only', { field: 'manual' });
+  if (manualMode) {
+    if ((input.extra?.points ?? 0) + (input.extra?.cashMinor ?? 0) + (input.reduce?.points ?? 0) + (input.reduce?.cashMinor ?? 0) > 0 || input.override) {
+      throw new DomainError('VALIDATION_FAILED', 'In the manual gate mode the cashier types the amount', { field: 'manual' });
+    }
+    if (withCash) {
+      if (input.source !== 'online' && !input.skipChecks) throw new DomainError('VALIDATION_FAILED', 'Typed amounts need a connection', { field: 'manual' });
+      if (typed.points + typed.cashMinor <= 0) throw new DomainError('VALIDATION_FAILED', 'Type the points or the cash', { field: 'manual' });
+      if (typed.points > settings.manualRewardMax.points) throw new DomainError('VALIDATION_FAILED', 'Above the most for one visit', { field: 'manual.points', max: settings.manualRewardMax.points });
+      if (typed.cashMinor > settings.manualRewardMax.cashMinor) throw new DomainError('VALIDATION_FAILED', 'Above the most for one visit', { field: 'manual.cash_minor', max: settings.manualRewardMax.cashMinor });
+    } else if (input.manual && typed.points + typed.cashMinor > 0) {
+      throw new DomainError('VALIDATION_FAILED', 'Alone: the meal only', { field: 'manual' });
+    }
+  }
   const classId: string | null = companion ? prof.vehicle_class_id : input.vehicleClassId ?? null;
   if (!classId && input.outcome !== 'NONE') throw new DomainError('VALIDATION_FAILED', 'Choose the vehicle', { field: 'vehicle_class_id' });
   // What this visit gives belongs to the cashier's branch: its own amounts and meal, and its wait between visits.
@@ -98,7 +120,7 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
 
   let cash = 0;
   let extraCashMax = 0;
-  if (withCash) {
+  if (withCash && !manualMode) {
     const rate = input.nationalityId ? await tripRate(c, vc.id, input.nationalityId, branchId) : undefined;
     if (rate && (rate.active || input.skipChecks)) { cash = rate.cash_minor; extraCashMax = Number(rate.extra_cash_max_minor); }
     // Recorded offline before nationalities existed: only an admin can approve it, at the vehicle's old amount.
@@ -106,12 +128,13 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     else throw new DomainError('RATE_NOT_SET', 'No cash amount is set for this vehicle and nationality', { field: 'nationality_id' });
   }
   const nationalityId = withCash ? input.nationalityId ?? null : null;
+  if (manualMode && vc && !vc.active && !input.skipChecks) throw new DomainError('VALIDATION_FAILED', 'Vehicle class is inactive');
 
   await lockDriverWallets(c, [input.driverId]);
   const again = await existingVisit(c, input.clientEventId); // a concurrent retry may have won the lock
   if (again) return again;
 
-  const amounts = !vc ? { points: 0, cashMinor: 0 } : computeReward(
+  const amounts = !vc ? { points: 0, cashMinor: 0 } : manualMode ? (withCash ? { ...typed } : { points: 0, cashMinor: 0 }) : computeReward(
     input.outcome,
     { id: vc.id, rewardPoints: vc.reward_points, rewardCashMinor: cash, active: vc.active || !!input.skipChecks },
     { override: input.override, overrideMaxPct: settings.rewardOverrideMaxPct },
@@ -227,7 +250,7 @@ export async function grantReward(c: Db, input: GrantInput): Promise<GrantResult
     await notifyUser(c, input.driverId, 'reward', 'تمت إضافة مكافأة', parts.join(' + '), { visit_id: visit.id, ...amounts });
   }
   await audit(c, input.actor, 'visit.record', 'visit', visit.id, {
-    driver_id: input.driverId, outcome: input.outcome, points: amounts.points, cash_minor: amounts.cashMinor, source: input.source,
+    driver_id: input.driverId, outcome: input.outcome, ...(manualMode ? { gate_mode: 'manual' } : {}), points: amounts.points, cash_minor: amounts.cashMinor, source: input.source,
     ...(extraReason ? { extra: { asked: { points: askPoints, cash_minor: askCash }, given: { points: given.points, cash_minor: given.cashMinor }, reason: extraReason } } : {}),
     ...(food.length ? { food: food.map((f) => ({ kind: f.name_ar, qty: f.qty })) } : {}),
     skip_checks: input.skipChecks ?? false,

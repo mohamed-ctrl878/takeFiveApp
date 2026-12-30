@@ -620,3 +620,18 @@ Every test ends with a ledger reconcile.
 | جداول المكافآت | Driver vehicles, nationalities, trip prices, branch amounts (with the drivers) |
 
 Always kept: the owner, the branches, the settings, the audit log (the wipe itself is recorded there), the companion types and the system wallets. Report numbers start again from 1.
+
+## Gate modes per branch («طريقة الإكرامية»)
+
+**Request:** branches work differently at the gate. Keep the current way, add a new one, and choose per branch.
+
+| Mode | Alone | With passengers |
+|---|---|---|
+| الجداول (default, as before) | The vehicle's points + meal | Points + cash from the tables (vehicle → nationality) + meal |
+| يدوي | The vehicle's meal only | The points and cash the cashier types, up to the branch's most for one visit, **without approval**, + meal |
+
+- Set in «الفروع» → the branch's settings → «طريقة الإكرامية في البوابة», with «الإكرامية اليدوية: أقصى نقاط / أقصى مبلغ للزيارة» (default 100 points, 500 EGP). Empty = the shared setting.
+- The cashier's daily limits still apply. No table extras or reductions in the manual mode; the vehicle is still chosen (for the meal and reports). Companions keep their fixed points.
+- Manual mode needs a connection (the server decides it). «إضافة رصيد وسحبه» works with a typed cash amount.
+
+**Tests:** `apps/api/test/gate-modes.test.ts` (9 cases).
