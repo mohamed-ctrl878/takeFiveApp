@@ -1,10 +1,24 @@
 import { defineConfig } from 'vitest/config';
+
+const workers = Math.max(1, Number(process.env.TF_TEST_WORKERS ?? 1) || 1);
 export default defineConfig({
   test: {
     include: ['test/**/*.test.ts'],
     globalSetup: ['test/global-setup.ts'],
-    fileParallelism: false,
+    setupFiles: ['test/worker-db.ts'],
+    // TF_TEST_WORKERS=N: N files at a time, each worker on its own database copy (see test/global-setup.ts).
+    fileParallelism: workers > 1,
+    maxWorkers: workers,
+    minWorkers: 1,
     testTimeout: 30000,
+    // `pnpm test:coverage`: which server code the tests run (T0-01). Off in the normal run.
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.ts'],
+      exclude: ['src/cli/**', 'src/**/*.d.ts'],
+      reporter: ['text-summary', 'json-summary', 'html'],
+      reportsDirectory: './coverage',
+    },
     hookTimeout: 60000,
     env: {
       NODE_ENV: 'test',
