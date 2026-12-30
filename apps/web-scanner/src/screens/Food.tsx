@@ -88,6 +88,8 @@ export function FoodCounter() {
   const lines = Object.entries(cart).filter(([, q]) => q > 0).map(([item_id, qty]) => ({ item_id, qty }));
   const extra = plan.reduce((s, p) => s + p.extra, 0);
   const visitValid = !!scan.wallet.valid_until;
+  // Food from a bonus has no end date: it is given as usual even without a current visit.
+  const kept = !visitValid && scan.wallet.kinds.some((k) => k.available > 0);
   const overKind = plan.filter((p) => p.extra > p.extraLeft);
   const overCashier = extra > scan.cashier_extra_left;
   // A place worker gets the day's allowance; anything above it goes to the administration.
@@ -104,10 +106,12 @@ export function FoodCounter() {
         </div>
         {visitValid
           ? <span className="badge s-active">{worker ? 'حصة اليوم حتى' : 'صالحة حتى'} {fmtTime(scan.wallet.valid_until!)}</span>
+          : kept ? <span className="badge s-active">رصيد بدون تاريخ انتهاء</span>
           : <span className="badge s-suspended">{worker ? 'لا توجد حصة اليوم' : 'لا توجد وجبة سارية'}</span>}
       </div>
       {scan.manual && <Notice kind="info">خدمة بدون هاتف: بحث برقم الهاتف.</Notice>}
-      {!visitValid && <Notice kind="warn">{worker
+      {!visitValid && kept && <Notice kind="info">رصيده يُصرف عادي. أي زيادة فوقه تحتاج موافقة الإدارة.</Notice>}
+      {!visitValid && !kept && <Notice kind="warn">{worker
         ? 'لم تحدد الإدارة حصة يومية للعامل في المكان بعد. أي صرف له يحتاج موافقة الإدارة.'
         : 'لم يُسجَّل له وصول تُصرف به وجبة الآن (أو انتهى وقتها). أي صرف له يحتاج موافقة الإدارة.'}</Notice>}
       <ErrorBox error={error} />

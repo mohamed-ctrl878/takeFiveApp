@@ -14,10 +14,12 @@ type Unit = 'day' | 'week' | 'month';
 const TYPES = ['driver', 'security', 'photographer', 'trip_leader', 'worker'] as const;
 /** Money and points as usual; food as «<kind> × n». */
 const amountOf = (n: number, asset: Asset, kind?: string | null) => (asset === 'FOOD' ? `${kind ?? 'طعام'} × ${fmtNum(n)}` : fmtAsset(n, asset));
-const validText = (h: number) => (h % 24 === 0 ? `${fmtNum(h / 24)} ${h / 24 === 1 ? 'يوم' : h / 24 <= 10 ? 'أيام' : 'يوماً'}` : `${fmtNum(h)} ساعة`);
 const UNIT_ONE: Record<Unit, string> = { day: 'يوم', week: 'أسبوع', month: 'شهر' };
 const UNIT_MANY: Record<Unit, string> = { day: 'أيام', week: 'أسابيع', month: 'شهور' };
 const STATE: Record<string, [string, string]> = { active: ['فعّالة', 's-active'], paused: ['متوقفة مؤقتاً', 's-pending'], ended: ['انتهت', ''] };
+/** A one-time bonus ends as soon as it is given: that is «sent», not «expired». What was given stays with each person. */
+const stateOf = (b: { status: string; every_n: number | null; runs: number }): [string, string] =>
+  b.status === 'ended' && !b.every_n && b.runs > 0 ? ['تم الصرف', 's-active'] : STATE[b.status] ?? [b.status, ''];
 
 const typeName = (t: string) => (MEMBER_TYPE_AR as Record<string, string>)[t] ?? t;
 export const everyText = (n: number | null, u: Unit | null) =>
@@ -45,7 +47,7 @@ export function Bonuses() {
       <div className="card">
         <div className="card-head"><h2><Gift {...ic} />المكافآت</h2>
           <select aria-label="الحالة" value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: 'auto' }}>
-            <option value="">الكل</option><option value="active">فعّالة</option><option value="paused">متوقفة مؤقتاً</option><option value="ended">انتهت</option>
+            <option value="">الكل</option><option value="active">فعّالة</option><option value="paused">متوقفة مؤقتاً</option><option value="ended">تم الصرف أو انتهت</option>
           </select>
         </div>
         <ErrorBox error={list.error} />
@@ -56,11 +58,11 @@ export function Bonuses() {
               <tr>
                 <td><b>{b.title}</b><div className="muted small">{b.created_by_name} · {fmtDateTime(b.created_at)}</div></td>
                 <td>{targetText(b)}{b.branch_names?.length > 0 && <div className="muted small">تُصرف في: {whereText(b.branch_names)}</div>}</td>
-                <td className="num"><b>{amountOf(Number(b.amount), b.asset, b.food_kind_name)}</b>{b.asset === 'FOOD' && <div className="muted small">صالحة {validText(b.food_valid_hours)}</div>}</td>
+                <td className="num"><b>{amountOf(Number(b.amount), b.asset, b.food_kind_name)}</b>{b.asset === 'FOOD' && <div className="muted small">بدون تاريخ انتهاء</div>}</td>
                 <td>{everyText(b.every_n, b.every_unit)}{b.only_visited && <div className="muted small">لمن وصل في الفترة فقط</div>}{b.ends_at && <div className="muted small">حتى {fmtDateTime(b.ends_at)}</div>}</td>
                 <td>{b.next_run_at ? fmtDateTime(b.next_run_at) : '—'}</td>
                 <td className="num">{amountOf(Number(b.paid_total), b.asset, b.food_kind_name)}<div className="muted small">{fmtNum(b.runs)} مرة{b.last_run ? ` · آخرها لـ ${fmtNum(b.last_run.recipients)} شخص` : ''}</div></td>
-                <td><span className={`badge ${STATE[b.status]?.[1] ?? ''}`}>{STATE[b.status]?.[0] ?? b.status}</span></td>
+                <td><span className={`badge ${stateOf(b)[1]}`}>{stateOf(b)[0]}</span></td>
                 <td><div className="row" style={{ flexWrap: 'nowrap' }}>
                   <button className="btn small ghost" onClick={() => setOpen(open === b.id ? null : b.id)}><History {...ic} />السجل</button>
                   {owner && b.status === 'active' && b.every_n && <ActionButton className="btn small" onClick={async () => { await api.post(`/v1/admin/bonuses/${b.id}/pause`); toast('تم الإيقاف المؤقت'); await list.reload(); }}>إيقاف مؤقت</ActionButton>}
@@ -94,14 +96,13 @@ function Runs({ id, asset, kind }: { id: string; asset: Asset; kind?: string | n
 
 function BonusForm({ onSaved }: { onSaved: () => unknown }) {
   const blank = { title: '', asset: 'EGP' as Asset, amount: '', target: 'drivers' as Target, types: ['driver'] as string[], people: [] as { id: string; name: string }[],
-    top: '3', foodKind: '', valid: '7', validUnit: 'day' as 'hour' | 'day', repeat: false, every: '1', unit: 'month' as Unit, starts: '', ends: '', onlyVisited: false, where: [] as string[] };
+    top: '3', foodKind: '', repeat: false, every: '1', unit: 'month' as Unit, starts: '', ends: '', onlyVisited: false, where: [] as string[] };
   const [f, setF] = useState(blank);
   const branches = useBranches();
   const whereNames = whereText(branches.filter((b) => f.where.includes(b.id)).map((b) => b.name_ar));
   const kinds = useLoad(() => api.get<{ kinds: { id: string; name_ar: string; active: boolean }[] }>('/v1/admin/food'));
   const foodKinds = (kinds.data?.kinds ?? []).filter((k) => k.active);
   const kindName = foodKinds.find((k) => k.id === f.foodKind)?.name_ar;
-  const validHours = (Number(latinNumber(f.valid)) || 0) * (f.validUnit === 'day' ? 24 : 1);
   const [q, setQ] = useState('');
   const [found, setFound] = useState<any[] | null>(null);
   const [preview, setPreview] = useState<{ recipients: number; total: number; names: string[] } | null>(null);
@@ -114,7 +115,7 @@ function BonusForm({ onSaved }: { onSaved: () => unknown }) {
   const amount = !/^\d+(\.\d{1,2})?$/.test(n) ? 0 : f.asset === 'EGP' ? toMinor(n) : n.includes('.') ? 0 : Number(n);
   const body = () => ({
     title: f.title.trim(), asset: f.asset, amount, target: f.target,
-    ...(f.asset === 'FOOD' ? { food_kind_id: f.foodKind, food_valid_hours: validHours } : {}),
+    ...(f.asset === 'FOOD' ? { food_kind_id: f.foodKind } : {}),
     ...(f.target === 'types' ? { member_types: f.types.filter((t) => typeOn(t)) } : {}),
     ...(f.target === 'list' ? { driver_ids: f.people.map((p) => p.id) } : {}),
     ...(f.target === 'top' ? { top_n: Number(latinNumber(f.top)) || 0 } : {}),
@@ -122,7 +123,7 @@ function BonusForm({ onSaved }: { onSaved: () => unknown }) {
     starts_at: toIso(f.starts),
     branch_ids: f.where,
   });
-  const ready = f.title.trim().length >= 2 && amount > 0 && (f.asset !== 'FOOD' || (!!f.foodKind && validHours > 0)) && (f.target !== 'list' || f.people.length > 0) && (f.target !== 'types' || body().member_types!.length > 0);
+  const ready = f.title.trim().length >= 2 && amount > 0 && (f.asset !== 'FOOD' || !!f.foodKind) && (f.target !== 'list' || f.people.length > 0) && (f.target !== 'types' || body().member_types!.length > 0);
 
   const search = async () => {
     if (!q.trim()) return;
@@ -135,7 +136,7 @@ function BonusForm({ onSaved }: { onSaved: () => unknown }) {
       const now = !f.starts || new Date(f.starts) <= new Date();
       const ok = await askConfirm(`حفظ مكافأة «${f.title.trim()}»؟`, {
         confirmText: now ? 'حفظ وصرف الآن' : 'حفظ',
-        body: <div data-testid="bonus-confirm">{amountOf(amount, f.asset, kindName)} لكل شخص{f.asset === 'FOOD' ? ` (صالحة ${validText(validHours)})` : ''} · {everyText(f.repeat ? Number(latinNumber(f.every)) : null, f.repeat ? f.unit : null)}{branches.length > 1 ? ` · تُصرف في: ${whereNames}` : ''}<br />
+        body: <div data-testid="bonus-confirm">{amountOf(amount, f.asset, kindName)} لكل شخص{f.asset === 'FOOD' ? ' (بدون تاريخ انتهاء: يستلمها في أي وقت)' : ''} · {everyText(f.repeat ? Number(latinNumber(f.every)) : null, f.repeat ? f.unit : null)}{branches.length > 1 ? ` · تُصرف في: ${whereNames}` : ''}<br />
           {now ? `تُصرف الآن لـ ${fmtNum(p.recipients)} شخص بإجمالي ${amountOf(p.total, f.asset, kindName)}.` : `أول صرف: ${fmtDateTime(toIso(f.starts)!)}. لو صُرفت الآن لاستحقها ${fmtNum(p.recipients)} شخص.`}</div>,
       });
       if (!ok) return;
@@ -160,11 +161,7 @@ function BonusForm({ onSaved }: { onSaved: () => unknown }) {
         {f.asset === 'FOOD' && <Field label="الصنف"><select value={f.foodKind} onChange={(e) => set({ foodKind: e.target.value })}>
           <option value="">اختر…</option>{foodKinds.map((k) => <option key={k.id} value={k.id}>{k.name_ar}</option>)}
         </select></Field>}
-        {f.asset === 'FOOD' && <div className="field"><span className="field-label">صالحة لمدة</span>
-          <div className="row" style={{ flexWrap: 'nowrap' }}>
-            <input aria-label="مدة الصلاحية" inputMode="numeric" value={f.valid} onChange={(e) => set({ valid: e.target.value })} style={{ width: 90 }} />
-            <select aria-label="وحدة الصلاحية" value={f.validUnit} onChange={(e) => set({ validUnit: e.target.value as 'hour' | 'day' })}><option value="hour">ساعة</option><option value="day">يوم</option></select>
-          </div></div>}
+        {f.asset === 'FOOD' && <Notice kind="info">الطعام والمشروبات من المكافأة بدون تاريخ انتهاء: يستلمها صاحبها في أي وقت.</Notice>}
         <Field label={f.asset === 'EGP' ? 'المبلغ لكل شخص (ج.م)' : f.asset === 'FOOD' ? 'العدد لكل شخص' : 'النقاط لكل شخص'}><input inputMode={f.asset === 'EGP' ? 'decimal' : 'numeric'} value={f.amount} onChange={(e) => set({ amount: e.target.value })} /></Field>
         <Field label="لمن"><select value={f.target} onChange={(e) => set({ target: e.target.value as Target })}>
           <option value="drivers">كل السائقين</option><option value="types">حسب نوع الحساب</option><option value="list">أشخاص بأسمائهم</option><option value="top">أوائل ترتيب الوصول مع وفد</option>

@@ -150,6 +150,7 @@ function FoodCard({ food, worker }: { food: Food; worker: boolean }) {
       <div className="row between">
         <b className="row" style={{ gap: 6 }}><UtensilsCrossed {...ic} color="var(--red)" />{worker ? 'حصتك اليوم' : 'وجبتك'}</b>
         {food.wallet.valid_until && kinds.length > 0 && <span className="muted small">صالحة حتى {fmtTime(food.wallet.valid_until)}</span>}
+        {!food.wallet.valid_until && kinds.length > 0 && <span className="muted small">بدون تاريخ انتهاء</span>}
       </div>
       {food.by_branch?.length ? food.by_branch.map((b) => (
         <div key={b.id} className="stack" style={{ gap: 4 }}>

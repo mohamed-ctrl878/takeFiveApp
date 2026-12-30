@@ -8,7 +8,7 @@ import { getRest } from './settings.js';
 import { assertBranches } from './branches.js';
 
 /**
- * Bonuses from the administration: points, cash or food (N of a food kind, valid for a set time) to one person or a group, once or every N days / weeks / months.
+ * Bonuses from the administration: points, cash or food (N of a food kind, never ending) to one person or a group, once or every N days / weeks / months.
  * The worker pays what is due (runDueBonuses); a bonus that starts now is paid at once when it is created.
  * Each run pays each person once (ledger key per run and person), so a retried run never pays twice.
  * When the worker was down over several due times, it pays once and moves on to the next future time.
@@ -24,7 +24,7 @@ export interface BonusInput {
   member_types?: string[]; driver_ids?: string[]; top_n?: number | null;
   only_visited?: boolean; every_n?: number | null; every_unit?: BonusUnit | null;
   starts_at?: Date | null; ends_at?: Date | null;
-  /** FOOD only: which kind, and how long it stays valid after it is given. */
+  /** FOOD only: which kind. Food from a bonus never ends (`food_valid_hours` is accepted from older screens and ignored). */
   food_kind_id?: string | null; food_valid_hours?: number | null;
   /** Where it can be used (none = every branch). */
   branch_ids?: string[];
@@ -82,9 +82,8 @@ function check(input: BonusInput): void {
   }
   if (input.asset === 'FOOD') {
     if (!input.food_kind_id) bad('food_kind_id', 'Pick the food or drink');
-    if (!input.food_valid_hours) bad('food_valid_hours', 'How long it stays valid');
     if (input.amount > 100) bad('amount', 'At most 100 per person');
-  } else if (input.food_kind_id || input.food_valid_hours) bad('food_kind_id', 'Only a food bonus has a food kind');
+  } else if (input.food_kind_id) bad('food_kind_id', 'Only a food bonus has a food kind');
   if (input.target === 'list' && !input.driver_ids?.length) bad('driver_ids', 'Pick at least one person');
   if (input.target === 'top' && !input.top_n) bad('top_n', 'How many from the top');
   if (input.starts_at && input.ends_at && input.ends_at <= input.starts_at) bad('ends_at', 'The end is before the start');
@@ -139,11 +138,11 @@ export async function createBonus(c: Db, input: BonusInput, actor: AuditActor): 
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$11,$13,$14,$15,$16::uuid[]) RETURNING *, branch_ids::text[] AS branch_ids`,
     [input.title.trim(), input.asset, input.amount, input.target, input.target === 'types' ? input.member_types : [], input.target === 'list' ? [...new Set(input.driver_ids)] : [],
      input.target === 'top' ? input.top_n : null, !!input.only_visited, input.every_n ?? null, input.every_unit ?? null, starts, input.ends_at ?? null, actor.userId,
-     food ? input.food_kind_id : null, food ? input.food_valid_hours : null, where]);
+     food ? input.food_kind_id : null, null, where]);
   await audit(c, actor, 'bonus.create', 'bonus', b.id, {
     title: b.title, asset: b.asset, amount: Number(b.amount), target: b.target, member_types: b.member_types, driver_ids: b.driver_ids, top_n: b.top_n,
     only_visited: b.only_visited, every_n: b.every_n, every_unit: b.every_unit, starts_at: b.starts_at, ends_at: b.ends_at,
-    ...(food ? { food_kind_id: b.food_kind_id, food_valid_hours: b.food_valid_hours } : {}),
+    ...(food ? { food_kind_id: b.food_kind_id } : {}),
     ...(where.length ? { branch_ids: where } : {}),
   });
   if (starts <= new Date()) await runBonus(c, b); // starts now: paid at once
@@ -167,12 +166,12 @@ async function runBonus(c: Db, b: any): Promise<void> {
       : [];
     const where = names.length ? ` · تُصرف في: ${names.join('، ')}` : '';
     if (b.asset === 'FOOD') {
-      // Food: a lot per person, valid for the bonus's time, received at the counter.
+      // Food: a lot per person, never ending, received at the counter.
       const kind = (await one(c, `SELECT name_ar FROM food_kinds WHERE id = $1`, [b.food_kind_id])).name_ar as string;
       for (const driverId of ids) {
-        const lot = await giveFoodBonus(c, { userId: driverId, kindId: b.food_kind_id, qty: amount, hours: b.food_valid_hours, note: b.title, actorId: b.created_by, branches: b.branch_ids ?? [] });
+        const lot = await giveFoodBonus(c, { userId: driverId, kindId: b.food_kind_id, qty: amount, note: b.title, actorId: b.created_by, branches: b.branch_ids ?? [] });
         await c.query(`INSERT INTO bonus_payouts (run_id, driver_id, amount, food_lot_id) VALUES ($1,$2,$3,$4)`, [run.id, driverId, amount, lot.lotId]);
-        await notifyUser(c, driverId, 'food', `مكافأة: ${b.title}`, `${kind} × ${amount}. تستلمها بمسح رمزك عند كاشير الطعام أو المشروبات${where}`, { bonus_id: b.id, expires_at: lot.expiresAt });
+        await notifyUser(c, driverId, 'food', `مكافأة: ${b.title}`, `${kind} × ${amount}. تستلمها بمسح رمزك عند كاشير الطعام أو المشروبات${where}`, { bonus_id: b.id });
       }
     }
     for (const driverId of b.asset === 'FOOD' ? [] : ids) {

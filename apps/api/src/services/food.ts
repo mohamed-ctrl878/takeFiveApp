@@ -108,7 +108,7 @@ export async function foodWallet(c: Db, userId: string, station?: 'food' | 'drin
   const rows = await many(c,
     `SELECT k.id, k.code, k.name_ar, k.extra_max, k.station,
        COALESCE((SELECT sum(remaining) FROM food_lots l WHERE l.user_id = $1 AND l.kind_id = k.id AND l.closed_at IS NULL AND l.expires_at > now() AND ${LOT_AT(4)}), 0)::int AS available,
-       (SELECT min(expires_at) FROM food_lots l WHERE l.user_id = $1 AND l.kind_id = k.id AND l.remaining > 0 AND l.closed_at IS NULL AND l.expires_at > now() AND ${LOT_AT(4)}) AS expires_at,
+       (SELECT NULLIF(min(expires_at), 'infinity') FROM food_lots l WHERE l.user_id = $1 AND l.kind_id = k.id AND l.remaining > 0 AND l.closed_at IS NULL AND l.expires_at > now() AND ${LOT_AT(4)}) AS expires_at,
        COALESCE((SELECT -sum(e.qty) FROM food_entries e WHERE e.user_id = $1 AND e.kind_id = k.id AND e.reason = 'extra' AND e.created_at >= $2), 0)::int AS extra_used,
        COALESCE((SELECT json_agg(json_build_object('id', i.id, 'name_ar', i.name_ar) ORDER BY i.name_ar) FROM catalog_items i WHERE i.food_kind_id = k.id AND i.active
          AND ($4::uuid IS NULL OR i.branch_ids = '{}' OR $4::uuid = ANY(i.branch_ids))), '[]') AS items
@@ -297,13 +297,13 @@ export async function decideExtra(c: Db, a: { id: string; approve: boolean; reas
   return after;
 }
 
-/** A bonus of food: a lot of its own, valid for `hours`, received at the counter like the visit meal. */
-export async function giveFoodBonus(c: Db, a: { userId: string; kindId: string; qty: number; hours: number; note: string; actorId?: string; branches?: string[] }): Promise<{ lotId: string; expiresAt: Date }> {
+/** A bonus of food: a lot of its own that never ends, received at the counter like the visit meal. */
+export async function giveFoodBonus(c: Db, a: { userId: string; kindId: string; qty: number; note: string; actorId?: string; branches?: string[] }): Promise<{ lotId: string }> {
   const lot = await one(c,
-    `INSERT INTO food_lots (user_id, kind_id, qty, remaining, expires_at, branches) VALUES ($1,$2,$3,$3, now() + make_interval(hours => $4), $5::uuid[]) RETURNING id, expires_at`,
-    [a.userId, a.kindId, a.qty, a.hours, branchSet(a.branches)]);
+    `INSERT INTO food_lots (user_id, kind_id, qty, remaining, expires_at, branches) VALUES ($1,$2,$3,$3, 'infinity', $4::uuid[]) RETURNING id`,
+    [a.userId, a.kindId, a.qty, branchSet(a.branches)]);
   await entry(c, { userId: a.userId, kindId: a.kindId, lotId: lot.id, qty: a.qty, reason: 'bonus', note: a.note, actorId: a.actorId });
-  return { lotId: lot.id, expiresAt: lot.expires_at };
+  return { lotId: lot.id };
 }
 
 /** Owner/admin correction: + adds a lot valid for foodValidHours in `branches` (none = every branch), − takes from open lots. */
