@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { ActionButton, askConfirm, askText, Badge, errorText, WITHDRAWAL_METHODS, Empty, ErrorBox, Field, fmtDateTime, fmtMoney, ic, Notice, PageHead, Spinner, toast, toMinor, useLive, useLoad } from '@tf/web-common';
 import { BranchPick, whereText } from '../BranchPick';
+import { StagingReset } from './StagingReset';
 import { api, isOwner, myBranch, type Branch } from '../lib';
 
 const pounds = (minor: number | null | undefined) => (minor == null ? '' : String(minor / 100));
@@ -431,6 +432,7 @@ export function Settings() {
           <Reconcile />
         </div>
       )}
+      {owner && <StagingReset />}
     </div>
   );
 }
