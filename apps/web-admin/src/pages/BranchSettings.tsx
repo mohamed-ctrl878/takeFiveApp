@@ -21,7 +21,10 @@ const ROWS: { path: string; label: string; unit: Unit }[] = [
   { path: 'manualIdentify.dailyCap', label: 'التعرف بالهاتف يومياً لكل كاشير بدون موافقة', unit: 'count' },
   { path: 'offline.maxGrantsPerDevice', label: 'أقصى مكافآت بدون إنترنت لكل جهاز', unit: 'count' },
   { path: 'offline.maxCashPerDeviceMinor', label: 'أقصى نقدي بدون إنترنت لكل جهاز', unit: 'money' },
+  { path: 'manualRewardMax.points', label: 'الإكرامية اليدوية: أقصى نقاط للزيارة', unit: 'count' },
+  { path: 'manualRewardMax.cashMinor', label: 'الإكرامية اليدوية: أقصى مبلغ للزيارة', unit: 'money' },
 ];
+const MODE_AR = { tables: 'الجداول (المركبة والجنسية)', manual: 'يدوي (الكاشير يكتب المبلغ)' } as const;
 const UNIT: Record<Unit, string> = { min: 'دقيقة', h: 'ساعة', pct: '٪', money: 'ج.م', count: '' };
 
 const get = (o: any, path: string) => path.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
@@ -32,11 +35,13 @@ const shownShared = (v: number, unit: Unit) => (unit === 'money' ? `${fmtNum(v /
 export function BranchSettings({ branchId, name }: { branchId: string; name: string }) {
   const r = useLoad(() => api.get<any>(`/v1/admin/branches/${branchId}/settings`), [branchId]);
   const [form, setForm] = useState<Record<string, string>>({});
+  const [mode, setMode] = useState<'' | 'tables' | 'manual'>('');
   const [error, setError] = useState<unknown>();
   const owner = isOwner();
 
   useEffect(() => {
     if (!r.data) return;
+    setMode(r.data.own?.gateMode ?? '');
     setForm(Object.fromEntries(ROWS.flatMap((x) => {
       const v = get(r.data.own, x.path);
       return v == null ? [] : [[x.path, show(v, x.unit)]];
@@ -56,6 +61,7 @@ export function BranchSettings({ branchId, name }: { branchId: string; name: str
       const [a, b] = x.path.split('.');
       if (b) settings[a!] = { ...(settings[a!] ?? {}), [b]: v }; else settings[a!] = v;
     }
+    if (mode) settings.gateMode = mode;
     try { await api.put(`/v1/admin/branches/${branchId}/settings`, { settings }); await r.reload(); } catch (e) { setError(e); throw e; }
   };
 
@@ -63,6 +69,18 @@ export function BranchSettings({ branchId, name }: { branchId: string; name: str
     <div className="stack" data-testid="branch-settings">
       <div className="row" style={{ gap: 6 }}><Settings2 {...ic} /><b>إعدادات {name}</b></div>
       <p className="muted small" style={{ margin: 0 }}>اترك الخانة فارغة ليتبع الفرع الإعدادات العامة (المكتوبة باهتة). ما تكتبه هنا يخص هذا الفرع فقط.</p>
+      <div className="card stack" style={{ gap: 6 }} data-testid="gate-mode">
+        <b>طريقة الإكرامية في البوابة</b>
+        <select aria-label="طريقة الإكرامية" disabled={!owner} value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
+          <option value="">عام: {MODE_AR[(r.data.shared.gateMode ?? 'tables') as keyof typeof MODE_AR]}</option>
+          <option value="tables">{MODE_AR.tables}</option>
+          <option value="manual">{MODE_AR.manual}</option>
+        </select>
+        <div className="muted small">
+          الجداول: المبلغ من جداول الإدارة حسب المركبة وجنسية الركاب (كما هو الآن).<br />
+          يدوي: السائق وحده يأخذ وجبة مركبته فقط. معه ركاب: الكاشير يكتب النقاط والمبلغ بنفسه بدون موافقة، حتى الحد المكتوب بالأسفل (ومع حد الكاشير اليومي). يحتاج اتصالاً بالإنترنت.
+        </div>
+      </div>
       <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '.6rem' }}>
         {ROWS.map((x) => (
           <Field key={x.path} label={`${x.label}${UNIT[x.unit] ? ` (${UNIT[x.unit]})` : ''}`}>

@@ -322,6 +322,8 @@ export async function driverCard(c: Db, driverId: string, at: string | null) {
     /** Companions: their fixed points. Drivers: the vehicles, nationalities and prices the cashier picks from. */
     companion_points: (d.reward_points ?? null) as number | null,
     options: d.member_type === 'driver' ? await rewardOptions(c, at) : null,
+    /** How this branch rewards drivers at the gate: the tables, or the cashier types it («يدوي»). */
+    gate: { mode: settings.gateMode, manual_max: { points: settings.manualRewardMax.points, cash_minor: settings.manualRewardMax.cashMinor } },
     cooldown: { active: nextEligible !== null && nextEligible > new Date(), next_eligible_at: nextEligible && nextEligible > new Date() ? nextEligible.toISOString() : null },
     balance: bal,
   };

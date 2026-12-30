@@ -232,6 +232,11 @@ scannerRouter.post('/rewards', h(async (req, res) => {
       points: z.number().int().min(0).max(1_000_000).default(0),
       cash_minor: z.number().int().min(0).max(10_000_000).default(0),
     }).optional(),
+    /** The branch's «يدوي» gate mode: with passengers, what the cashier typed. */
+    manual: z.object({
+      points: z.number().int().min(0).max(10_000_000).default(0),
+      cash_minor: z.number().int().min(0).max(100_000_000).default(0),
+    }).optional(),
     evidence_key: z.string().max(200).optional(),
     /** «إضافة رصيد وسحبه»: the cash of this reward is handed to the driver at once, in the same transaction. */
     cash_out: z.boolean().optional(),
@@ -245,6 +250,7 @@ scannerRouter.post('/rewards', h(async (req, res) => {
       driverId: p.mid, scannerId: a.userId, deviceId: a.deviceId ?? null, outcome: b.outcome, vehicleClassId: b.vehicle_class_id, nationalityId: b.nationality_id,
       override: b.override ? { points: b.override.points, cashMinor: b.override.cash_minor } : undefined,
       extra: b.extra ? { points: b.extra.points, cashMinor: b.extra.cash_minor, reason: b.extra.reason } : undefined,
+      manual: b.manual ? { points: b.manual.points, cashMinor: b.manual.cash_minor } : undefined,
       reduce: b.reduce ? { points: b.reduce.points, cashMinor: b.reduce.cash_minor } : undefined,
       occurredAt: new Date(), clientEventId: b.client_event_id, source: 'online', evidenceKey: b.evidence_key, actor: { ...actorOf(req), cardSerial: p.cardSerial, manualId: p.manualId },
     });
