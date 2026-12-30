@@ -710,13 +710,13 @@ test('owner gives a one-time bonus to the test driver by name; the driver is tol
   await expect(admin.getByTestId('bonus-confirm')).toContainText('تُصرف الآن');
   await confirmModal(admin, 'حفظ وصرف الآن');
   const row = admin.getByTestId('bonus-list').locator('tr', { hasText: TITLE });
-  await expect(row).toContainText('انتهت');
+  await expect(row).toContainText('تم الصرف');
   await driver.goto(URLS.driver + '/notifications');
   await expect(driver.getByText(`مكافأة: ${TITLE}`).first()).toBeVisible();
   await driver.goto(URLS.driver + '/');
 });
 
-test('owner gives a food bonus valid for 3 days; it shows in the driver\'s meal card', async () => {
+test('owner gives a food bonus with no end date; it shows in the driver\'s meal card', async () => {
   if (s.seed.role !== 'owner') return; // the form is the owner's only (checked above)
   const TITLE = `وجبة E2E ${s.seed.run}`;
   await admin.goto(URLS.admin + '/bonuses');
@@ -724,7 +724,6 @@ test('owner gives a food bonus valid for 3 days; it shows in the driver\'s meal 
   await form.getByLabel('عنوان المكافأة (يظهر للسائق)').fill(TITLE);
   await form.getByRole('button', { name: 'طعام وشراب' }).click();
   await form.getByLabel('الصنف').selectOption({ label: s.food.kindName });
-  await form.getByLabel('مدة الصلاحية').fill('3');
   await form.getByLabel('العدد لكل شخص').fill('1');
   await form.getByLabel('لمن').selectOption('list');
   await form.getByLabel('بحث بالاسم أو الهاتف أو اللوحة').fill(s.driver.name);
@@ -732,9 +731,10 @@ test('owner gives a food bonus valid for 3 days; it shows in the driver\'s meal 
   await form.locator('li', { hasText: s.driver.name }).getByRole('button', { name: 'إضافة' }).click();
   await form.getByRole('button', { name: 'حفظ المكافأة' }).click();
   await expect(admin.getByTestId('bonus-confirm')).toContainText(`${s.food.kindName} × ١`);
-  await expect(admin.getByTestId('bonus-confirm')).toContainText('صالحة ٣ أيام');
+  await expect(admin.getByTestId('bonus-confirm')).toContainText('بدون تاريخ انتهاء');
   await confirmModal(admin, 'حفظ وصرف الآن');
-  await expect(admin.getByTestId('bonus-list').locator('tr', { hasText: TITLE })).toContainText('انتهت');
+  await expect(admin.getByTestId('bonus-list').locator('tr', { hasText: TITLE })).toContainText('تم الصرف');
+  await expect(admin.getByTestId('bonus-list').locator('tr', { hasText: TITLE })).toContainText('بدون تاريخ انتهاء');
   await driver.goto(URLS.driver + '/');
   await expectMeal(driver.locator('.card', { hasText: 'وجبتك' }), s.food.kindName);
 });

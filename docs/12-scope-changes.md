@@ -589,3 +589,18 @@ Every test ends with a ledger reconcile.
 | Records | Every direct service is in «خدمة بدون هاتف» (method «مباشرة من الكاشير») and the audit log. |
 
 **Tests:** `apps/api/test/reward-reduce.test.ts`, `apps/api/test/manual-id.test.ts` (direct service, daily count), E2E: the gate serves a driver without phone.
+
+## Gifts with no end date (migration 029)
+
+**Request:** a gift (bonus) of food or drinks must not end: the person receives it whenever they come. A one-time gift showed «انتهت», which read as expired.
+
+| Item | How it works |
+|---|---|
+| Food and drinks from a bonus | No end date. The ending job never closes them. Received at the counter a little at a time, with or without a visit. |
+| Already given | Gifts given before this change and not yet ended no longer end. |
+| Order of use | A visit meal (which ends) is used before a gift. |
+| «المكافآت» list | A one-time bonus that was given shows «تم الصرف» (not «انتهت»), and food shows «بدون تاريخ انتهاء». The form has no validity field. |
+| Cashier and driver app | The balance shows «بدون تاريخ انتهاء». Extras above it still need the administration when there is no visit. |
+| Taking back | The administration can still correct by hand (food adjust). |
+
+**Tests:** `apps/api/test/bonuses.test.ts` («gifts with no end date», 10 cases), E2E: food bonus with no end date.
