@@ -27,6 +27,7 @@ import { withdrawalRoutes } from './withdrawals.js';
 import { getRecipe, recipeInput, setRecipe } from '../services/recipes.js';
 import { cashFilter, cashMovements, cashSummary, decideReport, listReports, reportFilter, stockFilter, stockSummary } from '../services/staff-reports.js';
 import { analysisFilter, listShifts, shiftAnalysis, shiftsFilter } from '../services/shift-analysis.js';
+import { RESET_GROUPS, resetAllowed, stagingReset } from '../services/staging-reset.js';
 import { timezone } from '../services/reports.js';
 import { consumption, consumptionFilter } from '../services/consumption.js';
 import { allBranches, assertBranches, assertInScope, branchFor, listBranch, listBranches, scopeOf } from '../services/branches.js';
@@ -1010,6 +1011,13 @@ for (const action of ['pause', 'resume', 'end'] as const) {
     res.json(await tx((c) => setBonusState(c, uuidParam(req), action, actorOf(req))));
   }));
 }
+
+// ───────── Staging only: wipe the test data ─────────
+adminRouter.get('/staging-reset', ownerOnly, h(async (_req, res) => { res.json({ enabled: resetAllowed(), groups: RESET_GROUPS }); }));
+adminRouter.post('/staging-reset', allBranches, ownerOnly, h(async (req, res) => {
+  const b = z.object({ groups: z.array(z.enum(RESET_GROUPS)).min(1), confirm: z.literal('امسح') }).parse(req.body);
+  res.json(await stagingReset(b.groups, actorOf(req)));
+}));
 
 // ───────── Settings ─────────
 const settingsSchema = z.object({

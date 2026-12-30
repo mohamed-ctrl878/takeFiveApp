@@ -604,3 +604,19 @@ Every test ends with a ledger reconcile.
 | Taking back | The administration can still correct by hand (food adjust). |
 
 **Tests:** `apps/api/test/bonuses.test.ts` («gifts with no end date», 10 cases), E2E: food bonus with no end date.
+
+## Recipe tests; wiping test data on staging
+
+**Recipes:** `apps/api/test/recipe-feature.test.ts` covers the recipe feature end to end: received 500 kg, 4 cups handed out (200 g), 400 kg left → the 99.8 kg shortage in the notification, «تحليل الورديات» and the materials report; an exact shift; sales and gift hand-outs both counted; a material shared by two items split; deliveries counted once approved; a count that jumps up without a delivery; the notification threshold; handovers; materials and items without a recipe; the recipe rules; count rules; food and drinks counters apart; by period and by cashier.
+
+**Wiping test data (staging only):** «الإعدادات» → «مسح بيانات التجربة», owner only, typed word «امسح». It shows and works only when the server is staging (`tf staging on`); on production the server refuses.
+
+| Group | What is wiped |
+|---|---|
+| النشاط (always) | Visits, sales, balances (back to zero), withdrawals, requests, food balances, shift reports, gifts, notifications, alerts |
+| السائقون والمرافقون والكروت | Their accounts, devices and the printed cards |
+| الكاشيرات والمديرون | Every staff account except the owner |
+| الطعام والشراب | Items and prices, meal kinds, visit meals, materials, recipes |
+| جداول المكافآت | Driver vehicles, nationalities, trip prices, branch amounts (with the drivers) |
+
+Always kept: the owner, the branches, the settings, the audit log (the wipe itself is recorded there), the companion types and the system wallets. Report numbers start again from 1.
