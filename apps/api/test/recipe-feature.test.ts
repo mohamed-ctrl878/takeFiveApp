@@ -111,6 +111,29 @@ describe('recipes as a feature', () => {
     expect(s.use.variance).toBeCloseTo(99.8, 3);
   });
 
+  it('a fresh start: 250 kg delivered before any count, 6 cups, 249.7 kg left: used 0.3, as the recipe', async () => {
+    const m = await w.counter('محمد');
+    await w.approve((await w.report(m, { kind: 'stock_in', lines: w.lines({ [sugar]: 250, [coffee]: 250, [cups]: 100 }) })).id);
+    await w.giftAndHandOut(m, await w.driver(), strongKind, strong, 6);
+    await w.approve((await w.report(m, { kind: 'stock_count', lines: w.lines({ [sugar]: 249.7, [coffee]: 249.7, [cups]: 94 }) })).id);
+    const s = (await w.stock()).materials.find((r: any) => r.material_id === sugar);
+    expect(s.use).toMatchObject({ start_qty: 0, received: 250, end_qty: 249.7, used: 0.3, expected: 0.3, variance: 0 });
+    expect(await w.variances()).toEqual([]);
+    // «تحليل الورديات» starts a shift at «استلام وردية»: none was made, so there is no shift to show.
+    expect((await w.analysis('station=drinks')).window).toBeNull();
+  });
+
+  it('a fresh start with too much used: told at once', async () => {
+    const m = await w.counter('محمد');
+    await w.approve((await w.report(m, { kind: 'stock_in', lines: w.lines({ [sugar]: 250, [coffee]: 250, [cups]: 100 }) })).id);
+    await w.giftAndHandOut(m, await w.driver(), strongKind, strong, 6);
+    await w.approve((await w.report(m, { kind: 'stock_count', lines: w.lines({ [sugar]: 249, [coffee]: 249.7, [cups]: 94 }) })).id);
+    const v = await w.variances();
+    expect(v).toHaveLength(1);
+    expect(v[0]).toContain('سكر: متوقع 0.3 كجم، فعلي 1 كجم');
+    expect(v[0]).not.toContain('بن');
+  });
+
   it('everything as the recipe says: no notification, every difference is zero', async () => {
     const m = await w.counter('محمد');
     await w.approve((await w.report(m, { kind: 'shift_in', lines: w.lines({ [sugar]: 500, [coffee]: 500, [cups]: 100 }) })).id);

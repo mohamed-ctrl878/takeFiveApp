@@ -172,7 +172,9 @@ export async function stockSummary(c: Db, f: z.infer<typeof stockFilter>) {
   const out = [];
   for (const m of mats) {
     const mine = lines.filter((l) => l.material_id === m.id).map((l) => ({ kind: l.kind, at: new Date(l.at), qty: Number(l.qty) }));
-    const counts = mine.filter((l) => l.kind === 'stock_count' || l.kind === 'shift_in');
+    // A material first received before it was ever counted started from nothing: a zero count just before that receipt.
+    const counts = [...(mine[0]?.kind === 'stock_in' ? [{ kind: 'start', at: new Date(mine[0].at.getTime() - 1), qty: 0 }] : []),
+      ...mine.filter((l) => l.kind === 'stock_count' || l.kind === 'shift_in')];
     const ins = mine.filter((l) => l.kind === 'stock_in');
     const received = ins.filter((l) => l.at >= b.from).reduce((s, l) => s + l.qty, 0);
     const start = [...counts].reverse().find((x) => x.at <= b.from) ?? counts.find((x) => x.at > b.from);
@@ -301,19 +303,25 @@ export async function checkVariance(c: Db, reportId: string) {
   const prev = await one(c,
     `SELECT id, created_at FROM staff_reports WHERE station = $1 AND branch_id = $4 AND kind IN ${COUNTS} AND status = 'approved' AND created_at < $2 AND id <> $3
      ORDER BY created_at DESC LIMIT 1`, [r.station, r.created_at, r.id, r.branch_id]);
-  if (!prev) return [];
+  // Never counted before: the counter started from nothing at its first approved receipt.
+  const first = prev ? null : await one(c,
+    `SELECT created_at - interval '1 millisecond' AS created_at FROM staff_reports WHERE station = $1 AND branch_id = $3 AND kind = 'stock_in' AND status = 'approved' AND created_at < $2
+     ORDER BY created_at LIMIT 1`, [r.station, r.created_at, r.branch_id]);
+  if (!prev && !first) return [];
+  const from = prev ?? { id: null, created_at: first.created_at };
   const lines = await many(c,
     `SELECT l.report_id, l.material_id, l.qty, m.name_ar, m.measure, m.unit_ar FROM staff_report_lines l JOIN stock_materials m ON m.id = l.material_id
-     WHERE l.report_id = ANY($1::uuid[])`, [[prev.id, r.id]]);
+     WHERE l.report_id = ANY($1::uuid[])`, [[r.id]]);
   const ins = await many(c,
     `SELECT l.material_id, sum(l.qty) AS q FROM staff_report_lines l JOIN staff_reports s ON s.id = l.report_id
      WHERE s.kind = 'stock_in' AND s.status = 'approved' AND s.station = $1 AND s.branch_id = $4 AND s.created_at > $2 AND s.created_at <= $3 GROUP BY l.material_id`,
-    [r.station, prev.created_at, r.created_at, r.branch_id]);
+    [r.station, from.created_at, r.created_at, r.branch_id]);
   const endLines = lines.filter((l) => l.report_id === r.id);
-  const expected = await expectedUse(c, endLines.map((l) => l.material_id), new Date(prev.created_at), new Date(r.created_at), r.branch_id);
+  const startLines = prev ? await many(c, `SELECT material_id, qty FROM staff_report_lines WHERE report_id = $1`, [prev.id]) : [];
+  const expected = await expectedUse(c, endLines.map((l) => l.material_id), new Date(from.created_at), new Date(r.created_at), r.branch_id);
   const over = [];
   for (const e of endLines) {
-    const s = lines.find((l) => l.report_id === prev.id && l.material_id === e.material_id);
+    const s = prev ? startLines.find((l) => l.material_id === e.material_id) : { qty: 0 };
     const exp = expected.get(e.material_id);
     if (!s || exp === undefined) continue;
     const got = Number(ins.find((x) => x.material_id === e.material_id)?.q ?? 0);
