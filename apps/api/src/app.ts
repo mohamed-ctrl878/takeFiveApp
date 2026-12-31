@@ -5,7 +5,7 @@ import { pinoHttp } from 'pino-http';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
 import { pool } from './db.js';
-import { errorHandler } from './http/errors.js';
+import { errorHandler, refuseNullCharacters } from './http/errors.js';
 import { logger } from './lib/logger.js';
 import { adminRouter } from './routes/admin.js';
 import { authRouter } from './routes/auth.js';
@@ -35,6 +35,7 @@ export function buildApp() {
 
   app.use('/v1/files', filesRouter); // raw body, before the JSON parser
   app.use(express.json({ limit: '1mb' }));
+  app.use(refuseNullCharacters);
   app.use('/v1/setup', setupRouter);
   app.use('/v1/auth', authRouter);
   app.use('/v1/me', meRouter);

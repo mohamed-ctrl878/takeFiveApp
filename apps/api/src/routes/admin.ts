@@ -1237,6 +1237,8 @@ adminRouter.post('/drivers/:id/card', h(async (req, res) => {
 
 // ───────── Audit, alerts, reconciliation ─────────
 adminRouter.get('/audit-logs', h(async (req, res) => {
+  // The log covers every branch (and has no branch of its own): not for a branch manager.
+  if (scopeOf(req)) throw new DomainError('FORBIDDEN', 'The audit log is for admins of all branches');
   const q = z.object({
     cursor: z.coerce.number().int().optional(),
     entity_type: z.string().max(40).optional(),
