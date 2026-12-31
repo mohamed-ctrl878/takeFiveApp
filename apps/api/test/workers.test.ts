@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createQr, generateDeviceKeyPair } from '@tf/qr-protocol';
+import { randomToken } from '../src/lib/crypto.js';
 import { api, bearer, makeAdmin, makeScanner, makeVehicleClass, otp, owner as db, resetDb, uuid } from './helpers.js';
 
 type Admin = Awaited<ReturnType<typeof makeAdmin>>;
@@ -17,8 +18,9 @@ async function makeWorker(boss: Admin, approve = true) {
   const v = await api().post('/v1/auth/otp/verify').send({ phone, code: await otp(phone, 'login') });
   const token = v.body.access_token as string;
   const keys = await generateDeviceKeyPair();
-  const kid = `kw${seq}${Date.now() % 100000}`;
-  await api().post('/v1/driver/devices').set(bearer(token)).send({ kid, public_jwk: keys.publicJwk }).expect(201);
+  // Random, like the other tests: a name built from the clock was 7 characters (refused, min 8) for 10 s in every 100.
+  const kid = `kw${randomToken(8)}`;
+  { const dv = await api().post("/v1/driver/devices").set(bearer(token)).send({ kid, public_jwk: keys.publicJwk }); expect(dv.status, JSON.stringify(dv.body)).toBe(201); }
   return { id: r.body.id as string, token, phone, qr: () => createQr(keys.privateKey, { memberId: r.body.id, kid, nowSec: Date.now() / 1000 }) };
 }
 async function counter(boss: Admin, station: 'food' | 'drinks' | 'gate', name: string) {
