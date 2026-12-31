@@ -21,7 +21,11 @@ const TABLES = [
 ];
 
 export async function resetDb(settings: Record<string, unknown> = {}) {
-  await owner.query(`TRUNCATE ${TABLES.join(', ')} RESTART IDENTITY CASCADE`);
+  // A request left over from a failed test can still hold a row lock: retry a deadlocked TRUNCATE.
+  for (let tries = 1; ; tries++) {
+    try { await owner.query(`TRUNCATE ${TABLES.join(', ')} RESTART IDENTITY CASCADE`); break; }
+    catch (e) { if ((e as { code?: string }).code !== '40P01' || tries >= 5) throw e; await new Promise((r) => setTimeout(r, 200 * tries)); }
+  }
   await owner.query(`DELETE FROM branches WHERE id <> main_branch()`);
   await owner.query(`UPDATE branches SET name_ar = 'الفرع الرئيسي', active = true, address = NULL, phone = NULL`);
   await owner.query(`INSERT INTO wallets (kind, code, asset) VALUES
@@ -114,7 +118,7 @@ export async function makeDriver(adminToken: string, _vehicleClassId?: string, a
   const token = v.body.access_token as string;
   const driverId = v.body.user.id as string;
   const reg = await api().post('/v1/driver/register').set(bearer(token)).send({
-    name: `سائق ${phoneSeq}`, license_no: `LIC-${phone}`, plate: `ق ر ${phoneSeq}${Date.now() % 10000}`,
+    name: `سائق ${phoneSeq}`, license_no: `LIC-${phone}`, plate: `ق ر ${randomToken(6)}`,
   });
   if (reg.status !== 201) throw new Error(JSON.stringify(reg.body));
   const keys = await generateDeviceKeyPair();
