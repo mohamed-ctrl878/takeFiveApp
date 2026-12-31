@@ -1,2 +1,37 @@
 # Example Idempotency-Key (a UUID) in the API documentation, not a secret
 ba6afd7f87c0be890017f71716ac361ebeb1496c:docs/04-api-and-flows.md:generic-api-key:53
+
+# Test fixture, first version (9603bb3): hashes and keys made by a local test run with development keys, not secrets.
+# Replaced by plain fake values in the next commit.
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:3226
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:3493
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:3515
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:3537
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:3559
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:4288
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:6871
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:6882
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:6893
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:6904
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:6915
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:6926
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:6937
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:6948
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:6959
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:6970
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:6981
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:6992
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7003
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7276
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7290
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7304
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7318
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7332
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7417
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7437
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7457
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7477
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7497
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7517
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7736
+9603bb3a2de2cda3c5e0be2218ab69f2293c8c41:apps/api/test/fixtures/realistic.json:generic-api-key:7754
