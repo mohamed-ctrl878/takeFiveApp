@@ -1,3 +1,4 @@
+import { QR_FINISH_SEC } from '@tf/domain';
 import { many, one, type Db } from '../db.js';
 import { logger } from '../lib/logger.js';
 import { reconcile } from '../ledger/ledger.js';
@@ -72,9 +73,11 @@ export async function rebuildDailySummary(c: Db, days = 2) {
 export async function cleanup(c: Db) {
   const { settings } = await getRest(c);
   await c.query(`DELETE FROM otp_codes WHERE created_at < now() - interval '1 day'`);
-  // keep nonces for the full offline window so late-synced events are still replay-checked
-  await c.query(`DELETE FROM qr_nonce_uses WHERE used_at < now() - make_interval(hours => $1 + 1)`, [settings.offline.maxOfflineHours]);
-  await c.query(`DELETE FROM qr_scans WHERE scanned_at < now() - make_interval(hours => $1 + 2)`, [settings.offline.maxOfflineHours]);
+  // Keep a used code for as long as any code could still be accepted: an offline event may be maxOfflineHours (+ clock skew)
+  // old, and the code it carries may be the QR life + the finish time older than that. Plus an hour to spare.
+  const keepSec = settings.offline.maxOfflineHours * 3600 + settings.maxClockSkewSec + settings.qrWindowSec + QR_FINISH_SEC + 3600;
+  await c.query(`DELETE FROM qr_nonce_uses WHERE used_at < now() - make_interval(secs => $1)`, [keepSec]);
+  await c.query(`DELETE FROM qr_scans WHERE scanned_at < now() - make_interval(secs => $1)`, [keepSec + 3600]);
   const r = await one(c, `SELECT count(*)::int AS n FROM outbox_events WHERE processed_at IS NULL AND attempts >= 10`);
   if (r.n > 0) logger.warn({ dead_letters: r.n }, 'outbox has dead letters');
 }

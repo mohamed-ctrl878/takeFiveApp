@@ -40,6 +40,20 @@ async function shift(c: Db, t: Date, n: number, unit: BonusUnit, tz: string): Pr
   return r.t;
 }
 
+/**
+ * The first due time after `after`, counted from the bonus's first time (`anchor`): anchor + k periods.
+ * Counting from the anchor, not from the last run, keeps a monthly bonus on its day: the 31st is paid on the last day
+ * of a shorter month and goes back to the 31st after it (counting from the last run it would stay on the 28th forever).
+ */
+async function nextDue(c: Db, anchor: Date, n: number, unit: BonusUnit, tz: string, after: Date): Promise<Date | null> {
+  const r = await one(c,
+    `SELECT t FROM (SELECT (($1::timestamptz AT TIME ZONE $2) + make_interval(days => k * $3, weeks => k * $4, months => k * $5)) AT TIME ZONE $2 AS t
+                    FROM generate_series(1, 50000) k) x
+     WHERE t > $6 ORDER BY t LIMIT 1`,
+    [anchor, tz, unit === 'day' ? n : 0, unit === 'week' ? n : 0, unit === 'month' ? n : 0, after]);
+  return r?.t ?? null;
+}
+
 /** The period a run looks at: the last cycle for a repeating bonus, the month so far for a one-time one. */
 async function periodOf(c: Db, b: { every_n: number | null; every_unit: BonusUnit | null }, due: Date, tz: string): Promise<{ from: Date; to: Date }> {
   if (b.every_n && b.every_unit) return { from: await shift(c, due, -b.every_n, b.every_unit, tz), to: due };
@@ -189,9 +203,9 @@ async function runBonus(c: Db, b: any): Promise<void> {
   // Next time: the first due time after now (times missed while the worker was down are not paid again).
   let next: Date | null = null;
   if (b.every_n && b.every_unit) {
-    next = await shift(c, due, b.every_n, b.every_unit, timezone);
-    for (let i = 0; next <= new Date() && i < 1000; i++) next = await shift(c, next, b.every_n, b.every_unit, timezone);
-    if (b.ends_at && next > b.ends_at) next = null;
+    const now = new Date();
+    next = await nextDue(c, b.starts_at ?? due, b.every_n, b.every_unit, timezone, due > now ? due : now);
+    if (next && b.ends_at && next > b.ends_at) next = null;
   }
   await c.query(`UPDATE bonuses SET next_run_at = $2, status = CASE WHEN $2::timestamptz IS NULL THEN 'ended' ELSE status END WHERE id = $1`, [b.id, next]);
 }
@@ -217,7 +231,7 @@ export async function setBonusState(c: Db, id: string, action: 'pause' | 'resume
     let next: Date = b.next_run_at;
     if (b.every_n && next <= new Date()) {
       const { timezone } = await getRest(c);
-      for (let i = 0; next <= new Date() && i < 1000; i++) next = await shift(c, next, b.every_n, b.every_unit, timezone);
+      next = (await nextDue(c, b.starts_at ?? next, b.every_n, b.every_unit, timezone, new Date())) ?? next;
     }
     const over = b.ends_at && next > b.ends_at;
     await c.query(`UPDATE bonuses SET status = $2, next_run_at = $3 WHERE id = $1`, [id, over ? 'ended' : 'active', over ? null : next]);

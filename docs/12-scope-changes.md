@@ -647,3 +647,14 @@ Always kept: the owner, the branches, the settings, the audit log (the wipe itse
 | License photo at sign-up | Any text was accepted as the photo key | Must be a license photo uploaded through its own link, as the ID card photo already was |
 
 **Tests:** `apps/api/test/p2-access-matrix.test.ts`, `p2-branch-scope.test.ts`, `p2-identity.test.ts`, `p2-inputs.test.ts`.
+
+## Time and clocks fixes from the test campaign, phase 2b
+| Change | Before | Now |
+|---|---|---|
+| Monthly bonus on the 31st | Paid on 28 February, then on the 28th forever (each time counted from the last run) | Counted from its first time: the 31st, or the last day of a shorter month, then back to the 31st |
+| Memory of used codes (replay check) | 25 hours: about 12 minutes shorter than the oldest code an offline upload may carry | offline window + clock skew + QR life + finish time + 1 hour, from the settings |
+| Driver app clock | Measured once, when the app opens | Also when it comes back to the screen, when the connection returns, every 10 minutes, and at once when a cashier's scan is refused for the code's time (the server sends its clock to that phone: event `qr.refused`; only for a code that phone signed) |
+| Never synced phone | Nothing shown | Under the code: «لم نضبط الوقت مع الاستراحة بعد. اتصل بالإنترنت مرة واحدة» |
+| Time refusals | Not logged | Logged with the difference in seconds (`qr refused: phone clock ahead` / `code too old`) |
+
+**Tests:** `packages/web-common/src/clock.test.ts`, `apps/api/test/p2b-time.test.ts`.
