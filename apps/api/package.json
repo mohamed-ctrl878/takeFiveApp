@@ -14,6 +14,7 @@
     "migrate": "tsx src/cli/migrate.ts",
     "create-owner": "tsx src/cli/create-owner.ts",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "gen-vapid": "tsx src/cli/gen-vapid.ts",
     "worker:dev": "tsx watch src/worker/main.ts",
     "price-list": "tsx src/cli/price-list.ts",

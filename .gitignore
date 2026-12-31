@@ -4,9 +4,9 @@ dist/
 *.log
 coverage/
 storage/
-.test-storage/
+.test-storage*/
 apps/api/storage/
-apps/api/.test-storage/
+apps/api/.test-storage*/
 infra/certs/
 deploy/*.tar.gz
 

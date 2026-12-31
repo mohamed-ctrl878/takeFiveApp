@@ -5,8 +5,15 @@ import pg from 'pg';
 
 const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'migrations');
 
-/** Creates the runtime role (if missing) and applies pending SQL migrations as the owner. */
-export async function migrate(ownerUrl: string, appPassword: string, log: (m: string) => void = console.log) {
+/**
+ * Creates the runtime role (if missing) and applies pending SQL migrations as the owner.
+ * `opts.dir`: another folder of migrations (tests); `opts.upTo`: stop after this file (tests start from an older schema).
+ * Returns the files applied now.
+ */
+export async function migrate(ownerUrl: string, appPassword: string, log: (m: string) => void = console.log,
+  opts: { dir?: string; upTo?: string } = {}): Promise<string[]> {
+  const dir = opts.dir ?? MIGRATIONS_DIR;
+  const done: string[] = [];
   const c = new pg.Client({ connectionString: ownerUrl });
   await c.connect();
   try {
@@ -18,16 +25,17 @@ export async function migrate(ownerUrl: string, appPassword: string, log: (m: st
     }
     await c.query(`CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`);
     const applied = new Set((await c.query('SELECT name FROM schema_migrations')).rows.map((r) => r.name));
-    const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+    const files = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().filter((f) => !opts.upTo || f <= opts.upTo);
     for (const f of files) {
       if (applied.has(f)) continue;
-      const sql = readFileSync(join(MIGRATIONS_DIR, f), 'utf8');
+      const sql = readFileSync(join(dir, f), 'utf8');
       await c.query('BEGIN');
       try {
         await c.query(sql);
         await c.query('INSERT INTO schema_migrations (name) VALUES ($1)', [f]);
         await c.query('COMMIT');
         log(`applied ${f}`);
+        done.push(f);
       } catch (e) {
         await c.query('ROLLBACK');
         throw new Error(`migration ${f} failed: ${(e as Error).message}`);
@@ -37,4 +45,5 @@ export async function migrate(ownerUrl: string, appPassword: string, log: (m: st
     await c.query('SELECT pg_advisory_unlock(727274)').catch(() => undefined);
     await c.end();
   }
+  return done;
 }
