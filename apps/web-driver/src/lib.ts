@@ -1,4 +1,4 @@
-import { createApi, idbKv, type MemberType } from '@tf/web-common';
+import { createApi, idbKv, PhoneClock, qrSecondsLeft, type MemberType } from '@tf/web-common';
 import { generateDeviceKeyPair, signBytes, createQr, parseQr } from '@tf/qr-protocol';
 
 export const api = createApi({ storageKey: 'tf.driver.tokens' });
@@ -20,27 +20,20 @@ export const keystore = {
   clear: () => kv.del('device'),
 };
 
-/** server_time - local_time, measured at startup; QR timestamps use corrected time (doc 05 §4.4). */
-let offsetMs = Number(localStorage.getItem('tf.driver.offset') ?? 0);
-export async function syncClock() {
-  try {
-    const t0 = Date.now();
-    const r = await api.get<{ server_time: string }>('/v1/driver/server-time');
-    const t1 = Date.now();
-    offsetMs = Date.parse(r.server_time) - (t0 + t1) / 2;
-    localStorage.setItem('tf.driver.offset', String(offsetMs));
-  } catch { /* offline: keep the last known offset */ }
-}
-export const nowSec = () => (Date.now() + offsetMs) / 1000;
+/** The phone clock in server time; QR timestamps use it (doc 05 §4.4). See web-common clock.ts for when it is measured. */
+export const phoneClock = new PhoneClock(
+  { get: () => localStorage.getItem('tf.driver.offset'), set: (v) => localStorage.setItem('tf.driver.offset', v) },
+  async () => (await api.get<{ server_time: string }>('/v1/driver/server-time')).server_time,
+);
+/** Measures the offset again; returns how far it moved (ms), 0 when offline. */
+export const syncClock = () => phoneClock.sync();
+export const nowSec = () => phoneClock.nowSec();
 
 export interface ShownQr { text: string; nonce: string; ts: number }
 const QR_KEY = 'tf.driver.qr';
 
 /** Seconds the code still has; 0 when over, or when the clock was corrected and its date is now wrong. */
-export const qrLeft = (q: ShownQr, windowSec: number) => {
-  const age = nowSec() - q.ts;
-  return age < -60 ? 0 : Math.max(0, windowSec - age);
-};
+export const qrLeft = (q: ShownQr, windowSec: number) => qrSecondsLeft(q.ts, nowSec(), windowSec);
 
 /** The code stays the same (also after closing the app) until it is scanned or its time is over. */
 export async function currentQr(key: DeviceKey, windowSec: number, fresh = false): Promise<ShownQr> {

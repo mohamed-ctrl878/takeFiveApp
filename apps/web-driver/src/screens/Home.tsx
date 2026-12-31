@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { Car, CheckCircle2, IdCard, MapPin, RefreshCw, ShoppingBag, UtensilsCrossed, X } from 'lucide-react';
-import { ErrorBox, fmtAsset, fmtMoney, fmtNum, fmtPoints, fmtTime, ic, isCompanion, isWorker, MEMBER_TYPE_AR, playSound, toast, useInterval, useLive, useLoad, useRealtime, useWakeLock } from '@tf/web-common';
+import { OFFSET_JUMP_MS, ErrorBox, fmtAsset, fmtMoney, fmtNum, fmtPoints, fmtTime, ic, isCompanion, isWorker, MEMBER_TYPE_AR, playSound, toast, useInterval, useLive, useLoad, useRealtime, useWakeLock } from '@tf/web-common';
 import { PrintedCard } from './PrintedCard';
 import { CashierPin } from './CashierPin';
 import { GroupRank } from './GroupRank';
-import { api, currentQr, qrLeft, signText, type DeviceKey, type Me, type ShownQr } from '../lib';
+import { api, currentQr, phoneClock, qrLeft, signText, syncClock, type DeviceKey, type Me, type ShownQr } from '../lib';
 
 interface Order {
   order_id: string; status: string; pay_asset: 'POINTS' | 'EGP'; total: number; expires_at: string; confirm_message: string;
@@ -42,6 +42,23 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
     if (s === 0) void render(true);
   }, 1000);
 
+  // The phone clock is measured again when the app comes back, the connection returns, and every 10 minutes.
+  // If it moved, the shown code may carry a wrong time: show a new one.
+  const [clockKnown, setClockKnown] = useState(phoneClock.known());
+  useEffect(() => {
+    const resync = async () => {
+      if (document.hidden) return;
+      const moved = await syncClock();
+      setClockKnown(phoneClock.known());
+      if (Math.abs(moved) > OFFSET_JUMP_MS) void render(true);
+    };
+    const onVisible = () => { if (!document.hidden) void resync(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', resync);
+    const t = setInterval(resync, 10 * 60_000);
+    return () => { document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('online', resync); clearInterval(t); };
+  }, [render]);
+
   // Keep the screen on while the QR is shown (where supported).
   useWakeLock();
 
@@ -66,6 +83,14 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
     // The event carries one branch's balance: read the whole wallet again (total and each branch).
     'wallet.updated': (d) => { void wallet.reload(); if (d.reason === 'reward') flash('تمت إضافة مكافأة 🎉'); },
     'qr.used': (d: { n: string }) => { if (d.n === shown.current?.nonce) scanned(); },
+    // The cashier's scan was refused for the code's time (the phone clock is off): use the server's clock and a new code.
+    'qr.refused': (d: { n: string; server_time: string }) => {
+      if (d.n !== shown.current?.nonce) return;
+      phoneClock.setFromServer(d.server_time);
+      setClockKnown(true);
+      toast('ساعة هاتفك مختلفة عن الاستراحة، فصنعنا رمزاً جديداً بالوقت الصحيح. اطلب من الكاشير مسحه مرة أخرى');
+      void render(true);
+    },
     'order.confirmation_requested': (o: Order) => { setOrder(o); playSound('urgent'); },
     'order.cancelled': (o: Order) => setOrder((cur) => (cur?.order_id === o.order_id ? null : cur)),
   });
@@ -96,6 +121,7 @@ export function Home({ me, deviceKey }: { me: Me; deviceKey: DeviceKey }) {
           <button className="btn small ghost" onClick={() => void render(true)}><RefreshCw {...ic} />رمز جديد</button>
         </div>
         <p className="muted small center" style={{ margin: '.4rem 0 0' }}>لا ترسل صورة الرمز لأحد: من يحملها يستطيع استخدام {worker ? 'حصتك' : 'نقاطك'}.</p>
+        {!clockKnown && <p className="small center" role="status" style={{ margin: '.4rem 0 0', color: 'var(--warn, #b45309)' }}>لم نضبط الوقت مع الاستراحة بعد. اتصل بالإنترنت مرة واحدة حتى يقبل الكاشير رمزك.</p>}
         <ErrorBox error={qrError} />
       </div>
       {!companion && (v.rank || v.rankList) && <GroupRank />}

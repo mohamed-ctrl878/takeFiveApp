@@ -7,7 +7,8 @@ import { isManualToken, resolveManual } from './manual-id.js';
 import { objectExists } from '../lib/storage.js';
 import { balances, ensureDriverWallets } from '../ledger/ledger.js';
 import { audit, type AuditActor } from './audit.js';
-import { notifyUser, type RealtimeEvent } from './notify.js';
+import { emitRealtime, notifyUser, type RealtimeEvent } from './notify.js';
+import { logger } from '../lib/logger.js';
 import { rewardOptions } from './reward-table.js';
 import { getRest } from './settings.js';
 
@@ -218,8 +219,29 @@ export async function directoryEntryAsOf(c: Db, driverId: string, at: Date): Pro
 
 const verifyNow = async (c: Db, qr: string, extraSec = 0): Promise<QrPayload> => {
   const { settings } = await getRest(c);
-  return verifyQr(qr, { nowSec: Date.now() / 1000, windowSec: settings.qrWindowSec + extraSec, lookupDriver: (id) => directoryEntry(c, id) });
+  const nowSec = Date.now() / 1000;
+  try {
+    return await verifyQr(qr, { nowSec, windowSec: settings.qrWindowSec + extraSec, lookupDriver: (id) => directoryEntry(c, id) });
+  } catch (e) {
+    if (e instanceof DomainError && e.code === 'QR_EXPIRED') await refusedForTime(c, qr, nowSec);
+    throw e;
+  }
 };
+
+/**
+ * A real code refused only for its time: usually the phone's clock, or a code shown for too long. The phone is told at once
+ * (it corrects its clock and shows a new code, so the cashier can scan again), and the difference is logged for support.
+ */
+async function refusedForTime(c: Db, qr: string, nowSec: number): Promise<void> {
+  try {
+    const { payload } = parseQr(qr);
+    // only for a code the driver's own phone signed: nobody can make another phone change its code
+    await verifyQr(qr, { nowSec: payload.ts, windowSec: 60, lookupDriver: (id) => directoryEntry(c, id) });
+    const behindSec = Math.round(nowSec - payload.ts);
+    logger.warn({ driver_id: payload.mid, kid: payload.kid, age_sec: behindSec }, behindSec < 0 ? 'qr refused: phone clock ahead' : 'qr refused: code too old');
+    emitRealtime({ userId: payload.mid, event: 'qr.refused', data: { n: payload.n, reason: 'time', server_time: new Date(nowSec * 1000).toISOString(), age_sec: behindSec } });
+  } catch { /* not a real code: nothing to tell */ }
+}
 
 /** Marks the QR as scanned. Returns false when it already was. */
 export async function markScanned(c: Db, p: QrPayload, scannerId: string): Promise<boolean> {
