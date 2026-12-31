@@ -39,6 +39,11 @@ export async function registerDriver(c: Db, userId: string, input: RegisterInput
   }
   let vals: unknown[];
   if (input.memberType === 'driver') {
+    // Only a license photo uploaded through its own link (never another file or someone else's ID card).
+    if (input.licenseImageKey != null
+      && (!/^license\/[0-9-]+\/[A-Za-z0-9_-]+\.(jpg|png|webp)$/.test(input.licenseImageKey) || !(await objectExists(input.licenseImageKey)))) {
+      throw new DomainError('VALIDATION_FAILED', 'License photo not found', { field: 'license_image_key' });
+    }
     vals = [
       userId, encryptField(input.licenseNo), lookupHash(input.licenseNo),
       input.nationalId ? encryptField(input.nationalId) : null, input.nationalId ? lookupHash(input.nationalId) : null,

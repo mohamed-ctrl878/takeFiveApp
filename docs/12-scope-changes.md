@@ -635,3 +635,15 @@ Always kept: the owner, the branches, the settings, the audit log (the wipe itse
 - Manual mode needs a connection (the server decides it). «إضافة رصيد وسحبه» works with a typed cash amount.
 
 **Tests:** `apps/api/test/gate-modes.test.ts` (9 cases).
+
+## Security fixes from the test campaign, phase 2
+**Found by:** `docs/13-test-campaign.md`, phase 2 (who may call what, branch managers, sign-in, tokens, files, input).
+
+| Change | Before | Now |
+|---|---|---|
+| Audit log | A branch manager saw every branch's audit log | Only the owner and admins of all branches; the link is hidden for a branch manager |
+| Withdrawal queue | A branch manager and a gate cashier saw and could open withdrawals paid at other branches' counters | Each sees their own branch's withdrawals plus requests from the driver app (those belong to no branch); another branch's is `OTHER_BRANCH` (403) |
+| A null character (U+0000) in any text | Server error (500) | Refused as bad input (400) on every route |
+| License photo at sign-up | Any text was accepted as the photo key | Must be a license photo uploaded through its own link, as the ID card photo already was |
+
+**Tests:** `apps/api/test/p2-access-matrix.test.ts`, `p2-branch-scope.test.ts`, `p2-identity.test.ts`, `p2-inputs.test.ts`.

@@ -5,7 +5,7 @@ import {
   ShieldAlert, Smartphone, Users, UserCog, ClipboardList, SlidersHorizontal, PhoneOff, Gift,
 } from 'lucide-react';
 import { askConfirm, fmtNum, ic, InstallBanner, LiveDot, Logo, NotifyPanel, PageHead, useNotifySound, Notice, UiHost, useInterval, useLive, useLoad } from '@tf/web-common';
-import { api, currentUser, isOwner, refreshMe } from './lib';
+import { api, currentUser, isOwner, myBranch, refreshMe } from './lib';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
 import { Drivers, DriverDetail } from './pages/Drivers';
@@ -77,7 +77,7 @@ function Shell() {
         {link('/shift-analysis', 'تحليل الورديات', ClipboardCheck)}
         {link('/analytics', 'تحليل حركة السائقين', BarChart3)}
         {link('/consumption', 'استهلاك المطبخ والكافيه', ChefHat)}
-        {link('/audit', 'سجل التدقيق', ScrollText)}
+        {!myBranch() && link('/audit', 'سجل التدقيق', ScrollText)}
         <div className="group">الإعداد</div>
         {link('/catalog', 'الأصناف والأسعار', Package)}
         {link('/vehicle-classes', 'المركبات والجنسيات', Car)}
