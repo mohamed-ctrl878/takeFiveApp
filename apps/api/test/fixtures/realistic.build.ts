@@ -15,6 +15,21 @@ import {
  * Rebuild after adding migrations (keeps the fixture close to the real data):
  *   npx vitest run --config vitest.fixture.config.ts
  */
+/**
+ * Hashes, encrypted values and random keys made by the test run are replaced by plain, numbered fake values: the file holds
+ * nothing that looks like a secret (the CI secret scan), and the rows still load (unique, same type).
+ */
+const SECRET = /(_hash|_enc|secret|client_key|idempotency_key)$/;
+let fake = 0;
+function scrub(table: string, row: Record<string, unknown>) {
+  const out = { ...row };
+  for (const [k, v] of Object.entries(out)) {
+    if (typeof v !== 'string' || !SECRET.test(k)) continue;
+    fake += 1;
+    out[k] = /^[0-9a-f-]{36}$/.test(v) ? `00000000-0000-4000-8000-${String(fake).padStart(12, '0')}` : `fixture-${table}-${k}-${fake}`;
+  }
+  return out;
+}
 const ok = async (r: any, status = 201) => { expect(r.status, JSON.stringify(r.body)).toBe(status); return r.body; };
 
 it('builds the realistic fixture', async () => {
@@ -166,8 +181,8 @@ it('builds the realistic fixture', async () => {
   for (const t of names) {
     // Postgres writes the JSON: exact numbers, and values JavaScript cannot hold (a gift that never ends = 'infinity').
     const rows = (await db.query(`SELECT COALESCE(json_agg(x), '[]'::json)::text AS j FROM ${t} x`)).rows[0].j as string;
-    const parsed = JSON.parse(rows) as unknown[];
-    if (parsed.length) tables[t] = parsed;
+    const parsed = JSON.parse(rows) as Record<string, unknown>[];
+    if (parsed.length) tables[t] = parsed.map((r) => scrub(t, r));
   }
   writeFileSync(join(import.meta.dirname, 'realistic.json'), JSON.stringify({ base, built_at: new Date().toISOString(), tables }, null, 1));
   const kinds = Object.keys(tables).length;
