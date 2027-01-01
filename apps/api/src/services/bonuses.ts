@@ -124,6 +124,7 @@ export async function bonusView(c: Db, id: string) {
 /** Who would get it if it ran now, and the total. */
 export async function previewBonus(c: Db, input: BonusInput): Promise<{ recipients: number; total: number; names: string[] }> {
   check(input);
+  await checkList(c, input);
   const { timezone } = await getRest(c);
   const now = new Date();
   const b = { asset: input.asset, target: input.target, member_types: input.member_types ?? [], driver_ids: input.driver_ids ?? [], top_n: input.top_n ?? null, only_visited: !!input.only_visited };
@@ -133,14 +134,18 @@ export async function previewBonus(c: Db, input: BonusInput): Promise<{ recipien
   return { recipients: ids.length, total: ids.length * input.amount, names };
 }
 
+/** A list of people: all known, and each able to hold what is given. The preview says the same as saving. */
+async function checkList(c: Db, input: BonusInput): Promise<void> {
+  if (input.target !== 'list') return;
+  const ok = await many(c, `SELECT u.id, p.member_type FROM users u JOIN driver_profiles p ON p.user_id = u.id WHERE u.id = ANY($1::uuid[])`, [input.driver_ids]);
+  if (ok.length !== new Set(input.driver_ids).size) throw new DomainError('VALIDATION_FAILED', 'Unknown person in the list', { field: 'driver_ids' });
+  if (input.asset !== 'FOOD' && ok.some((r) => r.member_type === 'worker')) throw new DomainError('VALIDATION_FAILED', 'Place workers hold no points or cash', { field: 'driver_ids' });
+  if (input.asset === 'EGP' && ok.some((r) => COMPANIONS.has(r.member_type))) throw new DomainError('VALIDATION_FAILED', 'Companions have no cash balance', { field: 'driver_ids' });
+}
+
 export async function createBonus(c: Db, input: BonusInput, actor: AuditActor): Promise<any> {
   check(input);
-  if (input.target === 'list') {
-    const ok = await many(c, `SELECT u.id, p.member_type FROM users u JOIN driver_profiles p ON p.user_id = u.id WHERE u.id = ANY($1::uuid[])`, [input.driver_ids]);
-    if (ok.length !== new Set(input.driver_ids).size) throw new DomainError('VALIDATION_FAILED', 'Unknown person in the list', { field: 'driver_ids' });
-    if (input.asset !== 'FOOD' && ok.some((r) => r.member_type === 'worker')) throw new DomainError('VALIDATION_FAILED', 'Place workers hold no points or cash', { field: 'driver_ids' });
-    if (input.asset === 'EGP' && ok.some((r) => COMPANIONS.has(r.member_type))) throw new DomainError('VALIDATION_FAILED', 'Companions have no cash balance', { field: 'driver_ids' });
-  }
+  await checkList(c, input);
   if (input.asset === 'FOOD' && !(await one(c, `SELECT 1 FROM food_kinds WHERE id = $1 AND active`, [input.food_kind_id]))) {
     throw new DomainError('VALIDATION_FAILED', 'Unknown or stopped food kind', { field: 'food_kind_id' });
   }

@@ -1,5 +1,5 @@
 import { DomainError } from '@tf/domain';
-import { many, one, type Db } from '../db.js';
+import { CommitThenThrow, many, one, type Db } from '../db.js';
 import { audit, type AuditActor } from './audit.js';
 import { notifyUser, type RealtimeEvent } from './notify.js';
 import { getRest, restFor } from './settings.js';
@@ -273,7 +273,7 @@ export async function decideExtra(c: Db, a: { id: string; approve: boolean; reas
   if (r.status !== 'pending') throw new DomainError('INVALID_STATE', `Request is ${r.status}`);
   if (new Date(r.expires_at) <= new Date()) {
     await c.query(`UPDATE food_extra_requests SET status = 'expired' WHERE id = $1`, [r.id]);
-    throw new DomainError('INVALID_STATE', 'Request expired');
+    throw new CommitThenThrow(new DomainError('INVALID_STATE', 'Request expired')); // keep the mark: the worker may not have passed yet
   }
   const lines: FoodLineInput[] = r.lines.map((l: any) => ({ itemId: l.item_id, qty: l.qty }));
   let orderId: string | null = null;

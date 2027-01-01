@@ -658,3 +658,13 @@ Always kept: the owner, the branches, the settings, the audit log (the wipe itse
 | Time refusals | Not logged | Logged with the difference in seconds (`qr refused: phone clock ahead` / `code too old`) |
 
 **Tests:** `packages/web-common/src/clock.test.ts`, `apps/api/test/p2b-time.test.ts`.
+
+## Food, stock and gifts fixes from the test campaign, phase 3
+| Change | Before | Now |
+|---|---|---|
+| Recipe changed | Every sale, also the ones before the change, was counted with the new recipe: past shifts and reports changed | Each sale uses the recipe in force when it was sold (`recipe_history`, migration 030; `recipe_lines` stays the current recipe) |
+| Gate cash analysis over a period | Summed the gate cashiers of every branch, whatever branch was chosen | The chosen branch only (a cashier without a branch counts in the main one) |
+| Expired extra-food request, approved | Refused, but the «expired» mark was rolled back with the refusal | Marked expired at once |
+| Gift preview with a list | Accepted people the save then refused (a worker in a points gift, a companion in a cash gift) | Refused the same way as saving |
+
+**Tests:** `apps/api/test/p3-food-stock.test.ts`.

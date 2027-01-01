@@ -49,6 +49,12 @@ export async function setRecipe(c: Db, itemId: string, input: z.infer<typeof rec
   for (const l of input.lines) {
     await c.query(`INSERT INTO recipe_lines (item_id, material_id, qty) VALUES ($1,$2,$3)`, [itemId, l.material_id, l.qty]);
   }
+  // The history: the version in force ends now and the new one starts now (sales before keep the old one).
+  await c.query(`DELETE FROM recipe_history WHERE item_id = $1 AND valid_to IS NULL AND valid_from = now()`, [itemId]); // saved twice in one go
+  await c.query(`UPDATE recipe_history SET valid_to = now() WHERE item_id = $1 AND valid_to IS NULL`, [itemId]);
+  for (const l of input.lines) {
+    await c.query(`INSERT INTO recipe_history (item_id, material_id, qty, valid_from) VALUES ($1,$2,$3, now())`, [itemId, l.material_id, l.qty]);
+  }
   const after = await getRecipe(c, itemId);
   const brief = (r: typeof before) => r.lines.map((l) => ({ material: l.name_ar, qty: l.qty }));
   await audit(c, actor, 'catalog_item.recipe', 'catalog_item', itemId, { item: after.item.name_ar, before: brief(before), after: brief(after) });

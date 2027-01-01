@@ -218,10 +218,12 @@ export async function expectedUse(c: Db, materialIds: string[], from: Date | str
   const out = new Map<string, number>();
   if (!materialIds.length) return out;
   const rows = await many(c,
+    // Each sale with the recipe in force when it was sold (recipe_history), not today's.
     `SELECT m.id, m.measure, COALESCE(sum(i.qty * rl.qty) FILTER (WHERE o.id IS NOT NULL), 0) AS q
-     FROM stock_materials m JOIN recipe_lines rl ON rl.material_id = m.id
+     FROM stock_materials m JOIN recipe_history rl ON rl.material_id = m.id
      LEFT JOIN order_items i ON i.item_id = rl.item_id
      LEFT JOIN orders o ON o.id = i.order_id AND o.status = 'paid' AND o.branch_id = $4 AND o.occurred_at > $2 AND o.occurred_at <= $3
+       AND o.occurred_at >= rl.valid_from AND (rl.valid_to IS NULL OR o.occurred_at < rl.valid_to)
      WHERE m.id = ANY($1::uuid[]) GROUP BY m.id, m.measure`, [materialIds, from, to, at]);
   for (const r of rows) out.set(r.id, round3(r.measure === 'weight' ? Number(r.q) / 1000 : Number(r.q)));
   return out;
@@ -251,10 +253,11 @@ export async function usageByItem(c: Db, materialIds: string[], from: Date | str
   const rows = await many(c,
     `SELECT rl.material_id, m.measure, rl.item_id, COALESCE(ci.name_ar, max(i.name_snapshot)) AS name_ar, rl.qty AS per_unit,
        sum(i.qty)::int AS units
-     FROM recipe_lines rl JOIN stock_materials m ON m.id = rl.material_id
+     FROM recipe_history rl JOIN stock_materials m ON m.id = rl.material_id
      LEFT JOIN catalog_items ci ON ci.id = rl.item_id
      JOIN order_items i ON i.item_id = rl.item_id
      JOIN orders o ON o.id = i.order_id AND o.status = 'paid' AND o.branch_id = $4 AND o.occurred_at > $2 AND o.occurred_at <= $3
+       AND o.occurred_at >= rl.valid_from AND (rl.valid_to IS NULL OR o.occurred_at < rl.valid_to)
      WHERE rl.material_id = ANY($1::uuid[])
      GROUP BY rl.material_id, m.measure, rl.item_id, ci.name_ar, rl.qty
      ORDER BY units DESC, name_ar`, [materialIds, from, to, at]);
