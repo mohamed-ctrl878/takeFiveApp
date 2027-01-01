@@ -1,12 +1,16 @@
 import { many, type Db } from '../db.js';
-import { getRest } from '../services/settings.js';
+import { branchesSettings } from '../services/settings.js';
 import { notifyUser } from '../services/notify.js';
 
 interface Alert { rule: string; subjectType: string; subjectId: string; windowKey: string; details: Record<string, unknown> }
 
 /** Rule-based anomaly detection (doc 05 §6). Thresholds are conservative and need a minimum sample. */
 export async function detectAnomalies(c: Db, now = new Date()): Promise<Alert[]> {
-  const { settings } = await getRest(c);
+  // The wait between visits is each branch's own, and counts visits in that branch only.
+  const branches = await branchesSettings(c);
+  const waitOf = Object.fromEntries(branches.map((b) => [b.id, b.settings.cooldownMinutes]));
+  // A tablet may stay offline as long as its branch allows.
+  const offlineSecOf = Object.fromEntries(branches.map((b) => [b.id, Math.floor(b.settings.offline.maxOfflineHours * 3600 * 0.8)]));
   const alerts: Alert[] = [];
   const hourKey = now.toISOString().slice(0, 13);
   const dayKey = now.toISOString().slice(0, 10);
@@ -37,11 +41,12 @@ export async function detectAnomalies(c: Db, now = new Date()): Promise<Alert[]>
   // 3. Same driver rewarded just after the cooldown boundary (within 15 min) >= 3 times in 7 days.
   const edge = await many(c,
     `WITH v AS (
-       SELECT driver_id, occurred_at, lag(occurred_at) OVER (PARTITION BY driver_id ORDER BY occurred_at) AS prev
+       SELECT driver_id, occurred_at, (($2::jsonb) ->> branch_id::text)::int AS wait,
+              lag(occurred_at) OVER (PARTITION BY driver_id, branch_id ORDER BY occurred_at) AS prev
        FROM visits WHERE txn_id IS NOT NULL AND occurred_at > $1::timestamptz - interval '7 days')
      SELECT driver_id, count(*) AS n FROM v
-     WHERE prev IS NOT NULL AND occurred_at - prev BETWEEN make_interval(mins => $2) AND make_interval(mins => $2 + 15)
-     GROUP BY driver_id HAVING count(*) >= 3`, [now, settings.cooldownMinutes]);
+     WHERE prev IS NOT NULL AND wait IS NOT NULL AND occurred_at - prev BETWEEN make_interval(mins => wait) AND make_interval(mins => wait + 15)
+     GROUP BY driver_id HAVING count(*) >= 3`, [now, JSON.stringify(waitOf)]);
   for (const r of edge) alerts.push({ rule: 'COOLDOWN_EDGE', subjectType: 'driver', subjectId: r.driver_id, windowKey: dayKey, details: { occurrences: r.n } });
 
   // 4. Withdrawal > 80% of lifetime cash earnings within 24 h of the first reward.
@@ -69,8 +74,9 @@ export async function detectAnomalies(c: Db, now = new Date()): Promise<Alert[]>
   // 7. Device offline > 80% of its allowed window.
   const offline = await many(c,
     `SELECT id, last_sync_at FROM scanner_devices
-     WHERE status = 'active' AND last_sync_at IS NOT NULL AND last_sync_at < $1::timestamptz - make_interval(secs => $2)`,
-    [now, Math.floor(settings.offline.maxOfflineHours * 3600 * 0.8)]);
+     WHERE status = 'active' AND last_sync_at IS NOT NULL
+       AND last_sync_at < $1::timestamptz - make_interval(secs => (($2::jsonb) ->> branch_id::text)::int)`,
+    [now, JSON.stringify(offlineSecOf)]);
   for (const r of offline) alerts.push({ rule: 'DEVICE_OFFLINE_LONG', subjectType: 'scanner_device', subjectId: r.id, windowKey: dayKey,
     details: { last_sync_at: r.last_sync_at } });
 

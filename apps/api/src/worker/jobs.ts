@@ -3,7 +3,7 @@ import { many, one, type Db } from '../db.js';
 import { logger } from '../lib/logger.js';
 import { reconcile } from '../ledger/ledger.js';
 import { expireOrders } from '../services/orders.js';
-import { getRest } from '../services/settings.js';
+import { branchesSettings, getRest } from '../services/settings.js';
 
 /** Push delivery. The worker installs the Web Push sender when VAPID keys are configured; otherwise this logs. */
 export interface PushSender { send(userId: string, title: string, body: string, data: unknown, kind?: string): Promise<void> }
@@ -75,7 +75,9 @@ export async function cleanup(c: Db) {
   await c.query(`DELETE FROM otp_codes WHERE created_at < now() - interval '1 day'`);
   // Keep a used code for as long as any code could still be accepted: an offline event may be maxOfflineHours (+ clock skew)
   // old, and the code it carries may be the QR life + the finish time older than that. Plus an hour to spare.
-  const keepSec = settings.offline.maxOfflineHours * 3600 + settings.maxClockSkewSec + settings.qrWindowSec + QR_FINISH_SEC + 3600;
+  // A branch may allow longer offline hours than the shared value: the longest one counts.
+  const offlineHours = Math.max(settings.offline.maxOfflineHours, ...(await branchesSettings(c)).map((b) => b.settings.offline.maxOfflineHours));
+  const keepSec = offlineHours * 3600 + settings.maxClockSkewSec + settings.qrWindowSec + QR_FINISH_SEC + 3600;
   await c.query(`DELETE FROM qr_nonce_uses WHERE used_at < now() - make_interval(secs => $1)`, [keepSec]);
   await c.query(`DELETE FROM qr_scans WHERE scanned_at < now() - make_interval(secs => $1)`, [keepSec + 3600]);
   const r = await one(c, `SELECT count(*)::int AS n FROM outbox_events WHERE processed_at IS NULL AND attempts >= 10`);
