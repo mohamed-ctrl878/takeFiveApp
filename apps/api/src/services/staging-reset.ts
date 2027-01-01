@@ -23,7 +23,7 @@ const ACTIVITY = [
   'license_reads',
 ];
 /** The menu: items, meal kinds, the visit meals, materials and recipes. */
-const CATALOG = ['recipe_lines', 'stock_materials', 'vehicle_food_allowances', 'branch_meals', 'catalog_items', 'food_kinds'];
+const CATALOG = ['recipe_history', 'recipe_lines', 'stock_materials', 'vehicle_food_allowances', 'branch_meals', 'catalog_items', 'food_kinds'];
 /** The reward tables: nationalities, trip prices and the branches' own amounts (the driver vehicles are deleted after). */
 const REWARDS = ['branch_trip_rates', 'branch_vehicle_rewards', 'vehicle_nationality_rates', 'nationalities'];
 

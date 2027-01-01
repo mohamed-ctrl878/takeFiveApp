@@ -180,7 +180,7 @@ async function stockPart(c: Db, station: Exclude<Station, 'gate'>, mode: 'shift'
        COALESCE(sum(i.qty) FILTER (WHERE o.pay_asset = 'POINTS'), 0)::int AS qty_points,
        COALESCE(sum(i.line_total) FILTER (WHERE o.pay_asset = 'POINTS'), 0)::bigint AS points,
        count(DISTINCT o.id)::int AS orders,
-       (SELECT count(*) FROM recipe_lines rl WHERE rl.item_id = i.item_id)::int AS recipe_lines
+       (SELECT count(*) FROM recipe_history rl WHERE rl.item_id = i.item_id AND rl.valid_from < max(o.occurred_at) AND (rl.valid_to IS NULL OR rl.valid_to > min(o.occurred_at)))::int AS recipe_lines
      FROM order_items i JOIN orders o ON o.id = i.order_id JOIN users u ON u.id = o.scanner_id JOIN catalog_items ci ON ci.id = i.item_id
      WHERE o.status = 'paid' AND u.station = $1 AND o.branch_id = $5 AND o.occurred_at > $2 AND o.occurred_at <= $3 AND ($4::uuid IS NULL OR o.scanner_id = $4)
      GROUP BY i.item_id, ci.name_ar ORDER BY sum(i.qty) DESC, ci.name_ar`, [station, pFrom, win.toTs, scanner, win.branch_id]);
@@ -214,6 +214,9 @@ async function stockPart(c: Db, station: Exclude<Station, 'gate'>, mode: 'shift'
 
 // ───────── Gate cash ─────────
 
+/** The gate cashiers of the branch ($4): a gate's cash belongs to its branch (the main one for a cashier without one). */
+const BRANCH_CASHIERS = `SELECT id FROM users WHERE role = 'scanner' AND COALESCE(branch_id, main_branch()) = $4::uuid`;
+
 async function cashPart(c: Db, win: Window) {
   const r = await one(c,
     `SELECT COALESCE(sum(delta) FILTER (WHERE at < $1), 0)::bigint AS opening,
@@ -221,19 +224,18 @@ async function cashPart(c: Db, win: Window) {
             COALESCE(-sum(delta) FILTER (WHERE kind = 'cash_out' AND at >= $1 AND at <= $2), 0)::bigint AS returned,
             COALESCE(-sum(delta) FILTER (WHERE kind = 'paid_cash' AND at >= $1 AND at <= $2), 0)::bigint AS paid,
             count(*) FILTER (WHERE kind = 'paid_cash' AND at >= $1 AND at <= $2)::int AS paid_count
-     FROM (${CASH_EVENTS}) e WHERE ($3::uuid IS NULL OR e.uid = $3)
-       AND e.uid IN (SELECT id FROM users WHERE role = 'scanner')`, [win.fromTs, win.toTs, win.scanner_id]);
+     FROM (${CASH_EVENTS}) e WHERE ($3::uuid IS NULL OR e.uid = $3) AND e.uid IN (${BRANCH_CASHIERS})`, [win.fromTs, win.toTs, win.scanner_id, win.branch_id]);
   // A pending receipt or hand-back in the stretch: not in the sums until approved.
   const pending = await one(c,
     `SELECT COALESCE(sum(amount_minor) FILTER (WHERE kind = 'cash_in'), 0)::bigint AS pin,
             COALESCE(sum(amount_minor) FILTER (WHERE kind = 'cash_out'), 0)::bigint AS pout
      FROM staff_reports WHERE status = 'pending' AND kind IN ('cash_in','cash_out') AND created_at >= $1 AND created_at <= $2
-       AND ($3::uuid IS NULL OR scanner_id = $3)`, [win.fromTs, win.toTs, win.scanner_id]);
+       AND ($3::uuid IS NULL OR scanner_id = $3) AND branch_id = $4`, [win.fromTs, win.toTs, win.scanner_id, win.branch_id]);
   const moves = await many(c,
     `SELECT * FROM (
        SELECT e.*, u.name AS scanner_name, sum(e.delta) OVER (PARTITION BY e.uid ORDER BY e.at, e.id) AS balance
-       FROM (${CASH_EVENTS}) e JOIN users u ON u.id = e.uid WHERE ($3::uuid IS NULL OR e.uid = $3)
-     ) x WHERE x.at >= $1 AND x.at <= $2 ORDER BY x.at DESC, x.id DESC LIMIT 300`, [win.fromTs, win.toTs, win.scanner_id]);
+       FROM (${CASH_EVENTS}) e JOIN users u ON u.id = e.uid WHERE ($3::uuid IS NULL OR e.uid = $3) AND e.uid IN (${BRANCH_CASHIERS})
+     ) x WHERE x.at >= $1 AND x.at <= $2 ORDER BY x.at DESC, x.id DESC LIMIT 300`, [win.fromTs, win.toTs, win.scanner_id, win.branch_id]);
   const opening = Number(r.opening); const received = Number(r.received); const returned = Number(r.returned); const paid = Number(r.paid);
   return {
     opening_minor: opening, received_minor: received, returned_minor: returned, paid_cash_minor: paid, paid_count: r.paid_count,
