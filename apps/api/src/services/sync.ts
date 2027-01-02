@@ -41,6 +41,7 @@ export async function bootstrap(c: Db, deviceId: string, since: Date | null) {
   const now = new Date();
   const offlineValidUntil = new Date(now.getTime() + settings.offline.maxOfflineHours * 3600_000);
   await c.query(`UPDATE scanner_devices SET last_sync_at = $2, offline_valid_until = $3 WHERE id = $1`, [deviceId, now, offlineValidUntil]);
+  await c.query(`INSERT INTO scanner_device_syncs (device_id, at) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [deviceId, now]);
 
   const drivers = await many(c,
     `SELECT u.id, u.name, u.status AS user_status, p.member_type, p.plate, p.vehicle_class_id, p.verification_status
@@ -109,8 +110,6 @@ export async function processEvents(
   c: Db, ctx: { userId: string; deviceId: string; deviceRevokedAt?: Date | null; station?: 'gate' | 'food' | 'drinks'; actor: AuditActor }, events: SyncEvent[],
 ): Promise<{ results: EventResult[]; realtime: RealtimeEvent[] }> {
   const { settings } = await restFor(c, ctx.userId);
-  const dev = await one(c, `SELECT last_sync_at, created_at FROM scanner_devices WHERE id = $1`, [ctx.deviceId]);
-  const windowStart = new Date(dev.last_sync_at ?? dev.created_at);
   const now = new Date();
   const results: EventResult[] = [];
   let newlyFlagged = 0;
@@ -128,6 +127,12 @@ export async function processEvents(
     if (prevOrder) { results.push({ client_event_id: id, status: 'accepted', replayed: true, order_id: prevOrder.id, total: prevOrder.total }); continue; }
 
     const occurredAt = new Date(ev.occurred_at);
+    // The offline stretch this event belongs to: from the tablet's last time online before it to the next one.
+    // A time online after the event (a refresh just before uploading) does not start a new count.
+    const stretch = isNaN(occurredAt.getTime()) ? null : await one(c,
+      `SELECT COALESCE((SELECT max(at) FROM scanner_device_syncs WHERE device_id = $1 AND at <= $2), '-infinity') AS from_at,
+              COALESCE((SELECT min(at) FROM scanner_device_syncs WHERE device_id = $1 AND at > $2), 'infinity') AS to_at`,
+      [ctx.deviceId, occurredAt]);
     let driverId: string | null = null;
     try {
       const r = await savepoint(c, `ev${i}`, async () => {
@@ -160,7 +165,8 @@ export async function processEvents(
           if (outcome !== 'NONE') {
             const caps = await one(c,
               `SELECT count(*)::int AS n, COALESCE(SUM(cash_minor),0)::bigint AS cash FROM visits
-               WHERE device_id = $1 AND source = 'offline' AND txn_id IS NOT NULL AND occurred_at >= $2`, [ctx.deviceId, windowStart]);
+               WHERE device_id = $1 AND source = 'offline' AND txn_id IS NOT NULL AND occurred_at >= $2 AND occurred_at < $3`,
+              [ctx.deviceId, stretch!.from_at, stretch!.to_at]);
             const { vehicle_class_id: vehicle, nationality_id: nationality } = ev.payload;
             const cash = outcome === 'POINTS_AND_CASH' && vehicle && nationality ? (await tripRate(c, vehicle, nationality, (await one(c, `SELECT branch_id FROM users WHERE id = $1`, [ctx.userId]))?.branch_id ?? null))?.cash_minor ?? 0 : 0;
             if (caps.n + 1 > settings.offline.maxGrantsPerDevice) throw new DomainError('CAP_EXCEEDED', 'Offline grants per device exceeded');
@@ -179,7 +185,7 @@ export async function processEvents(
           const items: OrderLineInput[] = (ev.payload.items ?? []).map((x) => ({ itemId: x.item_id, qty: x.qty }));
           const p = await postOfflinePurchase(c, {
             driverId: payload.mid, scannerId: ctx.userId, deviceId: ctx.deviceId, items, payAsset: ev.payload.pay_asset ?? 'POINTS',
-            clientEventId: id, occurredAt, offlineWindowStart: windowStart, actor: ctx.actor, extraMeta: { proof_qr: ev.driver_proof.qr },
+            clientEventId: id, occurredAt, offlineWindow: { from: stretch!.from_at, to: stretch!.to_at }, actor: ctx.actor, extraMeta: { proof_qr: ev.driver_proof.qr },
           });
           realtime.push(...p.realtime);
           return { client_event_id: id, status: 'accepted' as const, replayed: p.replayed, order_id: p.order.order_id, total: p.order.total };
@@ -241,7 +247,7 @@ export async function resolveFlagged(c: Db, a: { id: string; action: FlagResolut
       const p = await postOfflinePurchase(c, {
         driverId: f.driver_id, scannerId: f.scanner_id, deviceId: f.device_id,
         items: (ev.payload.items ?? []).map((x) => ({ itemId: x.item_id, qty: x.qty })), payAsset: ev.payload.pay_asset ?? 'POINTS',
-        clientEventId: approvedEventId, occurredAt: new Date(f.occurred_at), offlineWindowStart: new Date(0), actor: a.actor,
+        clientEventId: approvedEventId, occurredAt: new Date(f.occurred_at), offlineWindow: { from: '-infinity', to: 'infinity' }, actor: a.actor,
         skipChecks: true, extraMeta: meta,
       });
       txnId = p.order.txn_id; realtime.push(...p.realtime);
