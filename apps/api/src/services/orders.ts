@@ -151,7 +151,7 @@ export async function expireOrders(c: Db): Promise<number> {
  */
 export async function postOfflinePurchase(c: Db, a: {
   driverId: string; scannerId: string; deviceId: string; items: OrderLineInput[]; payAsset: Asset;
-  clientEventId: string; occurredAt: Date; offlineWindowStart: Date; actor: AuditActor; skipChecks?: boolean;
+  clientEventId: string; occurredAt: Date; offlineWindow: { from: Date | string; to: Date | string }; actor: AuditActor; skipChecks?: boolean;
   extraMeta?: Record<string, unknown>;
 }) {
   const ex = await one(c, `SELECT id FROM orders WHERE client_event_id = $1`, [a.clientEventId]);
@@ -167,8 +167,8 @@ export async function postOfflinePurchase(c: Db, a: {
     const cap = a.payAsset === 'POINTS' ? settings.offline.purchaseCapPointsPerDriver : settings.offline.purchaseCapCashMinorPerDriver;
     const spent = await one(c,
       `SELECT COALESCE(SUM(total),0)::bigint AS s FROM orders
-       WHERE driver_id=$1 AND source='offline' AND status='paid' AND pay_asset=$2 AND occurred_at >= $3`,
-      [a.driverId, a.payAsset, a.offlineWindowStart]);
+       WHERE driver_id=$1 AND source='offline' AND status='paid' AND pay_asset=$2 AND occurred_at >= $3 AND occurred_at < $4`,
+      [a.driverId, a.payAsset, a.offlineWindow.from, a.offlineWindow.to]);
     if (spent.s + priced.total > cap) throw new DomainError('CAP_EXCEEDED', 'Offline purchase cap per driver exceeded');
   }
   const id = await insertOrder(c, {

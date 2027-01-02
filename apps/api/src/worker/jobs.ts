@@ -80,6 +80,9 @@ export async function cleanup(c: Db) {
   const keepSec = offlineHours * 3600 + settings.maxClockSkewSec + settings.qrWindowSec + QR_FINISH_SEC + 3600;
   await c.query(`DELETE FROM qr_nonce_uses WHERE used_at < now() - make_interval(secs => $1)`, [keepSec]);
   await c.query(`DELETE FROM qr_scans WHERE scanned_at < now() - make_interval(secs => $1)`, [keepSec + 3600]);
+  // The tablets' times online: only the stretches an upload may still fall in, and always each tablet's last one.
+  await c.query(`DELETE FROM scanner_device_syncs s WHERE at < now() - make_interval(secs => $1)
+                   AND at < (SELECT max(at) FROM scanner_device_syncs x WHERE x.device_id = s.device_id)`, [keepSec]);
   const r = await one(c, `SELECT count(*)::int AS n FROM outbox_events WHERE processed_at IS NULL AND attempts >= 10`);
   if (r.n > 0) logger.warn({ dead_letters: r.n }, 'outbox has dead letters');
 }

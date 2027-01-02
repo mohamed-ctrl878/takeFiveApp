@@ -27,7 +27,7 @@ export async function resetDb(settings: Record<string, unknown> = {}) {
     catch (e) { if ((e as { code?: string }).code !== '40P01' || tries >= 5) throw e; await new Promise((r) => setTimeout(r, 200 * tries)); }
   }
   await owner.query(`DELETE FROM branches WHERE id <> main_branch()`);
-  await owner.query(`UPDATE branches SET name_ar = 'الفرع الرئيسي', active = true, address = NULL, phone = NULL`);
+  await owner.query(`UPDATE branches SET name_ar = 'الفرع الرئيسي', active = true, address = NULL, phone = NULL, settings = '{}'`);
   await owner.query(`INSERT INTO wallets (kind, code, asset) VALUES
     ('system','ISSUANCE_POINTS','POINTS'),('system','ISSUANCE_EGP','EGP'),('system','SALES_POINTS','POINTS'),('system','SALES_EGP','EGP'),
     ('system','WITHDRAWAL_HOLD_EGP','EGP'),('system','PAYOUTS_EGP','EGP'),('system','ADJUSTMENTS_POINTS','POINTS'),('system','ADJUSTMENTS_EGP','EGP'),

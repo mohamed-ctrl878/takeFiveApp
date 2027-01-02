@@ -679,3 +679,12 @@ Always kept: the owner, the branches, the settings, the audit log (the wipe itse
 Every request path already read the branch's value; only the background worker read the shared one.
 
 **Tests:** `apps/api/test/p4-branches.test.ts`.
+
+## Offline fixes from the test campaign, phase 5
+| Change | Before | Now |
+|---|---|---|
+| A tablet's offline limits (grants, cash) and a driver's offline purchase limit | Counted from the tablet's last bootstrap. The cashier app bootstraps before uploading when it opens online, so the count restarted and every saved event passed | Every bootstrap is kept (`scanner_device_syncs`, migration 031). An offline event counts against the stretch between the tablet's last time online before it and the next one; a bootstrap after the event does not restart the count |
+
+Old times online are cleared by the worker, with the same retention as used codes (each tablet's last one is always kept).
+
+**Tests:** `apps/api/test/p5-offline.test.ts`.
