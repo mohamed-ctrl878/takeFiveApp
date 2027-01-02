@@ -16,6 +16,14 @@ export async function getRest(c: Db | pg.Pool, branchId?: string | null): Promis
   return { name: r.name, timezone: r.timezone, settings: r.own ? withBranch(shared, r.own) : shared };
 }
 
+/** Every branch (stopped ones too: their tablets may still upload) with its settings: shared values with its own on top. */
+export async function branchesSettings(c: Db | pg.Pool): Promise<{ id: string; settings: RestSettings }[]> {
+  const r = await one(c, `SELECT settings FROM rest_settings WHERE id = 1`);
+  const shared = mergeSettings(r.settings);
+  const rows = (await (c as Db).query(`SELECT id, settings FROM branches ORDER BY created_at, id`)).rows;
+  return rows.map((b) => ({ id: b.id as string, settings: withBranch(shared, b.settings) }));
+}
+
 /** Settings of the branch a cashier works in (shared ones for anyone without a branch). */
 export async function restFor(c: Db | pg.Pool, userId: string | null | undefined): Promise<RestInfo> {
   if (!userId) return getRest(c);

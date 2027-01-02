@@ -668,3 +668,14 @@ Always kept: the owner, the branches, the settings, the audit log (the wipe itse
 | Gift preview with a list | Accepted people the save then refused (a worker in a points gift, a companion in a cash gift) | Refused the same way as saving |
 
 **Tests:** `apps/api/test/p3-food-stock.test.ts`.
+
+## Branch settings fixes from the test campaign, phase 4
+| Change | Before | Now |
+|---|---|---|
+| Memory of used codes | Counted from the shared offline hours | From the longest offline hours of any branch (a branch may allow more) |
+| Alert «visit right after the wait» (`COOLDOWN_EDGE`) | The shared wait, visits of all branches together | Each branch's own wait, visits in that branch only |
+| Alert «tablet offline too long» (`DEVICE_OFFLINE_LONG`) | The shared offline hours | The offline hours of the tablet's branch |
+
+Every request path already read the branch's value; only the background worker read the shared one.
+
+**Tests:** `apps/api/test/p4-branches.test.ts`.
